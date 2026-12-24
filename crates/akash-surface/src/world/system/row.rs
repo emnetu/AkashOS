@@ -1,11 +1,13 @@
 //! One setting on the page: a sentence to read, or, once it is open, one to change.
 
-use akash_proto::{Setting, SettingName, Settings};
+use akash_proto::{Appearance, MotionPreference, Setting, SettingName, Settings};
 use leptos::prelude::*;
+
+use crate::light::Dye;
 
 use super::{
     connect,
-    sentences::{self, choices, is_number, step},
+    sentences::{self, choices, is_number, offered, step},
     settings::Page,
 };
 
@@ -13,11 +15,15 @@ pub fn draw(page: Page, name: SettingName) -> impl IntoView {
     let settings = page.world.shell.settings;
     let now = Memo::new(move |_| settings.with(|settings| settings.get(name)));
     let is_open = Memo::new(move |_| page.at.get() == name);
+    let offered = Memo::new(move |_| {
+        let providers = page.world.shell.providers;
+        now.with(|now| providers.with(|all| offered(now, all)))
+    });
     let (before, after) = name.around();
     let value = move || match (is_open.get(), is_number(name)) {
         (false, _) => closed(now).into_any(),
         (true, true) => number(page, name, now).into_any(),
-        (true, false) => all_choices(page, name, now).into_any(),
+        (true, false) => all_choices(page, offered, now).into_any(),
     };
     let go = move |_| {
         if !is_open.get_untracked() {
@@ -35,11 +41,11 @@ pub fn draw(page: Page, name: SettingName) -> impl IntoView {
             <div class="w-system-sentence">
                 {words(before)} {value} {words(after)}
                 {move || {
-                    is_open
-                        .get()
+                    (is_open.get() && offered.with(|all| all.len() > 1))
                         .then(|| view! { <kbd class="w-system-key">"\u{2190} \u{2192}"</kbd> })
                 }}
             </div>
+            {doubts(page, name, now)}
             {move || is_open.get().then(|| beside(page, name, now))}
         </div>
     }
@@ -71,7 +77,7 @@ fn closed(now: Memo<Setting>) -> impl IntoView {
     }
 }
 
-fn all_choices(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoView {
+fn all_choices(page: Page, offered: Memo<Vec<Setting>>, now: Memo<Setting>) -> impl IntoView {
     let choice = move |to: Setting| {
         let value = to.value();
         let mine = to.clone();
@@ -94,7 +100,7 @@ fn all_choices(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoVi
             role="radiogroup"
             aria-label=move || now.with(|now| now.sentence(""))
         >
-            {choices(name).into_iter().map(choice).collect_view()}
+            <For each=move || offered.get() key=Setting::value children=choice />
         </div>
     }
 }
@@ -138,15 +144,18 @@ fn number(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoView {
     }
 }
 
-/// What else there is to say about it: that it isn't saved, that it can't do what it says,
-/// and what it was when AkashOS came.
-fn beside(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoView {
-    let first = Settings::default().get(name);
+/// Why the sentence isn't quite so: it isn't saved, or who should answer can't.
+fn doubts(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoView {
     let unsaved = move || {
-        page.saving.is_unsaved(name).then(|| {
+        page.saving.still_saved(name).map(|saved| {
+            let value = saved.value();
+            let again = match saved {
+                Setting::Provider(_) => format!("{value} answers again"),
+                _ => format!("it's {value} again"),
+            };
             view! {
                 <p class="w-system-beside">
-                    "Not saved yet. "
+                    {format!("Not saved. After a restart {again}. ")}
                     <button class="link" on:click=move |_| page.change_and_go(now.get_untracked())>
                         "Try again"
                     </button>
@@ -165,6 +174,32 @@ fn beside(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoView {
             .with(|providers| sentences::silent(id, providers))?;
         Some(view! { <p class="w-system-beside">{why}</p> })
     };
+    view! {
+        {unsaved}
+        {silent}
+    }
+}
+
+/// What else there is to say about it, while it is open: what it comes to at the moment, who
+/// else could answer, and what it was when AkashOS came.
+fn beside(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoView {
+    let dye = use_context::<Dye>();
+    let calm = page.world.shell.motion.calm;
+    let like_the_computer = move || {
+        let value = match now.get() {
+            Setting::Appearance(Appearance::Auto) => match dye?.0.with(|(_, dark)| *dark) {
+                true => "dark",
+                false => "light",
+            },
+            Setting::Motion(MotionPreference::Auto) => match calm.get() {
+                true => "calm",
+                false => "full",
+            },
+            _ => return None,
+        };
+        Some(view! { <p class="w-system-beside">{format!("That's {value} now.")}</p> })
+    };
+    let first = Settings::default().get(name);
     let came_as = move || {
         let settings = page.world.shell.settings;
         let changed = settings.with(|settings| sentences::is_changed(name, settings));
@@ -184,8 +219,7 @@ fn beside(page: Page, name: SettingName, now: Memo<Setting>) -> impl IntoView {
         })
     };
     view! {
-        {unsaved}
-        {silent}
+        {like_the_computer}
         {(name == SettingName::Provider).then(|| connect::ways(page.world))}
         {came_as}
     }

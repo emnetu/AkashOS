@@ -5,7 +5,11 @@
 //! the other at the same sentence it is one change, and "Undo" leads back to how it was
 //! when they came.
 
-use std::{cell::Cell, collections::VecDeque, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+};
 
 use akash_proto::{
     ChangeSetting, Deed, HistoryTarget, HistoryVersion, ItemId, PastChange, Setting, SettingName,
@@ -26,8 +30,8 @@ pub struct Saving {
     waiting: StoredValue<VecDeque<Wish>, LocalStorage>,
     busy: StoredValue<bool>,
     visit: StoredValue<Option<Rc<Visit>>, LocalStorage>,
-    /// These show, but the disk still has them as they were.
-    unsaved: RwSignal<Vec<SettingName>>,
+    /// What the disk still has, where something else shows.
+    unsaved: RwSignal<Vec<Setting>>,
     last_number: StoredValue<Option<SettingName>>,
     /// Goes up with every change that was saved or taken back.
     changes: RwSignal<u32>,
@@ -38,6 +42,8 @@ pub struct Saving {
 /// Someone at one sentence, from the first value they tried to the last.
 struct Visit {
     was: Setting,
+    /// What the disk has, as far as is known here.
+    saved: RefCell<Setting>,
     change: Cell<Option<u64>>,
 }
 
@@ -76,7 +82,13 @@ impl Saving {
     }
 
     pub fn is_unsaved(self, name: SettingName) -> bool {
-        self.unsaved.with(|unsaved| unsaved.contains(&name))
+        self.still_saved(name).is_some()
+    }
+
+    /// What it is again after a restart, if what shows couldn't be saved.
+    pub fn still_saved(self, name: SettingName) -> Option<Setting> {
+        self.unsaved
+            .with(|all| all.iter().find(|saved| saved.name() == name).cloned())
     }
 
     /// The number that was changed last, which "more" goes on with.
@@ -120,6 +132,7 @@ impl Saving {
         let visit = visit.unwrap_or_else(|| {
             Rc::new(Visit {
                 was: now.clone(),
+                saved: RefCell::new(now.clone()),
                 change: Cell::new(None),
             })
         });
@@ -250,16 +263,17 @@ impl Saving {
         let saved = live::post::<Option<PastChange>>("/api/setting", &change, None).await;
         if let Ok(change) = &saved {
             visit.change.set(change.as_ref().map(|change| change.seq));
+            visit.saved.replace(to.clone());
         }
         if self.is_changed_again(name) {
             return;
         }
-        let late = self.unsaved.with_untracked(|names| names.contains(&name));
+        let late = untrack(|| self.is_unsaved(name));
         let now = to.sentence("now");
         match saved {
             Ok(change) => {
                 self.unsaved
-                    .update(|names| names.retain(|other| *other != name));
+                    .update(|all| all.retain(|saved| saved.name() != name));
                 let text = match &change {
                     _ if late => "Saved".into(),
                     Some(change) => change.sentence.clone(),
@@ -273,7 +287,8 @@ impl Saving {
             }
             Err(_) => {
                 if !late {
-                    self.unsaved.update(|names| names.push(name));
+                    let saved = visit.saved.borrow().clone();
+                    self.unsaved.update(|all| all.push(saved));
                 }
                 self.world.trouble(format!(
                     "{now}, but that couldn't be saved. After a restart it's as before."
