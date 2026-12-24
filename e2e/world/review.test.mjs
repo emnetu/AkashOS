@@ -553,3 +553,44 @@ for (const [width, height] of [[1280, 720], [1920, 1080], [3440, 1440]]) {
     window.clean(page);
   });
 }
+
+test("A late receipt keeps the new draft in focus in a narrow window", async t => {
+  const { page, panel, undo } = await review(t, { "late.md": "Morning\n" }, undefined, { width: 820, height: 740 });
+  const release = Promise.withResolvers();
+  const waiting = Promise.withResolvers();
+  await page.route("**/api/run/apply", async route => {
+    waiting.resolve();
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  const apply = button(panel, /Apply all to/);
+  const width = await panel.evaluate(el => el.getBoundingClientRect().width);
+  assert(width <= 820, "The complete decision fits inside the window");
+  await apply.click();
+  await waiting.promise;
+  const ask = page.getByTestId("ask");
+  try {
+    await page.keyboard.press("Control+k");
+    await ask.fill("The next question");
+  } finally {
+    release.resolve();
+  }
+  await panel.locator(".w-agents-receipt").waitFor();
+  await window.still(page);
+  assert(await ask.evaluate(el => el === document.activeElement));
+  assert.equal(await ask.inputValue(), "The next question");
+  await page.keyboard.press("Escape");
+  await window.still(page);
+  const receipt = panel.locator(".w-agents-receipt");
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "returned-receipt.png") });
+  const visible = await receipt.evaluate(el => {
+    const sky = document.querySelector(".w-sky").getBoundingClientRect();
+    const bounds = el.closest(".w-full").getBoundingClientRect();
+    return bounds.left >= sky.left - 1 && bounds.top >= sky.top - 1 &&
+      bounds.right <= sky.right + 1 && bounds.bottom <= sky.bottom + 1;
+  });
+  assert(visible, "Escape must restore the receipt at its new position");
+  assert(await receipt.evaluate(el => document.activeElement === el), "Focus returns to the receipt, not an action");
+  await undo();
+  window.clean(page);
+});
