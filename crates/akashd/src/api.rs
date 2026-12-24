@@ -220,8 +220,16 @@ async fn glance(
     Body(request): Body<GlanceRequest>,
 ) -> Reply<Json<Glance>> {
     wait(services, move |services| {
+        let settings = {
+            let _alone = services.alone();
+            let settings = services.settings()?;
+            if !request.query.trim().is_empty() {
+                services.agent.warm(settings.provider);
+            }
+            settings
+        };
         let here = Here {
-            settings: services.settings()?,
+            settings,
             places: services.world()?.places,
             ..Here::default()
         };
