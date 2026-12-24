@@ -45,16 +45,36 @@
 
 .w-answer-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2) var(--gap);
-  align-items: end;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2) var(--space-10);
+}
+
+/* The way back stands at the right end of the first line, even if nothing else does. */
+.w-answer-line,
+.w-answer-head > .w-answer-about {
+  min-height: 1lh;
+  padding-right: 4em;
+}
+
+.w-answer-line {
+  display: flex;
+  gap: var(--space-4);
+  align-items: start;
+
+  & > .w-answer-about {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.w-answer-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  align-content: start;
 }
 
 .w-answer-about {
-  grid-column: 1 / -1;
-  /* The way back stands at the right end of this line, even if nothing else does. */
-  min-height: 1lh;
-  padding-right: 4em;
   color: var(--quiet);
   overflow-wrap: anywhere;
 
@@ -92,6 +112,14 @@
     letter-spacing: 0;
   }
 
+  /* Nothing to show is no reason for a big word. */
+  &[data-size="line"] {
+    max-width: var(--measure);
+    font: var(--weight-name) var(--size-body) / var(--leading-body) var(--plain);
+    letter-spacing: 0;
+    text-wrap: pretty;
+  }
+
   /* Words that lead somewhere stay words of the sentence. */
   & .link {
     display: inline;
@@ -105,10 +133,16 @@
   }
 }
 
+.w-answer-next {
+  gap: 0 var(--space-4);
+  color: var(--quiet);
+}
+
 .w-answer-keep {
-  grid-column: 2;
-  min-height: var(--height-quiet);
-  padding: 0 var(--space-2);
+  flex: none;
+  min-height: 0;
+  padding: 0;
+  line-height: calc(var(--size-name) * var(--leading-rail));
 
   &[aria-pressed="true"] svg {
     fill: currentColor;
@@ -116,15 +150,15 @@
 }
 
 .w-answer-says {
-  grid-column: 1 / -1;
   max-width: var(--measure);
   color: var(--body);
   font: var(--weight-body) var(--size-summary) / 1.38 var(--voice);
   font-variant-numeric: lining-nums;
 }
 
-/* What somebody says about it. An unseen text as long as theirs can get shares the place
-   with it, so the room is there from the first frame, and stays. */
+/* What somebody says about it. A text as long as theirs can get shares the place with it, so
+   the room is there from the first frame, and stays. Until they speak, it is ruled like
+   paper, line by line where they will write. */
 
 .w-answer-words {
   display: grid;
@@ -148,7 +182,15 @@
 
   & > .prose::before {
     visibility: hidden;
-    content: attr(data-fill);
+    content: attr(data-fill) / "";
+  }
+
+  &[data-state="coming"] > .prose::before {
+    visibility: visible;
+    color: transparent;
+    text-decoration: underline var(--hairline) var(--rule);
+    text-decoration-skip-ink: none;
+    text-underline-offset: 0.3em;
   }
 
   & > .prose > p,
@@ -196,10 +238,19 @@
   }
 }
 
-/* Many words stand beside what they are about. */
-@container answer (width >= 60em) {
-  .w-answer-view:has(> .w-answer-words[data-room="long"]) {
-    grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+/* A few words stand beside the sentence, where nothing else would be. Many stand beside the
+   pieces they are about. */
+@container answer (width >= 52em) {
+  .w-answer-head:has(> .w-answer-words) {
+    grid-template-columns: minmax(0, 0.54fr) minmax(0, 0.46fr);
+
+    & > .w-answer-line {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .w-answer-view:has(> .w-answer-words) {
+    grid-template-columns: minmax(0, 0.46fr) minmax(0, 0.54fr);
     column-gap: var(--space-10);
     align-items: start;
 
@@ -457,8 +508,16 @@
   white-space: nowrap;
 }
 
+.w-answer-head[data-reading] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+
+  & > .w-answer-about {
+    grid-column: 1 / -1;
+  }
+}
+
 .w-answer-far {
-  grid-column: 2;
   color: var(--quiet);
   white-space: nowrap;
 

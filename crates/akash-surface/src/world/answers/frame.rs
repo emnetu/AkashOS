@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, ViewSpec,
+    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, Room, ViewSpec,
 };
 use leptos::prelude::*;
 
@@ -11,12 +11,11 @@ use super::{
     Body, Drill, Here, Way, kept, mail, note, numbers,
     parts::{Head, Heading},
     pictures, proof,
-    question::name,
     room::{columns, height},
     rows::{Days, Rows},
     said::{Top, around, facts, invented, is_opened, maker, only, read, size, these, title},
     tasks,
-    waiting::{Connect, Typed, is_alone},
+    waiting::{Connect, Typed},
     words::Said,
 };
 use crate::{
@@ -82,33 +81,21 @@ pub fn Frame(
     let made = {
         let view = view.clone();
         move || {
-            let from = [
-                invented(&view),
-                Some(read(&view, clock.get())),
-                Some(maker(&view)),
-            ];
+            let from = [invented(&view), read(&view, clock.get()), maker(&view)];
             from.into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" \u{b7} ")
         }
     };
-    // A model may say more about what people wrote. What AkashOS keeps itself needs none.
-    let better = view.evidence.is_none() && matches!(view.provenance, Provenance::Local);
-    let connect = better.then(|| {
-        let why = missing.map(|id| format!(" \u{b7} {} wasn't connected", name(id)));
-        let provider = missing.unwrap_or(ProviderId::Copilot);
-        let show = move || {
-            !here.thing.kept.get()
-                && match missing {
-                    Some(id) => connect::connected(here.world, id).is_none(),
-                    None => is_alone(here.world),
-                }
-        };
+    // Somebody was chosen to say something about it, and can't. What AkashOS keeps itself
+    // needs nobody.
+    let better = view.evidence.is_none() && view.words.is_none();
+    let connect = missing.filter(|_| better).map(|provider| {
+        let show =
+            move || !here.thing.kept.get() && connect::connected(here.world, provider).is_none();
         view! {
-            {why}
             <Show when=show>
-                " \u{b7} "
                 <Connect class="link" provider />
             </Show>
         }
@@ -121,6 +108,9 @@ pub fn Frame(
         let reads = these(&view);
         view! { <Said body provider=words.provider room=words.room reads /> }
     });
+    // A few words stand beside the sentence, many beside the pieces.
+    let few = view.words.as_ref().is_some_and(|it| it.room == Room::Short);
+    let (beside, below) = if few { (words, None) } else { (None, words) };
     // Whoever says something about it says there what they were given for it.
     let cited = move || {
         let over = body.over.get();
@@ -163,16 +153,21 @@ pub fn Frame(
             aria-label=title(&view)
         >
             <header class="w-answer-head">
-                <p class="w-answer-about">{asked} {about}</p>
-                {heading}
-                <kept::Keep body view=view.clone() />
-                {more}
-                {rest.map(|text| view! { <p class="w-answer-says">{still(text)}</p> })}
+                <div class="w-answer-line">
+                    <p class="w-answer-about">{asked} {about}</p>
+                    <kept::Keep body view=view.clone() />
+                </div>
+                <div class="w-answer-lead">
+                    {heading}
+                    {more}
+                    {rest.map(|text| view! { <p class="w-answer-says">{still(text)}</p> })}
+                </div>
+                {beside}
             </header>
-            {words}
+            {below}
             {proof}
             <footer class="w-answer-foot line">
-                {deletion} {next} <small class="tail">{made} {shared} {connect}</small>
+                {deletion} {next} {connect} <small class="tail">{made} {shared}</small>
             </footer>
         </section>
     }

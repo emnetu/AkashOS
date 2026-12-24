@@ -143,7 +143,7 @@ pub fn Keep(body: Body, view: Arc<ViewSpec>) -> impl IntoView {
     view! {
         <button
             type="button"
-            class="secondary w-answer-keep"
+            class="link w-answer-keep"
             data-testid="pin"
             aria-pressed=pressed
             on:click=turn

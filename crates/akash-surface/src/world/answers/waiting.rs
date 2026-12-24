@@ -5,8 +5,8 @@ use std::time::Duration;
 use akash_proto::{Deed, Notice, NoticeReason, ProviderId, Stage};
 use leptos::prelude::*;
 
-use super::{Asks, Body, Composer, Here, State, WHOLE, question::name, said::size, whom};
-use crate::{onboarding::plan, world::state::World};
+use super::{Asks, Body, Composer, Here, State, WHOLE, question::name, whom};
+use crate::onboarding::plan;
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
 const LONG: Duration = Duration::from_secs(8);
@@ -81,6 +81,7 @@ fn doing(stage: Stage) -> &'static str {
     }
 }
 
+/// What has nothing to show is a line, and what one can do about it is on the next.
 #[component]
 pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
     let Here { world, .. } = Here::expect();
@@ -104,16 +105,17 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                 detail.clone()
             }
         };
-        view! { <p class="w-answer-says">{says}</p> }
+        view! { <span>{says}</span> }
     });
+    // The same question to the same things finds the same nothing.
+    let again = reason != NoticeReason::NothingFound;
     view! {
         <section class="w-answer-view">
         <header class="w-answer-head" role="alert" data-testid="notice" data-reason=named(reason)>
             <Asked body />
-            <h1 data-size=size(&title)>{title.clone()}</h1>
+            <h1 data-size="line">{title}</h1>
+            <p class="w-answer-next line">
             {says}
-        </header>
-        <p class="line">
             {can_compose_locally
                 .then(|| {
                     view! {
@@ -130,16 +132,19 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
             <Show
                 when=move || unread
                 fallback=move || {
-                    view! {
-                        <button
-                            type="button"
-                            class="link"
-                            data-field=WHOLE
-                            on:click=move |_| body.begin(world, false, || {})
-                        >
-                            "Ask again"
-                        </button>
-                    }
+                    again
+                        .then(|| {
+                            view! {
+                                <button
+                                    type="button"
+                                    class="link"
+                                    data-field=WHOLE
+                                    on:click=move |_| body.begin(world, false, || {})
+                                >
+                                    "Ask again"
+                                </button>
+                            }
+                        })
                 }
             >
                 <whom::Let body />
@@ -159,14 +164,10 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                         }
                     })
             }}
-        </p>
+            </p>
+        </header>
         </section>
     }
-}
-
-/// Whether there is no model yet that could do more.
-pub fn is_alone(world: World) -> bool {
-    whom::connected(world).is_empty()
 }
 
 /// The way to the chosen provider, or to a first model.

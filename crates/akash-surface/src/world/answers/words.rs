@@ -110,16 +110,15 @@ pub fn Said(body: Body, provider: ProviderId, room: Room, reads: String) -> impl
         }
         now
     });
+    let model = move || of(|spoken| Some(spoken.words.model.clone()));
     let says = move || match now.get() {
         Now::Reading if late.get() => " hasn\u{2019}t answered yet".to_owned(),
         Now::Reading => format!(" is reading {reads}"),
         Now::Silent => " had nothing to add".into(),
         Now::Failed => " couldn\u{2019}t say anything about it".into(),
         Now::Speaking | Now::BrokenOff => {
-            let model = of(|spoken| Some(spoken.words.model.clone()));
             let why = of(|spoken| spoken.words.stopped.clone());
-            let facts = model.into_iter().chain(why);
-            facts.map(|fact| format!(" \u{b7} {fact}")).collect()
+            why.map(|why| format!(" \u{b7} {why}")).unwrap_or_default()
         }
     };
     let shared = move || body.over.get().then(|| memory::cited(world, body.asking));
@@ -168,7 +167,7 @@ pub fn Said(body: Body, provider: ProviderId, room: Room, reads: String) -> impl
         <section class="w-answer-words" data-testid="words" data-room=size data-state=state>
             <p class="w-answer-by line">
                 <span>
-                    <strong>{who}</strong>
+                    <strong title=model>{who}</strong>
                     {says}
                     {shared}
                 </span>
