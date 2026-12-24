@@ -92,6 +92,8 @@ async fn nobody_says_the_opposite_of_what_was_decided() {
     };
     let asked = [(0, " asks "), (0, "waits for the answer")];
     outlives_nothing("stopped Larch", stops("larch"), &asked);
+    let stuck = [(0, "Tell Madder"), (0, "is stuck"), (0, "same check")];
+    outlives_nothing("stopped Madder", stops("madder"), &stuck);
     let all = [
         (0, " asks "),
         (0, "is stuck"),
