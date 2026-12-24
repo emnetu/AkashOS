@@ -158,8 +158,14 @@ pub fn Said(body: Body, provider: ProviderId, room: Room, reads: String) -> impl
         Room::Short => "short",
         Room::Long => "long",
     };
+    let state = move || match now.get() {
+        Now::Reading => "coming",
+        Now::Speaking => "said",
+        Now::Silent => "silent",
+        Now::Failed | Now::BrokenOff => "stopped",
+    };
     view! {
-        <section class="w-answer-words" data-testid="words" data-room=size>
+        <section class="w-answer-words" data-testid="words" data-room=size data-state=state>
             <p class="w-answer-by line">
                 <span>
                     <strong>{who}</strong>
