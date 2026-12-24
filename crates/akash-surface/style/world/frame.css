@@ -194,6 +194,81 @@
   }
 }
 
+/* The sample notice needs two readable lines. Give the breadcrumb the
+   remaining space before compacting the shortcuts on a small window. */
+.w-sample-day {
+  flex: none;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+@container window (width < 68em) {
+  .w-rail:has(.w-sample-day) {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    padding-block-start: 0;
+  }
+
+  .w-where:has(.w-sample-day) {
+    gap: var(--space-3);
+  }
+}
+
+@container window (width < 50em) {
+  .w-where:has(.w-sample-day) {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) max-content;
+    justify-items: start;
+    row-gap: 0;
+    line-height: 1.2;
+  }
+
+  .w-sample-day {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  .w-where:has(.w-sample-day) .w-here {
+    grid-area: 2 / 1;
+    max-width: 100%;
+  }
+
+  .w-rail:has(.w-sample-day) kbd {
+    display: none;
+  }
+
+  .w-rail:has(.w-sample-day) ~ .w-foot .w-ask {
+    min-width: min(16em, 54vw);
+  }
+}
+
+@container window (width < 36em) {
+  .w-rail:has(.w-sample-day) .w-now {
+    display: none;
+  }
+}
+
+/* In the sample day the status and Undo share a row above the controls.
+   Keep the controls at their resting height as the message wraps or clears. */
+.w-rail:has(.w-sample-day) ~ .w-foot:has(.w-ask:not([data-open]) + .w-said:not(:empty)) {
+  grid-template-rows: auto minmax(calc(var(--rail) - 0.8dvh), auto);
+  row-gap: 0;
+
+  .w-foot-middle {
+    display: contents;
+  }
+
+  .w-said {
+    position: static;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    /* The message can grow taller without widening the controls' column. */
+    contain: inline-size;
+    width: 100%;
+    padding-block: var(--w-1) var(--w-2);
+    overflow-wrap: anywhere;
+    translate: none;
+  }
+}
+
 /* The window, and the one layer that moves in it */
 
 .w-sky {
@@ -662,6 +737,12 @@
     position: relative;
     grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr);
     gap: var(--space-2);
+  }
+
+  /* Leave the three footer controls their intrinsic width, including
+     while a submitted question is held in the expanded field. */
+  .w-rail:has(.w-sample-day) ~ .w-foot:has(.w-ask:is([data-open], [data-holds])) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
   }
 
   .w-ask {

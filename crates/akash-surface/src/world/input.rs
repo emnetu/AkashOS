@@ -602,6 +602,10 @@ fn press(
             true
         }
         number if matches!(number.as_bytes(), [b'1'..=b'9']) => {
+            // The active pair still owns its digits while the record regains focus.
+            if agents::picture_key(world, event) {
+                return true;
+            }
             let at = usize::from(number.as_bytes()[0] - b'1');
             let place = world.places.with_untracked(|places| {
                 places.iter().filter(|place| !place.desk).nth(at).copied()

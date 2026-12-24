@@ -77,9 +77,15 @@ impl World {
     /// Takes back what was said last, or else whatever was done last.
     pub fn undo(&self) {
         let undo = self.said.get_untracked().and_then(|said| said.undo);
-        // Alt Z and History come here directly. Without a receipt, an agent's
-        // answer or message may be newer than the latest change in History.
-        if undo.is_none() && self.sample_day.get_untracked().is_some() && agents::take_back(*self) {
+        // After undoing a change the line can point to a History entry older
+        // than an agent's answer. Let Crew compare them while the line is intact.
+        if self.sample_day.get_untracked().is_some()
+            && matches!(
+                undo,
+                None | Some(Deed::Undo { .. } | Deed::ActOnItem { .. })
+            )
+            && agents::take_back(*self)
+        {
             return;
         }
         self.said.set(None);

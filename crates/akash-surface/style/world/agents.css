@@ -371,6 +371,39 @@ li:not([data-depth="0"]) > .w-agents-branch::before {
   grid-template-columns: min(41%, 48em) minmax(0, 1fr);
 }
 
+/* Give visual choices priority over the step list on small windows.
+   The two panes scroll independently of the actions. */
+@container window (width < 62em) or (height < 38em) {
+  .w-agents-record:has(.w-agents-pair-of-pictures) {
+    grid-template-columns: minmax(0, 35%) minmax(0, 1fr);
+  }
+
+  .w-agents-record:has(.w-agents-pair-of-pictures) > .w-agents-roll {
+    padding: var(--w-3) var(--w-4);
+  }
+
+  .w .w-agents-result:has(.w-agents-pair-of-pictures) > .w-agents-sentence {
+    margin-block: 0 var(--w-2);
+    font-size: var(--size-name);
+  }
+
+  .w-agents-record:has(.w-agents-pair-of-pictures) > .w-agents-actions {
+    padding-block: var(--w-2);
+    font-size: var(--size-control);
+  }
+}
+
+@container window (width < 50em) {
+  .w-agents-record:has(.w-agents-pair-of-pictures) .w-agents-steps li {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--w-1);
+  }
+
+  .w-agents-record:has(.w-agents-pair-of-pictures) .w-agents-steps time {
+    font-size: var(--size-meta);
+  }
+}
+
 .w-agents-now {
   font-weight: var(--weight-action);
 }
@@ -941,7 +974,8 @@ li:not([data-depth="0"]) > .w-agents-branch::before {
 }
 
 .w-thing[data-measured][data-loose] .w-full:has(.w-agents-tree, .w-agents-record) {
-  height: calc(100dvh - 2 * var(--rail) - var(--w-5));
+  /* Use the measured space when the footer has a status or a wider editor. */
+  height: calc(var(--w-sky-height, 100dvh - 2 * var(--rail)) - var(--w-5));
 }
 
 .w-full:has(:is(.w-agents-pair, .w-agents-tree) .w-agents-back) .w-close {

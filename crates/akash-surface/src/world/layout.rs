@@ -102,11 +102,11 @@ impl Room {
         Rect::new(x, y, w, h)
     }
 
-    /// A place can extend past a small window at its minimum zoom. Keep the answers
-    /// at the end of a question inside the same margins as the start of the place.
+    /// A review can bring the project to reading zoom. Size questions for that
+    /// view even from farther out, so their lines stay put during the flight.
     pub fn asks_across(&self, table: &Table) -> f64 {
-        let visible = (self.sky.w - 2.0 * self.margin().w).max(1.0) / PLACE_LEAST;
-        table.most.min(table.width).min(visible.floor())
+        let visible = (self.sky.w - 2.0 * self.margin().w).floor().max(1.0);
+        table.most.min(table.width).min(visible)
     }
 
     /// How the things in a place share it. The work gets whatever is left of what is seen
@@ -358,11 +358,12 @@ mod tests {
             let table = room.table(Takes::GUESS, 1);
             let across = room.asks_across(&table);
             let available = width - 2.0 * room.margin().w;
-            assert!(across * room.zoom() <= available + 0.001);
-            if width >= 1024.0 {
+            assert!(across * room.zoom() <= available);
+            assert!(across <= available);
+            if width >= 1280.0 {
                 assert_eq!(across, table.width.min(table.most));
             } else {
-                assert!((across + 1.0) * room.zoom() > available);
+                assert_eq!(across, available);
             }
         }
     }

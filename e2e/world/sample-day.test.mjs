@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { agent, memory } from "./memory.mjs";
-import { browser, clean, leave, noted, open, ready, still, where } from "./window.mjs";
+import { browser, clean, first, leave, noted, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => { chrome = await browser(); });
@@ -174,6 +174,10 @@ for (const key of ["Ctrl Z", "Alt Z", "Ctrl Z in History"]) {
     await receipt.getByRole("button", { name: "Close" }).click();
     await receipt.waitFor({ state: "hidden" });
     if (key === "Ctrl Z in History") {
+      // An empty History list focuses the rows instead of its editable filter.
+      // Leave the separate /api/history/next ordering check intact.
+      await page.route(url => url.pathname === "/api/history" && url.searchParams.has("without_undos"),
+        route => route.fulfill({ json: { entries: [], next: null, complete_after_ms: null } }));
       await page.keyboard.press("Control+h");
       await page.locator("#changes-lines:focus").waitFor();
     }
@@ -378,3 +382,180 @@ test("A focused question in an ordinary project fits as the window shrinks and g
   }
   await done(page);
 });
+
+// Run against a disposable service started with AKASH_SAMPLE_DAY=15:20.
+if (process.env.AKASH_SAMPLE_DAY === "15:20") {
+  const order = ["larch", "madder", "pull-1169", "pull-31", "pull-1183"];
+  for (const size of [15, 22]) {
+    test(`F8 visits all five needs in both directions and returns to a draft at size ${size}`, async () => {
+      const actions = [];
+      const page = await open(chrome, {
+        hash: "#next", width: 1280, height: 720,
+        before: async page => {
+          await first(page);
+          await page.route("**/api/boot?*", async route => {
+            const response = await route.fetch();
+            const boot = await response.json();
+            boot.settings.text_size = size;
+            await route.fulfill({ response, json: boot });
+          });
+          await page.route(/\/api\/(run\/answer|live\/pulls\/do)$/, route => {
+            actions.push(new URL(route.request().url()).pathname);
+            return route.abort();
+          });
+        },
+      });
+      await ready(page);
+      await page.locator('[data-testid="flag"][data-count="5"]').waitFor();
+      await still(page);
+      const input = page.getByTestId("ask");
+      const draft = "The next question";
+      for (const key of ["F8", "Shift+F8"]) {
+        await page.keyboard.press("Control+k");
+        await input.fill(draft);
+        await input.evaluate(node => node.setSelectionRange(4, 8, "backward"));
+        const stops = key === "F8" ? order : order.toReversed();
+        for (const stop of [...stops, stops[0]]) {
+          await page.keyboard.press(key);
+          await still(page);
+          const current = await page.evaluate(() => {
+            const focus = document.activeElement;
+            const run = focus.closest("[data-message-run]");
+            if (run) return run.dataset.messageRun;
+            if (focus.getAttribute("aria-current") === "true") return focus.dataset.field;
+            return null;
+          });
+          assert.equal(current, stop, `${key} should focus ${stop}`);
+          assert.equal(await page.getByTestId("flag").getAttribute("data-count"), "5");
+        }
+        await page.keyboard.press("Escape");
+        await still(page);
+        assert.deepEqual(await input.evaluate(node => [
+          node === document.activeElement, node.value, node.selectionStart, node.selectionEnd, node.selectionDirection,
+        ]), [true, draft, 4, 8, "backward"]);
+        await page.keyboard.press("Escape");
+      }
+      assert.deepEqual(actions, []);
+      await done(page);
+    });
+  }
+
+  test("Tinwave questions stay within the margins while reading review 1183", async () => {
+    const page = await open(chrome, { hash: "#next", width: 720, height: 900, before: first });
+    await ready(page);
+    await page.locator('[data-testid="flag"][data-count="5"]').waitFor();
+    await still(page);
+    const start = await where(page);
+    const row = page.locator('[data-field="pull-1183"][aria-current="true"]:focus');
+    const back = page.locator('[data-field="pull-back"]');
+    const questions = page.locator('[data-id="tinwave"] .w-need');
+    const fits = async () => {
+      await still(page);
+      const bounds = await questions.evaluateAll(nodes => {
+        const margin = parseFloat(document.querySelector(".w").style.getPropertyValue("--beside"));
+        return nodes.flatMap(node => [node, ...node.querySelectorAll("button")]).map(el => {
+          const { left, right } = el.getBoundingClientRect();
+          return [left - margin, innerWidth - right - margin];
+        });
+      });
+      assert(bounds.length >= 4 && bounds.flat().every(gap => gap >= -1), JSON.stringify(bounds));
+    };
+    await page.keyboard.press("Shift+F8");
+    await row.waitFor();
+    await fits();
+    await page.keyboard.press("Enter");
+    await page.locator('[data-field="pull-back"]:focus').waitFor();
+    await page.locator('.w-work-one[aria-label="Pull request 1183"]').waitFor();
+    await fits();
+    for (const width of [840, 1024, 1280, 840, 720]) {
+      await page.setViewportSize({ width, height: 900 });
+      await fits();
+    }
+    await back.click();
+    await row.waitFor();
+    await fits();
+    await page.keyboard.press("Escape");
+    await still(page);
+    assert.equal((await where(page)).view, start.view);
+    await done(page);
+  });
+
+  test("Picture digits still inspect the current choice when focus falls back to the page", async () => {
+    const page = await open(chrome, { hash: "#next", width: 1280, height: 720, before: first });
+    await ready(page);
+    await page.locator('[data-testid="flag"][data-count="5"]').waitFor();
+    await page.keyboard.press("F8");
+    const record = page.getByTestId("agent-record");
+    await record.waitFor();
+    await still(page);
+    for (const digit of [2, 1]) {
+      const preview = record.locator(`[data-inspect="${digit - 1}"]`);
+      await preview.waitFor();
+      const label = await preview.getAttribute("aria-label");
+      await page.evaluate(() => document.activeElement.blur());
+      assert(await page.evaluate(() => document.activeElement === document.body));
+      await page.keyboard.press(String(digit));
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      assert.equal(await dialog.locator("h2").innerText(), label.slice(`Inspect ${digit}, `.length));
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      assert(await preview.evaluate(el => document.activeElement === el));
+    }
+    assert.equal(await page.getByTestId("flag").getAttribute("data-count"), "5");
+    await page.keyboard.press("Escape");
+    await still(page);
+    await page.keyboard.press("2");
+    await still(page);
+    assert.equal((await where(page)).inside, "jam-labels");
+    await done(page);
+  });
+
+  test("Undo takes the later text change, then Larch’s answer, then the earlier text change", async () => {
+    const page = await open(chrome, { hash: "#next", width: 1280, height: 720, before: first });
+    await ready(page);
+    const flag = page.getByTestId("flag");
+    const count = n => page.locator(`[data-testid="flag"][data-count="${n}"]`).waitFor();
+    const undo = page.getByTestId("said").getByRole("button", { name: /Undo/ });
+    const font = size => page.waitForFunction(n =>
+      document.querySelector(".w").style.getPropertyValue("--w-size") === String(n), size);
+    const size = async n => {
+      const saved = page.waitForResponse("**/api/setting");
+      await page.getByTestId("ask").fill(`text size ${n}`);
+      await page.keyboard.press("Enter");
+      const change = await (await saved).json();
+      await font(n);
+      await undo.waitFor();
+      await page.keyboard.press("Escape");
+      await still(page);
+      return change.seq;
+    };
+    const taken = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith("/undo") && request.method() === "POST") taken.push(path);
+    });
+    await count(5);
+    await font(15);
+    const firstChange = await size(22);
+    await page.keyboard.press("F8");
+    await page.getByTestId("agent-record").locator('[data-run="larch"][data-choice="1"]').click();
+    await count(4);
+    await undo.waitFor();
+    const secondChange = await size(21);
+    assert.notEqual(firstChange, secondChange);
+    await page.keyboard.press("Control+z");
+    await font(22);
+    await undo.waitFor();
+    assert.equal(await flag.getAttribute("data-count"), "4");
+    assert.deepEqual(taken, [`/api/history/${secondChange}/undo`]);
+    await page.keyboard.press("Control+z");
+    await count(5);
+    await font(22);
+    assert.deepEqual(taken, [`/api/history/${secondChange}/undo`, "/api/run/answer/undo"]);
+    await page.keyboard.press("Control+z");
+    await font(15);
+    assert.equal(taken[2], `/api/history/${firstChange}/undo`);
+    await done(page);
+  });
+}

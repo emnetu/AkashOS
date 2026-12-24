@@ -133,7 +133,11 @@ fn Window(measured: RwSignal<bool>) -> impl IntoView {
         >
             <answers::Prepared />
             <rail::Top />
-            <div class="w-sky" node_ref=sky>
+            <div class="w-sky" node_ref=sky
+                style=("--w-sky-height", move || {
+                    world.sample_day.get().map(|_| format!("{}px", world.view.sky.get().h))
+                })
+            >
                 <div
                     class="w-world"
                     node_ref=layer

@@ -28,7 +28,7 @@ pub fn First(work: Work) -> impl IntoView {
         }
     });
     view! {
-        <div class="w-work-start">
+        <div class="w-work-start" style:display=move || work.review_alone().then_some("none")>
             <Show when=move || has_places.get() || has_rows.get()>
                 <Places work />
             </Show>

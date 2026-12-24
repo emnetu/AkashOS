@@ -130,13 +130,15 @@ impl World {
             .with_untracked(|settings| (settings.text_size, settings.code_size));
         let seen = view.chosen().unwrap_or_else(|| self.seen());
         let was = self.room.get_untracked();
-        let taller = if view.resized(sky, text) {
+        // The sample day's receipt takes a row of its own. Keep the whole
+        // decision between the rails when that row appears or goes away.
+        let height = if view.resized(sky, text) || self.sample_day.get_untracked().is_some() {
             sky.h
         } else {
             sky.h.max(was.sky.h)
         };
         let room = Room {
-            sky: Size { h: taller, ..sky },
+            sky: Size { h: height, ..sky },
             code_size: f64::from(code),
         };
         if room != was {

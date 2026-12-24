@@ -70,7 +70,11 @@ pub fn Places(work: Work) -> impl IntoView {
                 </header>
                 <Rows work all=open most=MOST />
                 <Show when=move || waiting.with(|waiting| !waiting.is_empty())>
-                    <h4>{told(|list| says::waiting(list).to_owned())}</h4>
+                    <h4>{move || if work.area.world.sample_day.get().is_some() {
+                        Some("Waiting for a place".to_owned())
+                    } else {
+                        told(|list| says::waiting(list).to_owned())()
+                    }}</h4>
                     <Rows work all=waiting most=WAITING />
                 </Show>
             </Show>
