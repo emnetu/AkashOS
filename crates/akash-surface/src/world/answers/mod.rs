@@ -85,6 +85,8 @@ pub struct Answers {
     asked: StoredValue<u32>,
     /// Whose answers somebody stands in front of, or waits for right there.
     attended: RwSignal<Vec<(Key, RunId)>>,
+    /// Requests that are out.
+    out: RwSignal<u32>,
 }
 
 impl Answers {
@@ -94,7 +96,30 @@ impl Answers {
             coming: StoredValue::new(Vec::new()),
             asked: StoredValue::new(0),
             attended: RwSignal::new(Vec::new()),
+            out: RwSignal::new(0),
         }
+    }
+
+    /// Whether anybody is still at work on something that was asked, down to the last word
+    /// about it. It begins with `Enter`, and ends when the answer is over or was closed.
+    pub fn at_work(&self) -> bool {
+        self.out.get() > 0
+    }
+}
+
+/// A request that is out, for as long as this exists.
+struct Out(RwSignal<u32>);
+
+impl Out {
+    fn new(out: RwSignal<u32>) -> Self {
+        out.update(|out| *out += 1);
+        Self(out)
+    }
+}
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        self.0.try_update(|out| *out -= 1);
     }
 }
 
@@ -273,7 +298,9 @@ impl Body {
                 locally,
             }),
         }
+        let out = Out::new(world.answers.out);
         spawn_local(async move {
+            let _out = out;
             let mut arrived = Some(arrived);
             let mut show = |state| {
                 self.state.set(state);
