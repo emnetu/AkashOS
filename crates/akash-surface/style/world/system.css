@@ -206,9 +206,9 @@
   text-align: right;
 }
 
-/* What became of a change moves to a line of its own before it breaks in two. */
+/* What became of a change always begins below it, not beside the short ones only. */
 .w-system-change small {
-  display: inline-block;
+  display: block;
 }
 
 .w-system-change .primary {
