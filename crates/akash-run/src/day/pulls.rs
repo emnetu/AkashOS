@@ -5,9 +5,9 @@ mod decided;
 mod told;
 mod view;
 
-use std::{cmp::Reverse, collections::HashMap};
+use std::cmp::Reverse;
 
-use akash_proto::{ProjectId, RunId, RunStepKind};
+use akash_proto::{RunId, RunStepKind};
 
 use super::{
     events::{Step, What},
@@ -17,7 +17,7 @@ use super::{
     when::{MINUTE, SECOND, Time},
 };
 use crate::office::active;
-use decided::Kept;
+pub use decided::Plans;
 use told::Stands;
 pub use told::{Pull, Written, written};
 
@@ -54,6 +54,7 @@ pub enum Change {
 }
 
 /// One that was opened.
+#[derive(Clone)]
 struct Open {
     number: u64,
     project: String,
@@ -70,12 +71,14 @@ struct Open {
     sent_back: Option<SentBack>,
 }
 
+#[derive(Clone)]
 struct SentBack {
     message: String,
     beside: bool,
     at_ms: i64,
 }
 
+#[derive(Clone)]
 struct Closed {
     it: Open,
     at_ms: i64,
@@ -83,6 +86,7 @@ struct Closed {
 }
 
 /// One that its agent hasn't opened yet.
+#[derive(Clone)]
 struct Waiting {
     number: u64,
     project: String,
@@ -93,16 +97,12 @@ struct Waiting {
     since_ms: i64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Pulls {
     open: Vec<Open>,
     closed: Vec<Closed>,
     /// In the order in which they go in.
     waiting: Vec<Waiting>,
-    /// What a yes can name, the newest last.
-    kept: Vec<(String, Kept)>,
-    /// How each project's list read last, and its version.
-    versions: HashMap<ProjectId, (u64, u64)>,
 }
 
 impl Pulls {

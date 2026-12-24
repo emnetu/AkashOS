@@ -80,7 +80,7 @@ impl Open {
 
     /// Everything that waits for the person, in all projects, as one press after another shows
     /// it.
-    fn waiting(&self) -> Vec<String> {
+    pub(super) fn waiting(&self) -> Vec<String> {
         let places = self.day.world().places.into_iter();
         let mut needs: Vec<Need> = places.flat_map(|place| place.standing.needs).collect();
         needs.sort_by_key(Need::urgency);
@@ -349,4 +349,35 @@ async fn only_what_reads_differently_has_a_higher_version() {
     let after = versions();
     assert_eq!(after[0], before[0]);
     assert!(after[1] > before[1]);
+}
+
+#[tokio::test]
+async fn taking_an_answer_back_keeps_earlier_closings_and_later_previews() {
+    let open = Open::at("15:20");
+    open.decides("tinwave", 1169, CLOSE);
+    let undo = open.choose(0);
+    open.waits(80);
+    // The earlier closing has given Woad a place and its checks have finished.
+    let list = open.pulls("tinwave");
+    assert_eq!(open.turn("tinwave", 1205), PullTurn::Others);
+    let plan = open.plan("foldmouth", 31, MERGE).unwrap();
+    open.waits(10);
+    open.day.undo_answer(undo).unwrap();
+    assert_eq!(open.waiting(), WITHOUT_1169);
+    assert_eq!(open.pulls("tinwave").version, list.version);
+    assert_eq!(open.turn("tinwave", 1205), PullTurn::Others);
+    open.says_yes("foldmouth", &plan.seen).unwrap();
+}
+
+#[tokio::test]
+async fn a_pull_decision_supersedes_an_answer_even_at_the_same_instant() {
+    let open = Open::at("15:20");
+    let undo = open.choose(1);
+    let back = open.decides("tinwave", 1169, CLOSE).back.unwrap();
+    let closed = open.pulls("tinwave");
+    conflict(open.day.undo_answer(undo.clone()));
+    assert_eq!(open.pulls("tinwave"), closed);
+    open.says_yes("tinwave", &back.seen).unwrap();
+    conflict(open.day.undo_answer(undo));
+    assert_eq!(open.waiting(), ["madder", "1169", "31", "1183"]);
 }

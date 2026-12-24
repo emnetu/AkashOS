@@ -65,7 +65,10 @@ pub enum What {
         answer: String,
     },
     /// The person answers its question.
-    Decided(RunReply),
+    Decided {
+        answer: RunReply,
+        seen: String,
+    },
     /// It has that answer in hand.
     Learns,
     /// The person stops it, or the one above it.
