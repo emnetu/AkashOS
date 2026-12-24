@@ -1,7 +1,7 @@
 //! How the projects of the day stand. The same code says it as for real runs; the day only
 //! knows better what helps.
 
-use akash_proto::{Deed, NeedFrom, Offer, ProjectId, RunAudience, Standing};
+use akash_proto::{Deed, Need, NeedFrom, Offer, ProjectId, RunAudience, Standing};
 
 use super::{scene::Scene, told::Agent};
 use crate::standing;
@@ -20,7 +20,9 @@ impl Scene {
             };
             let stuck = self.run(run).is_some_and(|run| run.stuck.is_some());
             if !stuck {
-                need.holds_up.extend(self.held_up(agent));
+                let mut held = self.held_up(agent);
+                held.retain(|name| !need.holds_up.contains(name));
+                need.holds_up.extend(held);
             } else if let Some(help) = help(agent) {
                 need.offers.insert(0, help);
             } else {
@@ -28,6 +30,7 @@ impl Scene {
                 need.offers.clear();
             }
         }
+        standing.needs.sort_by_key(Need::urgency);
         Some(standing)
     }
 

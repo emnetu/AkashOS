@@ -1,11 +1,11 @@
 //! How a project stands because of its agents, and what they need from the person.
 
 use akash_proto::{
-    AskedBy, Deed, MayChange, Need, NeedFrom, Offer, Pace, ProjectId, QuestionState, Run, RunAgent,
-    RunQuestion, RunState, RunStepKind, Standing, in_short,
+    AskedBy, Deed, MayChange, MessageState, Need, NeedFrom, Offer, Pace, ProjectId, QuestionState,
+    Run, RunAgent, RunMessage, RunQuestion, RunState, RunStepKind, Standing, in_short,
 };
 
-use crate::{news::way, runs::Runs};
+use crate::runs::Runs;
 
 const ANSWER: usize = 160;
 
@@ -57,6 +57,7 @@ pub(crate) fn standing(mut runs: Vec<Run>) -> Option<Standing> {
     let mut needs = questions(&runs);
     needs.extend(runs.iter().filter_map(|run| stuck(run, &runs)));
     needs.extend(runs.iter().filter_map(|run| handed_over(run, &runs)));
+    needs.sort_by_key(Need::urgency);
     Some(Standing {
         line,
         since_ms: Some(since_ms),
@@ -145,16 +146,19 @@ pub(crate) fn named(by: &RunAgent, name: &str) -> String {
     }
 }
 
+/// Whoever started this one, and whoever started them.
+fn above<'a>(run: &'a Run, runs: &'a [Run]) -> impl Iterator<Item = &'a Run> {
+    let above = |run: &Run| {
+        let above = run.under.as_ref()?;
+        runs.iter().find(|run| run.run_id == *above)
+    };
+    std::iter::successors(above(run), move |run| above(run))
+}
+
 /// "“Open later on Saturdays”: Kite", for a sentence about one of them. Whoever works for
 /// others says for whom: "Finch, for Kite,".
 fn with_its_task(run: &Run, runs: &[Run]) -> String {
-    let way = way(run, |id| runs.iter().find(|run| run.run_id == *id));
-    let above: Vec<&str> = way
-        .iter()
-        .rev()
-        .skip(1)
-        .map(|it| it.name.as_str())
-        .collect();
+    let above: Vec<&str> = above(run, runs).map(|run| run.name.as_str()).collect();
     let (task, name) = (in_short(&run.task), name(run));
     match above.is_empty() {
         true => format!("“{task}”: {name}"),
@@ -200,6 +204,13 @@ fn question(mut asking: Vec<(&Run, &RunQuestion)>, runs: &[Run]) -> Need {
         .filter(|(run, _)| run.by == RunAgent::Practice);
     let practice = practice.count();
     let names: Vec<String> = asking.iter().map(|(run, _)| name(run)).collect();
+    // Nobody above them can finish before they do.
+    let mut held: Vec<&Run> = asking.iter().map(|(run, _)| *run).collect();
+    for run in asking.iter().flat_map(|(run, _)| above(run, runs)) {
+        if !held.iter().any(|it| it.run_id == run.run_id) {
+            held.push(run);
+        }
+    }
     let who = match &names[..] {
         [_] => format!("{} asks", with_its_task(run, runs)),
         [others @ .., last] if others.len() < 4 => {
@@ -244,7 +255,7 @@ fn question(mut asking: Vec<(&Run, &RunQuestion)>, runs: &[Run]) -> Need {
         ),
         since_ms: question.asked_ms,
         by_ms: None,
-        holds_up: names,
+        holds_up: held.into_iter().map(name).collect(),
         from: NeedFrom::Run {
             run: run.run_id.clone(),
         },
@@ -272,10 +283,19 @@ fn begins(report: &str) -> String {
     format!("{} …", &text[..end])
 }
 
-/// What doesn't get any further by itself.
+/// What doesn't get any further by itself. Once the person has said something to it alone,
+/// it's the agent's turn, until it has read that.
 fn stuck(run: &Run, runs: &[Run]) -> Option<Need> {
     let stuck = run.stuck.as_ref()?;
-    if stands(run) != Some(Stands::Stuck) {
+    let to_it_alone = |words: &RunMessage| {
+        let same = |it: &RunMessage| it.message_id == words.message_id;
+        let told = runs.iter().filter(|run| run.messages.iter().any(same));
+        words.from.is_none() && told.count() == 1
+    };
+    let mut waiting = run.messages.iter();
+    if waiting.any(|it| it.state == MessageState::Queued && to_it_alone(it))
+        || stands(run) != Some(Stands::Stuck)
+    {
         return None;
     }
     let run_id = || run.run_id.clone();

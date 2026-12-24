@@ -19,9 +19,6 @@ use super::{
 };
 use crate::question;
 
-/// What real runs say when they begin.
-const BEGINS: &str = "It works on a copy. Your project changes only when you apply the result.";
-
 pub struct Scene {
     pub story: Arc<Story>,
     versions: Vec<Version>,
@@ -87,13 +84,14 @@ impl Scene {
         let project = projects.find(|project| project.id == agent.project);
         let task = agent.asked.first().map(|asked| asked.text.clone());
         let started = Step::new(RunStepKind::Started, "Started on a copy of the project");
+        let above = story.above(agent);
         self.agents.push(Actor::new(Run {
             run_id: who.clone(),
             name: agent.name.clone(),
             part: Some(agent.job.clone()),
             project_id: Some(ProjectId(agent.project.clone())),
             project: project.map_or_else(String::new, |project| project.name.clone()),
-            under: story.above(agent).map(|above| above.id.clone()),
+            under: above.map(|above| above.id.clone()),
             shares: None,
             task: task.unwrap_or_default(),
             about: None,
@@ -105,7 +103,8 @@ impl Scene {
             refused: false,
             stuck: None,
             since_ms: at_ms,
-            because: BEGINS.into(),
+            // Nobody applies anything here, so it doesn't say what real runs say.
+            because: format!("{} started it.", above.map_or("You", |above| &above.name)),
             started_ms: at_ms,
             question: None,
             earlier: Vec::new(),
