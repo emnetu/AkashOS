@@ -1,22 +1,15 @@
 use std::{num::NonZeroU16, pin::pin, sync::Arc, time::Duration};
 
 use akash_kernel::Kernel;
-#[cfg(test)]
-use akash_proto::{AgentEvent, Provenance, Stage, ViewPlan};
 use akash_proto::{
-    Connect, ConnectMethod, MemoryCue, Named, Notice, NoticeReason, ProviderId, ProviderState,
-    ProviderStatus, Sentence, Timing, ViewSpec,
+    Connect, ConnectMethod, Notice, NoticeReason, ProviderId, ProviderState, ProviderStatus,
 };
 use tokio::{
     sync::{Mutex, Notify},
     time::timeout,
 };
 
-use crate::{Agent, AgentError, Result, Speaker, Telling, notice};
-#[cfg(test)]
-use crate::{gather::Selection, thinking};
-#[cfg(test)]
-use tokio::sync::mpsc;
+use crate::{Agent, AgentError, Result, notice};
 
 mod api;
 mod chatgpt;
@@ -24,6 +17,7 @@ mod copilot;
 mod notice;
 mod numbers;
 mod prompt;
+mod sentences;
 #[cfg(test)]
 mod tests;
 mod vault;
@@ -45,6 +39,10 @@ fn model(id: ProviderId) -> &'static str {
 }
 
 type Call<T> = std::result::Result<T, Problem>;
+
+trait Text {
+    async fn delta(&mut self, text: &str) -> Call<()>;
+}
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 enum Problem {
@@ -74,7 +72,7 @@ enum Problem {
         "Disconnected here. Revocation was not confirmed. Disconnect AkashOS in ChatGPT settings too."
     )]
     Revocation,
-    #[error("The answer was cut off on its way here. Try again, or ask without a model.")]
+    #[error("The answer was cut off on its way here. Try again.")]
     Interrupted,
     #[error("Enter an API key without spaces or line breaks.")]
     InvalidKey,
@@ -104,9 +102,9 @@ enum Problem {
     Undeleted,
     #[error("Check your connection and try again.")]
     Offline,
-    #[error("The AI service is down for the moment. Try again later, or ask without a model.")]
+    #[error("The AI service is down for the moment. Try again later.")]
     Outage,
-    #[error("The AI service took too long to respond. Try again, or ask without a model.")]
+    #[error("The AI service took too long to respond. Try again.")]
     Timeout,
     #[error("Your AI account won't take more questions right now. Try again in a while.")]
     RateLimit,
@@ -114,9 +112,7 @@ enum Problem {
     Rejected,
     #[error("The matching items could not be sent safely.")]
     InvalidInput,
-    #[error(
-        "The model answered twice with something AkashOS can't show. Try asking without a model."
-    )]
+    #[error("Nothing the model sent passed the checks for this answer.")]
     InvalidOutput,
 }
 
@@ -136,20 +132,40 @@ impl From<Problem> for AgentError {
     }
 }
 
-impl From<Problem> for Notice {
-    fn from(problem: Problem) -> Self {
-        let reason = match problem {
-            Problem::Offline
-            | Problem::Outage
-            | Problem::Timeout
-            | Problem::Cli
-            | Problem::Interrupted => NoticeReason::ProviderUnreachable,
-            Problem::InvalidInput | Problem::InvalidOutput => NoticeReason::InvalidView,
-            Problem::Storage | Problem::Unreadable | Problem::Undeleted => NoticeReason::Internal,
-            Problem::RateLimit => NoticeReason::UsageLimit,
+impl Problem {
+    fn stopped(self, provider: ProviderId, spoke: bool) -> Notice {
+        let reason = match self {
+            Self::Offline | Self::Outage | Self::Timeout | Self::Cli | Self::Interrupted => {
+                NoticeReason::ProviderUnreachable
+            }
+            Self::InvalidInput | Self::InvalidOutput => NoticeReason::InvalidView,
+            Self::Storage | Self::Unreadable | Self::Undeleted => NoticeReason::Internal,
+            Self::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
         };
-        notice(reason, &problem.to_string(), true)
+        let name = status(provider, ProviderState::Disconnected).label;
+        let detail = match self {
+            Self::InvalidOutput => {
+                format!("What {name} wrote couldn't be checked, so it isn't shown.")
+            }
+            Self::Offline | Self::Interrupted if spoke => {
+                format!("The rest of {name}'s answer didn't come through.")
+            }
+            Self::Offline | Self::Interrupted => {
+                format!("The results are here, but {name}'s answer didn't come through.")
+            }
+            _ => self.to_string(),
+        };
+        let mut stopped = notice(reason, &detail, false);
+        match self {
+            Self::Undeleted => stopped.title = "Deletion wasn't confirmed".into(),
+            _ if spoke => stopped.title = format!("{name} stopped before finishing"),
+            Self::InvalidInput | Self::InvalidOutput | Self::Storage | Self::Unreadable => {
+                stopped.title = format!("{name} couldn't add an answer");
+            }
+            _ => {}
+        }
+        stopped
     }
 }
 
@@ -185,6 +201,7 @@ pub(super) struct Providers {
     #[cfg(feature = "test-hooks")]
     project_test: bool,
     login: Mutex<Option<copilot::Pending>>,
+    questions: copilot::Questions,
     gpt: Arc<Mutex<chatgpt::Login>>,
     // Held only while a connection is saved or removed.
     changing: Mutex<()>,
@@ -216,6 +233,7 @@ impl Providers {
             #[cfg(feature = "test-hooks")]
             project_test: worker::ProjectTest::enabled().map_err(AgentError::Provider)?,
             login: Mutex::new(None),
+            questions: copilot::Questions::default(),
             gpt: Arc::default(),
             changing: Mutex::default(),
             signed_out: SignedOut::default(),
@@ -341,6 +359,7 @@ impl Agent {
             (ProviderId::Copilot, Connect::SignIn) => {
                 let mut guard = self.providers.login.lock().await;
                 *guard = None;
+                self.providers.questions.stop();
                 match timeout(
                     COPILOT_SIGN_IN_TIMEOUT,
                     copilot::connect(self.kernel.clone()),
@@ -387,30 +406,12 @@ impl Agent {
             // Only now, or a request could still start with the old connection
             // and miss the signal.
             self.providers.signed_out.of(id).notify_waiters();
+            if id == ProviderId::Copilot {
+                self.providers.questions.stop();
+            }
             removed?;
         }
         Ok(status(id, ProviderState::Disconnected))
-    }
-
-    /// Has a model say something about what is already shown, sentence by sentence.
-    pub(super) async fn tell<C: Fn() -> f64>(
-        &self,
-        telling: Telling,
-        memories: &[MemoryCue],
-        speaker: &mut Speaker<'_, C>,
-        timing: &mut Timing,
-    ) -> std::result::Result<(), Notice> {
-        let provider = telling.coming.provider;
-        // Subscribe before reading the credential. Signing out must also stop who speaks.
-        let signed_out = self.providers.signed_out.of(provider).notified();
-        let model = self.connected_model(provider).await?;
-        tokio::select! {
-            biased;
-            _ = signed_out => Err(Problem::Missing.into()),
-            told = model.tell(telling, memories, speaker) => told,
-        }?;
-        timing.compose_ms = timing.compose_ms.max(speaker.first_ms.unwrap_or_default());
-        Ok(())
     }
 
     async fn connected_model(&self, provider: ProviderId) -> Call<Model<'_>> {
@@ -421,17 +422,20 @@ impl Agent {
         if provider == ProviderId::Copilot && self.pending_login().await?.is_some() {
             return Err(Problem::SignIn);
         }
-        let access = if provider == ProviderId::Gpt {
-            self.gpt_access().await?
-        } else {
-            Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)?
-        };
         Ok(Model {
             provider,
-            access,
+            access: self.access(provider).await?,
             api: &self.providers.api,
             kernel: self.kernel.as_ref(),
         })
+    }
+
+    /// The saved connection, fit for one request. A plan's token may be a new one by the next.
+    async fn access(&self, provider: ProviderId) -> Call<Access> {
+        if provider == ProviderId::Gpt {
+            return self.gpt_access().await;
+        }
+        Access::load(&self.fs, self.kernel.as_ref(), provider)?.ok_or(Problem::Missing)
     }
 }
 
@@ -455,128 +459,5 @@ impl Model<'_> {
             return Err(Problem::InvalidOutput);
         }
         Ok(text)
-    }
-
-    #[cfg(test)]
-    async fn request(&self, system: &str, input: &str) -> Call<ViewPlan> {
-        let text = self.complete(system, input).await?;
-        let plan: ViewPlan = serde_json::from_str(&text).map_err(|_| Problem::InvalidOutput)?;
-        if plan.cards.iter().all(|card| card.items.is_empty())
-            || self
-                .access
-                .echoed_by(&serde_json::to_string(&plan).map_err(|_| Problem::InvalidOutput)?)
-        {
-            return Err(Problem::InvalidOutput);
-        }
-        Ok(plan)
-    }
-
-    async fn tell<C: Fn() -> f64>(
-        &self,
-        telling: Telling,
-        memories: &[MemoryCue],
-        speaker: &mut Speaker<'_, C>,
-    ) -> std::result::Result<(), Notice> {
-        let Telling {
-            coming,
-            mut selection,
-            view,
-        } = telling;
-        let mut input = prompt::input(&mut selection, memories)?;
-        input["already_shown"] = prompt::shown(&view);
-        let system = prompt::words(coming.room);
-        let text = timeout(TURN_TIMEOUT, self.complete(&system, &input.to_string())).await;
-        let text = text.map_err(|_| Problem::Timeout)??;
-        let known: Vec<_> = selection.hits.iter().map(|hit| &hit.item).collect();
-        let mut said = false;
-        for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            let Ok(line) = serde_json::from_str::<prompt::Line>(line) else {
-                continue;
-            };
-            let about = known
-                .iter()
-                .filter(|item| line.about.contains(&item.id))
-                .map(|item| Named {
-                    id: item.id.clone(),
-                    title: item.title.clone(),
-                });
-            let sentence = Sentence {
-                about: about.take(4).collect(),
-                text: line.says,
-            };
-            // Only the sentence is new. The cards are what its numbers are held against.
-            let about_it = ViewSpec {
-                summary: Some(sentence.text.clone()),
-                ..view.clone()
-            };
-            if akash_cards::check_sentence(&sentence, &known).is_err()
-                || numbers::check(about_it, &selection, &input, false).is_err()
-            {
-                continue;
-            }
-            if !speaker
-                .say(self.access.model(self.provider), sentence)
-                .await
-            {
-                break;
-            }
-            said = true;
-        }
-        if said {
-            Ok(())
-        } else {
-            Err(Problem::InvalidOutput.into())
-        }
-    }
-
-    #[cfg(test)]
-    async fn compose(
-        &self,
-        mut selection: Selection,
-        memories: &[MemoryCue],
-        id: String,
-        uptime_us: impl Fn() -> u64,
-        out: &mpsc::Sender<AgentEvent>,
-        timing: &mut Timing,
-    ) -> std::result::Result<ViewSpec, Notice> {
-        let mut system = prompt::system();
-        let input = prompt::input(&mut selection, memories)?;
-        let wire = input.to_string();
-        for attempt in 0..2 {
-            if attempt > 0 {
-                thinking(out, Stage::Composing).await?;
-            }
-            let start = uptime_us();
-            let result = timeout(TURN_TIMEOUT, self.request(&system, &wire)).await;
-            timing.compose_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
-            let plan = match result.map_err(|_| Problem::Timeout)? {
-                Ok(plan) => plan,
-                Err(Problem::InvalidOutput) => {
-                    system.push_str("\nCorrect the previous invalid output. Provide a single complete ViewPlan JSON object with real items and no extra fields.");
-                    continue;
-                }
-                Err(problem) => return Err(problem.into()),
-            };
-            thinking(out, Stage::Checking).await?;
-            let start = uptime_us();
-            let provenance = Provenance::Model {
-                provider: self.provider,
-                model: self.access.model(self.provider).into(),
-            };
-            let checked = prompt::bind_window(plan, &selection)
-                .and_then(|plan| selection.resolve(plan, id.clone(), provenance))
-                .and_then(|view| numbers::check(view, &selection, &input, attempt == 1));
-            timing.check_ms += uptime_us().saturating_sub(start) as f64 / 1000.0;
-            match checked {
-                Ok(view) => return Ok(view),
-                Err(faults) => {
-                    system.push_str("\nCorrect these errors in the previous result:");
-                    for fault in faults.iter().take(4) {
-                        system.push_str(&format!("\n{}: {}", fault.at, fault.problem));
-                    }
-                }
-            }
-        }
-        Err(Problem::InvalidOutput.into())
     }
 }
