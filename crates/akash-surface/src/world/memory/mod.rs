@@ -75,6 +75,20 @@ enum Pending {
     Preview(Arc<files::Preview>),
 }
 
+/// Only enabling memory for an import returns to its button. Pausing ends that
+/// request, so forgetting the remaining memories won't ask to import again.
+fn after_consent(enabled: bool, pending: Option<&Pending>) -> Option<Pending> {
+    if !enabled {
+        return None;
+    }
+    match pending {
+        Some(Pending::Consent(Draft { fact: None, .. }) | Pending::Focus(Transfer::Import)) => {
+            Some(Pending::Focus(Transfer::Import))
+        }
+        _ => None,
+    }
+}
+
 fn paused(status: &MemoryStatus) -> bool {
     matches!(
         status.offer.as_ref().map(|offer| &offer.deed),
@@ -223,17 +237,8 @@ impl Book {
                 "Open your memories and turn memory on again."
             };
             let ordered = agents::undo_elsewhere_first(self.world, how);
-            let importing = self.pending.with_untracked(|at| {
-                matches!(
-                    at,
-                    Some(
-                        Pending::Consent(Draft { fact: None, .. })
-                            | Pending::Focus(Transfer::Import)
-                    )
-                )
-            });
             self.pending
-                .set(importing.then_some(Pending::Focus(Transfer::Import)));
+                .update(|at| *at = after_consent(status.enabled, at.as_ref()));
             self.changed();
             self.world.say(status.message, None);
             if let Some(fact) = pending {
@@ -255,6 +260,14 @@ impl Book {
             };
             live::post::<()>("/api/memory/forget", &ConfirmForget { target, seen }, None).await?;
             agents::undo_elsewhere(self.world, "Forgotten memories can't be brought back.");
+            // The paused list can also be opened through Import or Export. Once
+            // emptied, it should not repeat the command that opened it.
+            if self
+                .pending
+                .with_untracked(|at| matches!(at, Some(Pending::Focus(_))))
+            {
+                self.pending.set(None);
+            }
             self.changed();
             self.world.say(message, None);
             Ok(())
@@ -338,5 +351,27 @@ pub fn wants(world: World, request: &mut StreamRequest) {
 pub fn hears(world: World, event: &StreamEvent) {
     if let StreamEvent::Memory { receipt } = event {
         Book::of(world).receipt(&receipt.message, receipt.undo);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_consent_for_import_returns_to_the_picker_button() {
+        let first = Pending::Focus(Transfer::Import);
+        let resume = Pending::Consent(Draft {
+            fact: None,
+            resume: Some(false),
+        });
+        for request in [first, resume] {
+            let next = after_consent(true, Some(&request));
+            assert!(matches!(next, Some(Pending::Focus(Transfer::Import))));
+            assert!(after_consent(false, next.as_ref()).is_none());
+        }
+        assert!(after_consent(true, None).is_none());
+        let export = Pending::Focus(Transfer::Export);
+        assert!(after_consent(true, Some(&export)).is_none());
     }
 }
