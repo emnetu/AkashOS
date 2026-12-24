@@ -20,6 +20,8 @@ pub struct Did {
     pub head: String,
     pub what: Done,
     pub at_ms: i64,
+    /// How to take it back, as it stood under the button.
+    pub back: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +135,7 @@ mod tests {
             head: "a1".into(),
             what,
             at_ms: 5,
+            back: None,
         };
         let mut list = list(&[31]);
         assert!(did(Done::SentBack).stands(&list));

@@ -13,8 +13,12 @@ use leptos::{prelude::*, task::spawn_local};
 use serde::Serialize;
 
 mod acts;
+mod acts_view;
 mod by_file;
+mod change;
+mod decide;
 mod facts;
+mod offer;
 pub mod page;
 mod places;
 mod rows;
@@ -24,7 +28,11 @@ mod says;
 mod talk;
 pub mod words;
 
-use self::rows::{Did, Done, Row};
+use self::{
+    decide::Tried,
+    offer::Plan,
+    rows::{Did, Row},
+};
 use super::{
     super::state::{Place, Thing, World},
     service,
@@ -56,6 +64,9 @@ pub struct Pulls {
     pub picked: RwSignal<Option<u64>>,
     /// What was decided here, until GitHub's list says the same.
     pub did: RwSignal<Vec<Did>>,
+    plans: RwSignal<Vec<Plan>>,
+    tried: RwSignal<Vec<Tried>>,
+    is_planning: StoredValue<bool>,
     /// The one whose lines are in the column. A file can be in front of it.
     pub open: RwSignal<Option<Seen>>,
     /// What is known about that one. It stays when it isn't in the list any more.
@@ -121,6 +132,9 @@ impl Pulls {
             chosen,
             picked,
             did: RwSignal::new(Vec::new()),
+            plans: RwSignal::new(Vec::new()),
+            tried: RwSignal::new(Vec::new()),
+            is_planning: StoredValue::new(false),
             open,
             shown,
             all: StoredValue::new(Vec::new()),
@@ -290,6 +304,7 @@ impl Work {
 
     /// Another row. Nothing else changes, so `Esc` doesn't lead back through all of them.
     pub fn pick_pull(&self, number: u64) {
+        self.pulls.forget_refusals();
         self.pulls.picked.set(Some(number));
         self.read_ahead();
     }
@@ -355,6 +370,7 @@ impl Work {
     /// Reads what the service has kept, before anybody asks for it.
     pub fn begin_pulls(&self) {
         if !self.area.world.sample {
+            self.plan_ahead();
             self.read_pulls(LIST);
         }
     }

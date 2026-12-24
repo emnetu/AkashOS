@@ -3,7 +3,7 @@
 //! decide isn't there.
 
 use akash_proto::{
-    MergeWay, PullCheckState as Check, PullMerging, PullPlaces, PullRequest, PullTurn,
+    Foreign, MergeWay, PullCheckState as Check, PullMerging, PullPlaces, PullRequest, PullTurn,
 };
 
 use super::{
@@ -114,10 +114,14 @@ fn send_back(agent: &str) -> Act {
     }
 }
 
-fn answer(pull: &PullRequest) -> Act {
+/// Whoever looks at it: who said something last, or else who was asked.
+pub fn reader(pull: &PullRequest) -> Option<&Foreign> {
     let reviewer = pull.reviews.first().map(|review| &review.by.name);
-    let reader = reviewer.or(pull.waits_for.first());
-    let says = match reader {
+    reviewer.or(pull.waits_for.first())
+}
+
+fn answer(pull: &PullRequest) -> Act {
+    let says = match reader(pull) {
         Some(reader) => vec![
             own("Under your name. "),
             Part::Name(reader.0.clone()),
@@ -272,6 +276,7 @@ mod tests {
             head: "a1".into(),
             what: Done::Closed,
             at_ms: 0,
+            back: None,
         };
         let ways = [MergeWay::Squash];
         assert!(acts(&row, &ways, &PullPlaces::default(), Some(&did)).is_empty());

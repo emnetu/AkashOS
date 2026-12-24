@@ -7,7 +7,7 @@ use akash_proto::{
 
 use super::{
     super::back,
-    acts::can_go_in,
+    acts::{can_go_in, reader},
     rows::{Did, Done, Row},
     words,
 };
@@ -138,6 +138,21 @@ pub fn sign(pull: &PullRequest, did: Option<&Did>) -> Icon {
         (None, PullTurn::Checks) => Icon::Ring,
         (None, PullTurn::Others) if is_repaired(pull) => Icon::Ring,
         (None, PullTurn::Others) => Icon::Clock,
+    }
+}
+
+/// What stands in the place of the buttons, once it was decided.
+pub fn decided(pull: &PullRequest, did: &Did) -> Vec<Part> {
+    match did.what {
+        Done::Merged | Done::Closed => did.back.clone().map(own).into_iter().collect(),
+        Done::SentBack => {
+            let agent = Part::Name(maker(pull));
+            vec![own("It comes back here when "), agent, own(" is done.")]
+        }
+        Done::Answered => match reader(pull) {
+            Some(reader) => vec![Part::Name(reader.0.clone()), own(" is next.")],
+            None => vec![own("Everybody there can read it now.")],
+        },
     }
 }
 
@@ -304,9 +319,15 @@ mod tests {
             head: "a1".into(),
             what,
             at_ms: NOW,
+            back: Some("It can be opened again.".into()),
         };
         let said = |row: &Row, what| line(row, Some(&did(what)), true, &clock());
         assert_eq!(said(&one, Done::SentBack), "You sent it back at 15:20.");
+        let agent = Part::Name("Dunlin".into());
+        let next = vec![own("It comes back here when "), agent, own(" is done.")];
+        assert_eq!(decided(&one.pull, &did(Done::SentBack)), next);
+        let back = [own("It can be opened again.")];
+        assert_eq!(decided(&one.pull, &did(Done::Closed)), back);
         one.is_gone = true;
         assert_eq!(said(&one, Done::Merged), "Merged at 15:20.");
         let gone = line(&one, None, true, &clock());
