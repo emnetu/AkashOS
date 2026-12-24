@@ -27,6 +27,9 @@ pub fn ByFile(view: View) -> impl IntoView {
             Files::Unasked | Files::Asking => {
                 view! { <p class="w-work-late">"Reading what it changes"</p> }.into_any()
             }
+            Files::Missing => {
+                view! { <p class="notice">"AkashOS doesn't have its lines."</p> }.into_any()
+            }
             Files::Refused(message) => view! {
                 <div class="notice" role="alert">
                     <p>{message}</p>

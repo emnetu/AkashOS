@@ -1,27 +1,36 @@
-//! The pull requests of a project, at its head: how many places are left, and a row for each.
-//! One of them is chosen, and stands beside the rows with what it changes.
+//! The pull requests of a project, at its head: how many places are taken, a row for each, and
+//! below them what waits for a place. One of the rows is chosen, and stands beside them.
 
-use akash_proto::{GitHubTrouble, GitHubWayOut, GitHubWhy, PullRequests, PullTurn};
+use akash_proto::{GitHubTrouble, GitHubWhy, PullRequests};
 use leptos::prelude::*;
 use web_sys::{KeyboardEvent, MouseEvent};
 
-use super::{ROWS, acts::can_go_in, page::outside, rows, says, words};
-use crate::world::{
-    focus,
-    icon::Sign,
-    work::{back, state::Work},
+use super::{
+    Pulls, ROWS,
+    rows::{self, Which},
+    says::{self, Told},
+    trouble::Trouble,
+};
+use crate::{
+    canvas::cards::format::Clock,
+    world::{
+        focus,
+        icon::Sign,
+        work::{back, state::Work},
+    },
 };
 
-/// So many rows show before the rest is counted.
+/// So many rows show before the rest is counted, and so many of those that wait.
 const MOST: usize = 8;
+const WAITING: usize = 4;
 
 /// Whether this place has something to say about pull requests. A project that isn't on
 /// GitHub never has.
 pub fn tells(list: Option<&PullRequests>) -> bool {
     list.is_some_and(|list| {
         let is_wanted = |trouble: &GitHubTrouble| trouble.why != GitHubWhy::NoRemote;
-        let has_any = !list.mine.is_empty() || !list.to_review.is_empty();
-        has_any || list.trouble.as_ref().is_some_and(is_wanted)
+        let has_none = list.mine.is_empty() && list.to_review.is_empty() && list.next.is_empty();
+        !has_none || list.trouble.as_ref().is_some_and(is_wanted)
     })
 }
 
@@ -29,48 +38,39 @@ pub fn tells(list: Option<&PullRequests>) -> bool {
 pub fn Places(work: Work) -> impl IntoView {
     let pulls = work.pulls;
     let clock = move || back::clock(work.area.world);
-    let has_rows = Memo::new(move |_| pulls.rows.with(|rows| !rows.is_empty()));
-    let title = move || pulls.now.with(|now| now.as_ref().map(says::title));
-    let source = move || pulls.now.with(|now| Some(says::source(now.as_ref()?, &clock())));
-    let numbers = Memo::new(move |_| {
-        let number = |row: &rows::Row| row.pull.number;
-        pulls
-            .rows
-            .with(|rows| rows.iter().map(number).collect::<Vec<_>>())
-    });
-    let all = RwSignal::new(false);
-    let shown = Memo::new(move |_| {
-        let mut shown = numbers.get();
-        let chosen = pulls.chosen.with(|row| Some(row.as_ref()?.pull.number));
-        let is_hidden = |shown: &[u64]| shown[MOST - 1..].iter().any(|one| Some(*one) == chosen);
-        if shown.len() > MOST && !all.get() && !is_hidden(&shown) {
-            shown.truncate(MOST - 1);
-        }
-        shown
-    });
-    let left = Memo::new(move |_| numbers.with(Vec::len) - shown.with(Vec::len));
+    let is_sample = work.area.world.sample;
+    let told = move |says: fn(&PullRequests) -> String| {
+        move || pulls.now.with(|now| now.as_ref().map(says))
+    };
+    let source = move || {
+        let says = |now: &PullRequests| says::source(now, is_sample, &clock());
+        pulls.now.with(|now| now.as_ref().map(says))
+    };
+    let of = move |is_wanted: fn(&Which) -> bool| {
+        Memo::new(move |_| {
+            let all = pulls.choices().into_iter();
+            all.filter(is_wanted).collect::<Vec<_>>()
+        })
+    };
+    let open = of(|which| matches!(which, Which::Pull(_)));
+    let waiting = of(|which| matches!(which, Which::Next(_)));
     view! {
         <section
             class="w-work-pulls"
             aria-label="Pull requests"
             data-field=ROWS
             tabindex="-1"
-            on:keydown=move |event| work.walk_pulls(&event)
+            on:keydown=move |key| work.walk_rows(&key)
         >
-            <Show when=move || has_rows.get()>
+            <Show when=move || pulls.which.with(Option::is_some)>
                 <header>
                     <small>{source}</small>
-                    <h3>{title}</h3>
+                    <h3>{told(says::title)}</h3>
                 </header>
-                <ul>
-                    <For each=move || shown.get() key=|number| *number let:number>
-                        <li><One work number /></li>
-                    </For>
-                </ul>
-                <Show when=move || { left.get() > 0 }>
-                    <button class="link w-work-more" on:click=move |_| all.set(true)>
-                        {move || format!("{} more", left.get())}
-                    </button>
+                <Rows work all=open most=MOST />
+                <Show when=move || waiting.with(|waiting| !waiting.is_empty())>
+                    <h4>{told(|list| says::waiting(list).to_owned())}</h4>
+                    <Rows work all=waiting most=WAITING />
                 </Show>
             </Show>
             <Trouble work />
@@ -78,105 +78,142 @@ pub fn Places(work: Work) -> impl IntoView {
     }
 }
 
+#[component]
+fn Rows(work: Work, all: Memo<Vec<Which>>, most: usize) -> impl IntoView {
+    let is_whole = RwSignal::new(false);
+    let shown = Memo::new(move |_| {
+        let mut shown = all.get();
+        let chosen = work.pulls.which.get();
+        let is_it = |which: &Which| chosen.as_ref() == Some(which);
+        let is_hidden = shown.iter().skip(most - 1).any(is_it);
+        if shown.len() > most && !is_whole.get() && !is_hidden {
+            shown.truncate(most - 1);
+        }
+        shown
+    });
+    let left = Memo::new(move |_| all.with(Vec::len) - shown.with(Vec::len));
+    view! {
+        <ul>
+            <For each=move || shown.get() key=Which::clone let:which>
+                <li><One work which /></li>
+            </For>
+        </ul>
+        <Show when=move || { left.get() > 0 }>
+            <button class="link w-work-more" on:click=move |_| is_whole.set(true)>
+                {move || format!("{} more", left.get())}
+            </button>
+        </Show>
+    }
+}
+
 /// What it is called, how it stands, and who made it. The rest is beside the rows.
 #[component]
-fn One(work: Work, number: u64) -> impl IntoView {
-    let pulls = work.pulls;
-    let clock = move || back::clock(work.area.world);
-    let row = Memo::new(move |_| {
-        let is_it = |row: &&rows::Row| row.pull.number == number;
-        pulls.rows.with(|rows| rows.iter().find(is_it).cloned())
+fn One(work: Work, which: Which) -> impl IntoView {
+    let (pulls, world) = (work.pulls, work.area.world);
+    let field = field(&which);
+    let id = |what: &str| format!("w-work-{what}-{}-{field}", work.place.key);
+    let (title, line) = (id("title"), id("line"));
+    let about = format!("{title} {line}");
+    let which = StoredValue::new(which);
+    let told = Memo::new(move |_| {
+        which.with_value(|which| pulls.told(which, &back::clock(world)))
     });
-    let did = Memo::new(move |_| pulls.did(number));
     let is_chosen = Memo::new(move |_| {
-        let is_it = |row: &rows::Row| row.pull.number == number;
-        pulls.chosen.with(|row| row.as_ref().is_some_and(is_it))
+        which.with_value(|which| pulls.which.with(|chosen| chosen.as_ref() == Some(which)))
     });
-    let is_ready = Memo::new(move |_| {
-        let ways = pulls.now.with(|now| Some(now.as_ref()?.merges.clone()));
-        row.with(|row| can_go_in(&row.as_ref()?.pull, &ways?).then_some(()))
-            .is_some()
-    });
-    let title = move || row.with(|row| Some(row.as_ref()?.pull.title.0.clone()));
-    let line = move || {
-        let did = did.get();
-        row.with(|row| {
-            let row = row.as_ref()?;
-            Some(says::line(row, did.as_ref(), is_ready.get(), &clock()))
-        })
+    let says = move |part: fn(&Told) -> String| {
+        move || told.with(|told| told.as_ref().map(part).unwrap_or_default())
     };
-    let sign = move || {
-        let did = did.get();
-        let icon = row.with(|row| Some(says::sign(&row.as_ref()?.pull, did.as_ref())));
-        icon.map(|icon| view! { <Sign icon /> })
-    };
-    let needs = move || {
-        let is_yours = row.with(|row| {
-            let row = row.as_ref()?;
-            Some(row.pull.standing.turn == PullTurn::Yours && !row.is_gone)
-        });
-        (is_yours == Some(true) && did.with(Option::is_none)).then_some("")
-    };
-    let made = Memo::new(move |_| {
-        let made = |row: &rows::Row| (says::maker(&row.pull), row.pull.opened_ms);
-        row.with(|row| row.as_ref().map(made))
-    });
-    let made = move || {
-        made.get().map(|(maker, at_ms)| {
-            let when = words::long_ago(at_ms, &clock());
-            view! { <bdi>{maker}</bdi> ", " {when} }
-        })
+    let sign = Memo::new(move |_| told.with(|told| Some(told.as_ref()?.sign)));
+    let number = Memo::new(move |_| told.with(|told| told.as_ref()?.number));
+    let is_needed = move || told.with(|told| told.as_ref().is_some_and(Told::needs_them));
+    let at = move || {
+        let at = told.with(|told| told.as_ref().map(|told| told.at.clone()));
+        at.filter(|at| !at.is_empty()).map(|at| format!(", {at}"))
     };
     let press = move |event: MouseEvent| {
         if event.detail() < 2 {
-            work.press_pull(number);
+            work.press_row(which.get_value());
         }
     };
-    let id = move |what: &str| format!("pull-{what}-{}-{number}", work.place.key);
-    let about = format!("{} {}", id("title"), id("line"));
     view! {
         <button
             class="w-work-pull"
-            aria-label=words::named(number)
+            aria-label=says(|told| told.name.clone())
             aria-describedby=about
             aria-current=move || is_chosen.get().then_some("true")
             data-first=move || is_chosen.get().then_some("")
-            data-field=field(number)
-            data-needs=needs
+            data-field=field.clone()
+            data-needs=move || is_needed().then_some("")
             on:click=press
         >
-            {sign}
-            <span id=id("title")>
-                <data value=number.to_string()>{number}</data>
-                <b><bdi>{title}</bdi></b>
+            {move || sign.get().map(|icon| view! { <Sign icon /> })}
+            <span id=title>
+                {move || {
+                    let number = number.get();
+                    number.map(|number| view! { <data value=number.to_string()>{number}</data> " " })
+                }}
+                <b><bdi>{says(|told| told.title.clone())}</bdi></b>
             </span>
-            <span id=id("line")>{line}</span>
-            <small>{made}</small>
+            <span id=line>{says(|told| told.line.clone())}</span>
+            <small><bdi>{says(|told| told.maker.clone())}</bdi> {at}</small>
         </button>
     }
 }
 
 /// What the focus finds a row by.
-fn field(number: u64) -> String {
-    format!("pull-{number}")
+pub fn field(which: &Which) -> String {
+    match which {
+        Which::Pull(number) => format!("pull-{number}"),
+        Which::Next(run) => format!("next-{}", run.0),
+    }
+}
+
+impl Pulls {
+    /// Every row there is, from the top.
+    fn choices(&self) -> Vec<Which> {
+        self.now.with(|now| {
+            let next = now.as_ref().map(|now| now.next.as_slice());
+            self.rows
+                .with(|rows| rows::all(rows, next.unwrap_or_default()))
+        })
+    }
+
+    fn told(&self, which: &Which, clock: &Clock) -> Option<Told> {
+        self.now.with(|now| {
+            let now = now.as_ref()?;
+            let number = match which {
+                Which::Pull(number) => *number,
+                Which::Next(run) => {
+                    let next = now.next.iter().find(|next| next.run.run_id == *run)?;
+                    return Some(says::told_next(next, clock));
+                }
+            };
+            let did = self.did(number);
+            self.rows.with(|rows| {
+                let row = rows.iter().find(|row| row.pull.number == number)?;
+                Some(says::told(row, did.as_ref(), &now.merges, clock))
+            })
+        })
+    }
 }
 
 impl Work {
     /// The first press shows it beside the rows, and one on what shows there goes closer.
-    fn press_pull(&self, number: u64) {
-        let is_it = |row: &Option<rows::Row>| {
-            row.as_ref()
-                .is_some_and(|row| row.pull.number == number && !row.is_gone)
+    fn press_row(&self, which: Which) {
+        let is_beside = self.pulls.which.get_untracked().as_ref() == Some(&which);
+        let closer = |row: &Option<rows::Row>| {
+            let row = row.as_ref()?;
+            (!row.is_gone && self.pulls.can_show_lines(&row.pull)).then_some(row.pull.number)
         };
-        if self.pulls.chosen.with_untracked(is_it) && self.has_room_beside() {
-            self.open_lines(number);
-        } else {
-            self.show_pull(number);
+        match self.pulls.chosen.with_untracked(closer) {
+            Some(number) if is_beside && self.has_room_beside() => self.open_lines(number),
+            _ => self.show_pull(which),
         }
     }
 
     /// Up and down choose. The other half follows in the same moment, and nothing else does.
-    fn walk_pulls(&self, key: &KeyboardEvent) {
+    fn walk_rows(&self, key: &KeyboardEvent) {
         if key.alt_key() || key.shift_key() || key.meta_key() || key.ctrl_key() {
             return;
         }
@@ -186,49 +223,15 @@ impl Work {
             _ => return,
         };
         key.prevent_default();
-        let picked = self.pulls.picked.get_untracked();
-        let next = |rows: &Vec<rows::Row>| rows::beside(rows, picked, by);
-        let Some(next) = self.pulls.rows.with_untracked(next) else {
+        let all = untrack(|| self.pulls.choices());
+        let chosen = self.pulls.which.get_untracked();
+        let Some(next) = chosen.and_then(|chosen| rows::beside(&all, &chosen, by)) else {
             return;
         };
+        let field = field(&next);
         self.pick_pull(next);
         if let Some(thing) = self.thing() {
-            focus::to_field(self.area.world, thing, field(next));
+            focus::to_field(self.area.world, thing, field);
         }
-    }
-}
-
-/// Why the list isn't newer, and what somebody can do about it.
-#[component]
-fn Trouble(work: Work) -> impl IntoView {
-    let now = work.pulls.now;
-    let trouble = Memo::new(move |_| {
-        let is_wanted = |trouble: &GitHubTrouble| trouble.why != GitHubWhy::NoRemote;
-        now.with(|now| now.as_ref()?.trouble.clone().filter(is_wanted))
-    });
-    let way_out = move |way_out: GitHubWayOut| match way_out {
-        GitHubWayOut::SayYes => {
-            let yes = move |event: MouseEvent| {
-                if event.is_trusted() && event.detail() < 2 {
-                    work.allow_github();
-                }
-            };
-            Some(view! { <button class="link" on:click=yes>"Let it read them"</button> }.into_any())
-        }
-        GitHubWayOut::TryAgain => {
-            let again = move |_| work.ask_github();
-            Some(view! { <button class="link" on:click=again>"Try again"</button> }.into_any())
-        }
-        GitHubWayOut::Wait { until_ms } => {
-            let at = move || words::when(until_ms, &back::clock(work.area.world));
-            Some(view! { <small>"AkashOS asks again at " {at}</small> }.into_any())
-        }
-        GitHubWayOut::Type { command } => Some(view! { <code>{command}</code> }.into_any()),
-        GitHubWayOut::Open { address } => outside(&address, "Open GitHub", "link"),
-    };
-    move || {
-        trouble.get().map(|trouble| {
-            view! { <p class="w-work-trouble">{trouble.says} " " {way_out(trouble.way_out)}</p> }
-        })
     }
 }

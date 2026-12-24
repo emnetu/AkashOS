@@ -29,6 +29,7 @@ mod samples;
 mod says;
 mod speaks;
 mod talk;
+mod trouble;
 mod undo;
 pub mod words;
 
@@ -111,6 +112,8 @@ pub enum Files {
     Unasked,
     Asking,
     Here(Arc<PullFiles>),
+    /// Whoever keeps the list doesn't know them.
+    Missing,
     Refused(String),
 }
 
@@ -226,6 +229,12 @@ impl Pulls {
     fn has_lines(&self, of: &Seen) -> bool {
         self.known(of)
             .is_some_and(|changes| matches!(changes.files.get_untracked(), Files::Here(_)))
+    }
+
+    /// Whether there is anything one step closer. A size alone opens nothing.
+    pub fn can_show_lines(&self, pull: &PullRequest) -> bool {
+        let changes = self.known(&seen(pull));
+        !changes.is_some_and(|changes| matches!(changes.files.get(), Files::Missing))
     }
 
     /// What shows, and what someone is likely to open next.
@@ -518,6 +527,7 @@ impl Work {
         let is_old = matches!(&answer, Err(refused) if refused.status == Some(409));
         files.try_set(match answer {
             Ok(read) => Files::Here(Arc::new(read)),
+            Err(refused) if refused.status == Some(404) => Files::Missing,
             Err(refused) => Files::Refused(refused.message),
         });
         if is_old {

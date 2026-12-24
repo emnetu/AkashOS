@@ -27,6 +27,8 @@ pub enum Part {
 /// One row, word for word.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Told {
+    /// What its button is called. A title from GitHub never is.
+    pub name: String,
     pub sign: Icon,
     pub number: Option<u64>,
     pub title: String,
@@ -125,6 +127,7 @@ fn at(ms: i64, clock: &Clock) -> String {
 pub fn told(row: &Row, did: Option<&Did>, ways: &[MergeWay], clock: &Clock) -> Told {
     let pull = &row.pull;
     Told {
+        name: words::named(pull.number),
         sign: sign(row, did),
         number: Some(pull.number),
         title: pull.title.0.clone(),
@@ -135,7 +138,10 @@ pub fn told(row: &Row, did: Option<&Did>, ways: &[MergeWay], clock: &Clock) -> T
 }
 
 pub fn told_next(next: &PullWaiting, clock: &Clock) -> Told {
+    let agent = &next.run.name;
+    let has = if next.ready { "has finished" } else { "works on" };
     Told {
+        name: format!("What {agent} {has}"),
         sign: if next.ready { Icon::Clock } else { Icon::Ring },
         number: None,
         title: next.title.0.clone(),
@@ -143,7 +149,7 @@ pub fn told_next(next: &PullWaiting, clock: &Clock) -> Told {
             Some(ms) => format!("Finished {}.", at(ms, clock)),
             None => first(&next.line).0.to_owned(),
         },
-        maker: next.run.name.clone(),
+        maker: agent.clone(),
         at: String::new(),
     }
 }
