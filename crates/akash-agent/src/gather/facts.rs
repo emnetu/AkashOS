@@ -3,7 +3,58 @@
 
 use akash_proto::{Item, ItemBody, Unit};
 
-use crate::intent::words::{Gap, Word, read, stem};
+use crate::intent::{
+    Clause, Day, when,
+    words::{Gap, Word, read, stem},
+};
+
+/// The date of a document and a date mentioned in it are different facts.
+pub(crate) enum DocumentDate<'a> {
+    Created,
+    Edited,
+    Passage(&'a str),
+}
+
+pub(crate) fn document_date<'a>(
+    clause: &Clause,
+    item: &'a Item,
+    day: Day,
+) -> Option<DocumentDate<'a>> {
+    for part in &clause.parts {
+        if part.not {
+            continue;
+        }
+        match stem(&part.said).as_str() {
+            "creat" | "writ" | "write" | "author" => return Some(DocumentDate::Created),
+            "edit" | "chang" | "updat" | "modify" | "sav" | "touch" => {
+                return Some(DocumentDate::Edited);
+            }
+            _ => {}
+        }
+    }
+    // The event in question has to be dated in the same sentence.
+    let title = read(&item.title);
+    let subjects: Vec<_> = clause
+        .topics()
+        .map(|p| stem(&p.said))
+        .filter(|subject| !title.iter().any(|w| w.stem == *subject))
+        .collect();
+    if subjects.is_empty() {
+        return None;
+    }
+    let says_when = |sentence: &&str| {
+        let words = read(sentence);
+        subjects
+            .iter()
+            .all(|subject| words.iter().any(|w| w.stem == *subject))
+            && !when::find(&words, day).is_empty()
+    };
+    passages(item)
+        .into_iter()
+        .flat_map(split)
+        .find(says_when)
+        .map(DocumentDate::Passage)
+}
 
 /// What kind of quantity a question is after.
 #[derive(Debug, Clone, PartialEq)]

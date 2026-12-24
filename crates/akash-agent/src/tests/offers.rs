@@ -304,6 +304,9 @@ fn no_match_has_no_project_action_or_suggestion() {
     .unwrap();
     for query in [
         "Who is the ruler of Asturias?",
+        "Did Kenji read the email?",
+        "Did I get an email from Dad about invoices?",
+        "When does the Kura Hall contract expire?",
         "Which gate does the flight to Tokyo leave from?",
         "what's on 8621",
         "Unread email from Orellan about the launch",
@@ -479,6 +482,61 @@ fn project_needs_never_preview_sample_obligations() {
             .unwrap();
         assert!(glance.hits.iter().any(|hit| hit.item.sample), "{query}");
         assert!(glance.headline.unwrap().starts_with("Sample"), "{query}");
+    }
+}
+
+/// An empty list of project actions leaves Enter on the ordinary question.
+/// Check both the preview and what that question really opens.
+#[test]
+fn an_open_project_leaves_local_answers_reachable() {
+    let fs = planted(TODAY);
+    for (query, id, detail) in [
+        ("when is the launch", "event-moth-launch", "18:30"),
+        ("who is coming to the launch", "event-moth-launch", "Noor"),
+        ("when do I fly home", "event-flight-home", "11:10"),
+        ("what time is the dentist", "event-dentist", "08:40"),
+        (
+            "what's the final headcount for the hall",
+            "email-venue-headcount",
+            "Kenji needs the headcount",
+        ),
+        (
+            "what's in the press kit",
+            "file-press-kit",
+            "six final shots",
+        ),
+        ("where does the price come from", "note-pricing", "240"),
+    ] {
+        let agent =
+            Agent::new(fs.clone(), Arc::new(MemoryKernel::new(TODAY.now).unwrap())).unwrap();
+        let here = here("harbor");
+        let request = GlanceRequest {
+            query: query.into(),
+            utc_offset_min: TODAY.offset,
+            at: here.at.clone(),
+            ..Default::default()
+        };
+        let glance = agent.glance(&request, here, &files, &reader).unwrap();
+        assert!(glance.offers.is_empty(), "{query}");
+        assert_eq!(
+            glance.hits.first().map(|h| h.item.id.as_str()),
+            Some(id),
+            "{query}"
+        );
+        assert!(crate::about(query, None).is_none());
+        let ask = AskRequest {
+            ask: Ask::Request {
+                request: query.into(),
+            },
+            utc_offset_min: TODAY.offset,
+            compose_locally: true,
+            beside: None,
+            memory: None,
+        };
+        let (view, telling) = agent.found(&ask, None, &mut Timing::default()).unwrap();
+        assert!(telling.is_none());
+        assert_eq!(view.cards[0].items[0].id.as_str(), id, "{query}");
+        assert!(view.summary.unwrap().contains(detail), "{query}");
     }
 }
 

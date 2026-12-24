@@ -533,7 +533,7 @@ fn hour(text: &str) -> Option<i64> {
     Some(60 * if n < 7 { n + 12 } else { n })
 }
 
-fn clock(text: &str) -> Option<i64> {
+pub(crate) fn clock(text: &str) -> Option<i64> {
     let (body, shift) = match (text.strip_suffix("pm"), text.strip_suffix("am")) {
         (Some(body), _) => (body, Some(12)),
         (_, Some(body)) => (body, Some(0)),

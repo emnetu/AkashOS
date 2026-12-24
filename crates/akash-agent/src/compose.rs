@@ -124,7 +124,12 @@ impl Answer {
             || self.intent.pressing
             || self.intent.missed
             || self.gap == Some(Gap::Unknown);
-        if !understood || matches!(self.gap, Some(Gap::Unmatched(_) | Gap::Cannot(_))) {
+        if !understood
+            || matches!(
+                self.gap,
+                Some(Gap::Unanswered | Gap::Unmatched(_) | Gap::Cannot(_))
+            )
+        {
             return None;
         }
         let named = clause
@@ -156,6 +161,10 @@ impl Answer {
     /// Why there is no view, in words about this request.
     pub fn notice(&self) -> Notice {
         let (title, detail) = match &self.gap {
+            Some(Gap::Unanswered) => (
+                self.nothing(),
+                "Try the subject alone to see what was recorded. Projects weren't searched.",
+            ),
             Some(Gap::Unmatched(words)) if self.there(words) => (
                 self.nothing(),
                 "Something else here does mention it. Try the name alone.",
@@ -602,7 +611,10 @@ impl Answer {
     /// Up to three requests that lead somewhere from here. Each one makes sense by
     /// itself, because a view can be opened again long after it was made.
     pub(crate) fn followups(&self) -> Vec<String> {
-        if matches!(self.gap, Some(Gap::Unmatched(_) | Gap::Unknown)) {
+        if matches!(
+            self.gap,
+            Some(Gap::Unanswered | Gap::Unmatched(_) | Gap::Unknown)
+        ) {
             return vec![];
         }
         let mut next: Vec<String> = vec![];

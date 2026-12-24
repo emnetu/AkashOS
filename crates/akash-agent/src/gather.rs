@@ -49,6 +49,8 @@ struct Told<'w> {
 pub(crate) enum Gap {
     /// Nothing mentions these words. What is shown fits the rest.
     Unmatched(Vec<String>),
+    /// The subject may be here, but the requested fact isn't established.
+    Unanswered,
     /// There is one, but not at that time.
     OtherTime,
     /// A number was asked for that nothing here gives.

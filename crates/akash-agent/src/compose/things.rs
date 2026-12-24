@@ -9,7 +9,7 @@ use super::{
 use crate::{
     gather::{
         Answer, Group,
-        facts::{passages, sentences, split},
+        facts::{DocumentDate, document_date, passages, sentences, split},
     },
     intent::{Asks, Clause, Order, words},
 };
@@ -26,6 +26,18 @@ fn named(items: &[&Item]) -> Option<String> {
 }
 
 impl Answer {
+    fn dated_document(&self, clause: &Clause, item: &Item) -> Option<Said> {
+        if !clause.asks(Asks::When) {
+            return None;
+        }
+        let point = match document_date(clause, item, self.day)? {
+            DocumentDate::Created => format!("Created {}", self.day_of(item.created_ms)),
+            DocumentDate::Edited => format!("Edited {}", self.day_of(item.updated_ms)),
+            DocumentDate::Passage(text) => quoted(unstopped(text)),
+        };
+        Some(Said::new(point, quoted(&item.title)))
+    }
+
     pub(super) fn media(&self, group: &Group, items: &[&Item]) -> Said {
         let mut albums: Vec<String> = vec![];
         for item in items {
@@ -91,6 +103,9 @@ impl Answer {
         let edited = format!("edited {}", self.day_of(item.updated_ms));
         let title = unstopped(&item.title);
         let about = shorten(&f.summary);
+        if let Some(date) = self.dated_document(clause, item) {
+            return date;
+        }
         if let Some(quantity) = self.quantity_in(clause, item) {
             return Said::new(quantity, format!("From {}", quoted(&item.title)));
         }
@@ -116,9 +131,6 @@ impl Answer {
             let big = size(f.size_bytes);
             return Said::new(format!("{} is {big}", quoted(&item.title)), about)
                 .headed(big, title.to_owned());
-        }
-        if clause.asks(Asks::When) {
-            return Said::new(edited, about);
         }
         let extent =
             |w: words::Word| matches!(w.text.as_str(), "page" | "pages" | "slide" | "slides");
@@ -161,8 +173,8 @@ impl Answer {
             };
         }
         let from = format!("From {}, written {day}", quoted(&item.title));
-        if clause.asks(Asks::When) {
-            return Said::new(format!("Written {day}"), quoted(&item.title));
+        if let Some(date) = self.dated_document(clause, item) {
+            return date;
         }
         let mut asked = words::read(&self.request).into_iter();
         let counts = clause.asks(Asks::HowMany) && asked.any(|w| w.stem == "word");
