@@ -1354,8 +1354,11 @@ impl World {
             // something taller than the window. Nothing may move under their eyes.
             let eye = self.goal().eye(self.sky());
             let stays = !first && (rect.x, rect.y) == (was.x, was.y);
+            // Below the project's frame, `from` can be the view of the project even
+            // while the person sees the whole answer where it already stands.
+            let visible = stays && eye.holds(&rect);
             let along = stays && was.h.min(rect.h) > eye.h && eye.touches(&rect);
-            if first || !(along || from.eye(self.sky()).holds(&rect)) {
+            if first || !(visible || along || from.eye(self.sky()).holds(&rect)) {
                 let to = self.as_now(self.with_room_for(thing, from));
                 // What was just asked is there at once, also for someone who saw everything.
                 if first && self.asking.sent.waits.get_untracked() && !self.near.get_untracked() {

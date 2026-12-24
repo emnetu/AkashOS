@@ -38,13 +38,14 @@ function told(page, address, body) {
   return page.evaluate(async ([address, body]) => {
     const headers = { "x-akash-window": sessionStorage.getItem("akash.window"), "content-type": "application/json" };
     const sent = body && { method: "POST", body: JSON.stringify(body) };
-    return (await fetch(address, { headers, ...sent })).json();
+    const response = await fetch(address, { headers, ...sent });
+    return response.status === 204 ? null : response.json();
   }, [address, body]);
 }
 
 /// The desk of someone who has these models. `script` is handed a line of the project.
-async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, ...options } = {}) {
-  let place, project;
+async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, history = false, ...options } = {}) {
+  let place, project, previous;
   const sent = [];
   const page = await open(chrome, {
     hash: "#next",
@@ -64,6 +65,7 @@ async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, 
       }
       assert.ok(place, "These tests need a project with a few lines of text");
       page.wrong.length = 0;
+      if (history) previous = await stoppedRun(page, project);
       await first(page);
       await page.route(/\/api\/boot/, async route => {
         const response = await route.fetch();
@@ -96,7 +98,22 @@ async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, 
   });
   await ready(page);
   await still(page);
-  return Object.assign(page, { place, project, sent });
+  return Object.assign(page, { place, project, previous, sent });
+}
+
+// One stopped practice run adds a row below the code, outside the project's frame.
+async function stoppedRun(page, project_id) {
+  const question = use("ask_person", {
+    doing: "Naming a page.", sentence: "The first page is called ___.", waiting: "Writing the heading.",
+  });
+  const run = await told(page, "/api/run/start", {
+    project_id, task: "Name the first page.", with: { agent: "practice", script: [question] },
+  });
+  const ref = { run_id: run.run_id };
+  const stopped = await told(page, "/api/run/stop", ref);
+  assert.equal(stopped.state, "stopped");
+  assert.equal(stopped.changed, 0);
+  return ref;
 }
 
 async function ask(page, words) {
@@ -142,6 +159,26 @@ async function done(page) {
 }
 
 for (const [width, height] of [[1440, 900], [1280, 800]]) {
+  test(`A shorter answer stays where it was read below a stopped run, at ${width}x${height}`, async () => {
+    const page = await desk(usual, { width, height, history: true });
+    try {
+      await ask(page, "What comes first?");
+      const read = await heading(page, `Reading ${page.place.path}`);
+      const before = await where(page);
+      const row = page.locator(`[data-id="agents/run/${page.previous.run_id}"]`);
+      assert.equal(await row.count(), 1);
+      const first = await heading(page, "It puts the earliest first.");
+      const after = await where(page);
+      assert.deepEqual(first, read, "The sentence comes where the reading stood");
+      assert.equal(after.view, before.view);
+      assert.equal(after.inside, before.inside);
+      clean(page);
+    } finally {
+      assert.equal(await told(page, "/api/run/remove", page.previous), null);
+      await page.context().close();
+    }
+  });
+
   test(`A question about a project is answered where it was asked, at ${width}x${height}`, async () => {
     const page = await desk(usual, { width, height });
     const from = (await where(page)).view;
