@@ -5,8 +5,8 @@ use std::time::Duration;
 use akash_proto::{Deed, Notice, NoticeReason, ProviderId, Stage};
 use leptos::prelude::*;
 
-use super::{Asks, Body, Composer, Here, State, WHOLE, question::name, said::size, whom};
-use crate::{onboarding::plan, world::state::World};
+use super::{Asks, Body, Composer, Here, State, WHOLE, question::name, whom};
+use crate::onboarding::plan;
 
 /// Someone who waits longer than this is told for whom, and how to go on without it.
 const LONG: Duration = Duration::from_secs(8);
@@ -44,7 +44,7 @@ pub fn Asking(body: Body) -> impl IntoView {
     };
     view! {
         <header class="w-answer-head" data-reading="on">
-            <Asked />
+            <Asked body />
             <h1 data-size="sentence" aria-live="polite">
                 {doing}
             </h1>
@@ -81,6 +81,7 @@ fn doing(stage: Stage) -> &'static str {
     }
 }
 
+/// What has nothing to show is a line, and what one can do about it is on the next.
 #[component]
 pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
     let Here { world, .. } = Here::expect();
@@ -104,16 +105,17 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                 detail.clone()
             }
         };
-        view! { <p class="w-answer-says">{says}</p> }
+        view! { <span>{says}</span> }
     });
+    // The same question to the same things finds the same nothing.
+    let again = reason != NoticeReason::NothingFound;
     view! {
         <section class="w-answer-view">
         <header class="w-answer-head" role="alert" data-testid="notice" data-reason=named(reason)>
-            <Asked />
-            <h1 data-size=size(&title)>{title.clone()}</h1>
+            <Asked body />
+            <h1 data-size="line">{title}</h1>
+            <p class="w-answer-next line">
             {says}
-        </header>
-        <p class="line">
             {can_compose_locally
                 .then(|| {
                     view! {
@@ -130,16 +132,19 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
             <Show
                 when=move || unread
                 fallback=move || {
-                    view! {
-                        <button
-                            type="button"
-                            class="link"
-                            data-field=WHOLE
-                            on:click=move |_| body.begin(world, false, || {})
-                        >
-                            "Ask again"
-                        </button>
-                    }
+                    again
+                        .then(|| {
+                            view! {
+                                <button
+                                    type="button"
+                                    class="link"
+                                    data-field=WHOLE
+                                    on:click=move |_| body.begin(world, false, || {})
+                                >
+                                    "Ask again"
+                                </button>
+                            }
+                        })
                 }
             >
                 <whom::Let body />
@@ -159,14 +164,10 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
                         }
                     })
             }}
-        </p>
+            </p>
+        </header>
         </section>
     }
-}
-
-/// Whether there is no model yet that could do more.
-pub fn is_alone(world: World) -> bool {
-    whom::connected(world).is_empty()
 }
 
 /// The way to the chosen provider, or to a first model.
@@ -186,9 +187,24 @@ pub fn Connect(
 
 /// The question stands where it will stand above the answer.
 #[component]
-pub fn Asked() -> impl IntoView {
+pub fn Asked(body: Body) -> impl IntoView {
     let Here { thing, .. } = Here::expect();
-    view! { <p class="w-answer-about">{move || thing.title.get()}</p> }
+    let asked = match body.question() {
+        Some(words) => view! { <Typed body words /> }.into_any(),
+        None => (move || thing.title.get()).into_any(),
+    };
+    view! { <p class="w-answer-about">{asked}</p> }
+}
+
+/// The question in the letters it was typed in. It is what stood in the field, and has come
+/// to rest here.
+#[component]
+pub fn Typed(body: Body, words: String) -> impl IntoView {
+    view! {
+        <span class="w-answer-asked" data-asked=body.asked.then_some("")>
+            {words}
+        </span>
+    }
 }
 
 fn named(reason: NoticeReason) -> &'static str {

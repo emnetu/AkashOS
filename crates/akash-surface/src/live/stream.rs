@@ -1,39 +1,47 @@
-use akash_proto::{AgentEvent, MemoryAnswer, Notice, Sentence, Stage, ViewSpec, Words};
+//! What the service sends while it answers: what is shown, and then what is said about it.
+
+use std::sync::Arc;
+
+use akash_proto::{
+    AgentEvent, MemoryAnswer, Notice, NoticeReason, Sentence, Stage, ViewSpec, Words,
+};
 
 const BROKEN: &str = "The answer was interrupted. Please ask again.";
 const INVALID: &str = "The service sent an answer this surface could not read.";
+const CUT_OFF: &str = "The connection broke off.";
+/// The limits that `check_view` holds a kept answer to.
+const MAX_ABOUT: usize = 4;
+const MAX_SENTENCES: usize = 24;
+const MAX_WHY: usize = 280;
 
-/// What came of a question.
+/// What came of a question, once it is over.
 pub enum Answer {
-    /// With everything that a model said about it.
-    View(ViewSpec, Option<MemoryAnswer>),
+    /// With everything that was said about it.
+    View(Arc<ViewSpec>, Option<MemoryAnswer>),
     Notice(Notice, Option<MemoryAnswer>),
 }
 
-/// What happens on the way there, as it happens.
-pub enum Step {
+/// What is heard on the way there.
+pub enum Heard {
     Stage(Stage),
-    /// The answer. It never changes: what comes afterwards are only [`Step::Said`] and
-    /// [`Step::Stopped`], and only when it has [`Words`], which are empty here.
-    View(ViewSpec),
-    Said {
-        model: String,
-        sentence: Sentence,
-    },
-    /// Nobody will say more, though more was to come. Everything that is there stays.
-    Stopped(Notice),
+    /// What is shown. It never changes. If somebody is about to say something about it, it
+    /// has `words`, and they are still empty.
+    View(Arc<ViewSpec>),
+    /// Everything that was said about it so far, and what ended it if the service said so.
+    Words(Words, Option<NoticeReason>),
 }
 
 #[derive(Default)]
 pub(super) struct Stream {
     partial: Vec<u8>,
     answer: Option<Answer>,
+    words: Option<Words>,
     done: bool,
 }
 
 impl Stream {
     // A fetch chunk can end inside a UTF-8 character, or contain several events.
-    pub fn push(&mut self, bytes: &[u8], mut step: impl FnMut(Step)) -> Result<(), String> {
+    pub fn push(&mut self, bytes: &[u8], heard: &mut impl FnMut(Heard)) -> Result<(), String> {
         for part in bytes.split_inclusive(|&b| b == b'\n') {
             if self.partial.len() + part.len() > 8 * 1024 * 1024 {
                 return Err("This answer is too large to draw.".into());
@@ -42,7 +50,7 @@ impl Stream {
             if part.last() == Some(&b'\n') {
                 if !self.partial.iter().all(u8::is_ascii_whitespace) {
                     let event = serde_json::from_slice(&self.partial).map_err(|_| INVALID)?;
-                    self.event(event, &mut step)?;
+                    self.event(event, heard)?;
                 }
                 self.partial.clear();
             }
@@ -50,44 +58,48 @@ impl Stream {
         Ok(())
     }
 
-    /// What somebody may still add to.
-    fn words(&mut self) -> Option<&mut Words> {
-        match &mut self.answer {
-            Some(Answer::View(view, _)) => {
-                view.words.as_deref_mut().filter(|w| w.stopped.is_none())
-            }
-            _ => None,
-        }
-    }
-
-    pub fn event(&mut self, event: AgentEvent, mut step: impl FnMut(Step)) -> Result<(), String> {
+    pub fn event(
+        &mut self,
+        event: AgentEvent,
+        heard: &mut impl FnMut(Heard),
+    ) -> Result<(), String> {
         if self.done {
             return Err(INVALID.into());
         }
-        match event {
-            AgentEvent::Thinking { stage } if self.answer.is_none() => step(Step::Stage(stage)),
-            AgentEvent::View { mut view, coming } if self.answer.is_none() => {
-                view.words = coming.map(|coming| Box::new(Words::new(coming)));
-                step(Step::View(view.clone()));
-                self.answer = Some(Answer::View(view, None));
+        // Only somebody who was announced and hasn't stopped can say something.
+        let speaking = self
+            .words
+            .as_mut()
+            .filter(|words| words.stopped.is_none() && self.answer.is_some());
+        match (event, speaking) {
+            (AgentEvent::Thinking { stage }, None) if self.answer.is_none() => {
+                heard(Heard::Stage(stage));
             }
-            AgentEvent::Said { model, sentence } => {
-                let words = self.words().ok_or(INVALID)?;
-                words.model.clone_from(&model);
-                words.sentences.push(sentence.clone());
-                if words.letters() > words.room.letters() {
+            (AgentEvent::Thinking { .. }, Some(_)) => {}
+            (AgentEvent::View { mut view, coming }, None) if self.answer.is_none() => {
+                self.words = coming.map(Words::new);
+                view.words = self.words.clone().map(Box::new);
+                let view = Arc::new(view);
+                self.answer = Some(Answer::View(view.clone(), None));
+                heard(Heard::View(view));
+            }
+            (AgentEvent::Said { model, sentence }, Some(words)) => {
+                if !fits(words, &sentence) {
                     return Err(INVALID.into());
                 }
-                step(Step::Said { model, sentence });
+                words.model = model;
+                words.sentences.push(sentence);
+                heard(Heard::Words(words.clone(), None));
             }
-            AgentEvent::Notice { notice } if self.answer.is_none() => {
-                self.answer = Some(Answer::Notice(notice, None))
+            (AgentEvent::Notice { notice }, Some(words)) => {
+                let reason = notice.reason;
+                words.stopped = Some(why(notice));
+                heard(Heard::Words(words.clone(), Some(reason)));
             }
-            AgentEvent::Notice { notice } => {
-                self.words().ok_or(INVALID)?.stopped = Some(notice.detail.clone());
-                step(Step::Stopped(notice));
+            (AgentEvent::Notice { notice }, None) if self.answer.is_none() => {
+                self.answer = Some(Answer::Notice(notice, None));
             }
-            AgentEvent::Done { memory, .. } => {
+            (AgentEvent::Done { memory, .. }, _) => {
                 let Some(Answer::View(_, used) | Answer::Notice(_, used)) = &mut self.answer else {
                     return Err(INVALID.into());
                 };
@@ -99,27 +111,51 @@ impl Stream {
         Ok(())
     }
 
-    /// The connection ended before the answer did. What is there stays, and says so.
-    pub fn broken(mut self, why: String) -> Result<Answer, String> {
-        if self.done || matches!(self.answer, Some(Answer::View(..))) {
-            let done = self.done;
-            if let Some(words) = self.words().filter(|_| !done) {
+    /// The end, however it came. A view that has been shown is whole and was checked, so it
+    /// stays even if the rest got lost. Then only the words say that they stopped.
+    pub fn finish(
+        mut self,
+        mut read: Result<(), String>,
+        heard: &mut impl FnMut(Heard),
+    ) -> Result<Answer, String> {
+        if read.is_ok() && !self.partial.is_empty() {
+            read = self.push(b"\n", heard);
+        }
+        if read.is_ok() && !self.done {
+            let shown = matches!(self.answer, Some(Answer::View(..)));
+            read = Err(if shown { CUT_OFF } else { BROKEN }.into());
+        }
+        let Some(Answer::View(mut view, used)) = self.answer else {
+            return read.and_then(|()| self.answer.ok_or_else(|| BROKEN.into()));
+        };
+        if let Some(mut words) = self.words {
+            if let (Err(why), None) = (read, &words.stopped) {
                 words.stopped = Some(why);
+                heard(Heard::Words(words.clone(), None));
             }
-            return self.answer.ok_or_else(|| BROKEN.into());
+            Arc::make_mut(&mut view).words = Some(Box::new(words));
         }
-        Err(why)
+        Ok(Answer::View(view, used))
     }
+}
 
-    pub fn finish(mut self) -> Result<Answer, String> {
-        if !self.partial.is_empty() {
-            self.push(b"\n", |_| {})?;
-        }
-        if !self.done {
-            return Err(BROKEN.into());
-        }
-        self.answer.ok_or_else(|| BROKEN.into())
-    }
+/// Whether there is room for it. The room was kept before anything was said.
+fn fits(words: &Words, sentence: &Sentence) -> bool {
+    let said = sentence.text.chars();
+    !sentence.text.trim().is_empty()
+        && !said.clone().any(char::is_control)
+        && sentence.about.len() <= MAX_ABOUT
+        && words.sentences.len() < MAX_SENTENCES
+        && words.letters() + said.count() <= words.room.letters()
+}
+
+/// Why nothing more is said, in one or two sentences.
+pub fn why(notice: Notice) -> String {
+    let why = match notice.detail.trim() {
+        "" => &notice.title,
+        detail => detail,
+    };
+    why.chars().take(MAX_WHY).collect()
 }
 
 #[cfg(test)]
@@ -130,6 +166,13 @@ mod tests {
     const DONE: &str =
         r#"{"type":"done","timing":{"gather_ms":3,"compose_ms":2,"check_ms":1,"total_ms":6}}"#;
 
+    fn hear(stages: &mut Vec<Stage>) -> impl FnMut(Heard) {
+        |heard| match heard {
+            Heard::Stage(stage) => stages.push(stage),
+            _ => panic!("only stages were sent"),
+        }
+    }
+
     #[test]
     fn stages_arrive_immediately_even_with_a_split_multibyte_notice() {
         let mut stream = Stream::default();
@@ -137,18 +180,12 @@ mod tests {
         let data = format!("{{\"type\":\"thinking\",\"stage\":\"gathering\"}}\r\n{NOTICE}\n{DONE}");
         let split = data.find('’').unwrap() + 1;
         stream
-            .push(&data.as_bytes()[..split], |step| {
-                if let Step::Stage(stage) = step {
-                    stages.push(stage);
-                }
-            })
+            .push(&data.as_bytes()[..split], &mut hear(&mut stages))
             .unwrap();
         assert_eq!(stages, [Stage::Gathering]);
-        stream
-            .push(&data.as_bytes()[split..], |_| unreachable!())
-            .unwrap();
+        let read = stream.push(&data.as_bytes()[split..], &mut |_| unreachable!());
         assert!(
-            matches!(stream.finish(), Ok(Answer::Notice(n, None)) if n.detail == "It isn’t in this set.")
+            matches!(stream.finish(read, &mut |_| {}), Ok(Answer::Notice(n, None)) if n.detail == "It isn’t in this set.")
         );
     }
 
@@ -157,12 +194,14 @@ mod tests {
         let mut stream = Stream::default();
         let notice = NOTICE.replace("nothing_found", "memory");
         stream
-            .push(format!("{notice}\n").as_bytes(), |_| {})
+            .push(format!("{notice}\n").as_bytes(), &mut |_| {})
             .unwrap();
         let mut done: serde_json::Value = serde_json::from_str(DONE).unwrap();
         done["memory"] = serde_json::json!({"kind":"matched", "ids":["one"], "confidence":"clear"});
-        stream.push(done.to_string().as_bytes(), |_| {}).unwrap();
-        let Ok(Answer::Notice(_, Some(MemoryAnswer::Matched { ids, .. }))) = stream.finish() else {
+        let read = stream.push(done.to_string().as_bytes(), &mut |_| {});
+        let Ok(Answer::Notice(_, Some(MemoryAnswer::Matched { ids, .. }))) =
+            stream.finish(read, &mut |_| {})
+        else {
             panic!("missing citation");
         };
         assert_eq!(ids, [akash_proto::MemoryId("one".into())]);
@@ -178,81 +217,91 @@ mod tests {
             format!("{NOTICE}\npartial"),
         ] {
             let mut stream = Stream::default();
-            assert!(
-                stream
-                    .push(data.as_bytes(), |_| {})
-                    .and_then(|_| stream.finish())
-                    .is_err()
-            );
+            let read = stream.push(data.as_bytes(), &mut |_| {});
+            assert!(stream.finish(read, &mut |_| {}).is_err());
         }
     }
 
-    fn view(coming: bool) -> String {
-        let mut line = serde_json::json!({"type": "view", "view": {
-            "version": 1, "id": "v-1", "request": "What needs a reply?", "title": "Three letters",
-            "layout": "column", "cards": [], "provenance": {"by": "local"}, "created_ms": 0,
-        }});
-        if coming {
-            line["coming"] = serde_json::json!({"provider": "copilot", "room": "short"});
-        }
-        format!("{line}\n")
+    const VIEW: &str = r#"{"type":"view","view":{"version":1,"id":"a","request":"My mail","title":"Mail","layout":"focus","cards":[],"followups":[],"provenance":{"by":"local"},"created_ms":0}}"#;
+
+    fn coming() -> String {
+        let ends = VIEW.strip_suffix('}').unwrap();
+        format!(r#"{ends},"coming":{{"provider":"copilot","room":"short"}}}}"#)
     }
 
-    const SAID: &str = r#"{"type":"said","model":"m","sentence":{"text":"Kenji first."}}"#;
+    fn said(text: &str) -> String {
+        format!(r#"{{"type":"said","model":"small","sentence":{{"text":"{text}"}}}}"#)
+    }
+
+    /// What was heard on the way, in short, and how it ended.
+    fn run(lines: &[&str]) -> (Vec<String>, Result<Answer, String>) {
+        let mut all = vec![];
+        let mut heard = |what| {
+            all.push(match what {
+                Heard::Stage(_) => "stage".into(),
+                Heard::View(view) => format!("view {}", view.words.is_some()),
+                Heard::Words(words, _) => {
+                    let said = words.sentences.iter().map(|it| it.text.as_str());
+                    let stopped = words.stopped.as_deref().map(|why| format!("({why})"));
+                    said.map(String::from)
+                        .chain(stopped)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+            });
+        };
+        let mut stream = Stream::default();
+        let read = stream.push(lines.join("\n").as_bytes(), &mut heard);
+        let ended = stream.finish(read, &mut heard);
+        (all, ended)
+    }
 
     #[test]
-    fn a_view_is_there_before_the_words_and_stays_when_they_stop() {
-        let mut stream = Stream::default();
-        let mut steps = vec![];
-        let mut push = |stream: &mut Stream, line: String| {
-            let step = |step| {
-                steps.push(match step {
-                    Step::Stage(_) => "stage",
-                    Step::View(view) if view.words.is_some() => "view, more to come",
-                    Step::View(_) => "view",
-                    Step::Said { .. } => "said",
-                    Step::Stopped(_) => "stopped",
-                });
+    fn the_view_is_there_before_a_word_is_said() {
+        let (heard, ended) = run(&[&coming(), &said("Two."), &said("One is late."), DONE]);
+        assert_eq!(heard, ["view true", "Two.", "Two. One is late."]);
+        let Ok(Answer::View(view, None)) = ended else {
+            panic!("the view was lost");
+        };
+        let words = view.words.as_ref().unwrap();
+        assert_eq!((words.sentences.len(), words.model.as_str()), (2, "small"));
+        assert_eq!(words.stopped, None);
+    }
+
+    #[test]
+    fn words_that_break_off_leave_everything_that_was_shown() {
+        let refused = NOTICE.replace("It isn’t in this set.", "Out of words.");
+        let long = said(&"a".repeat(300));
+        for (rest, why) in [
+            (vec![refused.as_str(), DONE], "Out of words."),
+            (vec![], CUT_OFF),
+            (vec!["not an event"], INVALID),
+            (vec![&long, DONE], INVALID),
+            (vec![VIEW, DONE], INVALID),
+        ] {
+            let lines = [
+                vec![coming(), said("Two.")],
+                rest.iter().map(|&it| it.into()).collect(),
+            ];
+            let lines = lines.concat();
+            let (heard, ended) = run(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(heard, ["view true", "Two.", &format!("Two. ({why})")]);
+            let Ok(Answer::View(view, None)) = ended else {
+                panic!("the view was lost: {why}");
             };
-            stream.push(line.as_bytes(), step)
-        };
-        push(&mut stream, view(true)).unwrap();
-        push(&mut stream, format!("{SAID}\n")).unwrap();
-        push(&mut stream, format!("{NOTICE}\n")).unwrap();
-        push(&mut stream, format!("{DONE}\n")).unwrap();
-        assert_eq!(steps, ["view, more to come", "said", "stopped"]);
-        let Ok(Answer::View(view, None)) = stream.finish() else {
-            panic!("no view");
-        };
-        let words = view.words.unwrap();
-        assert_eq!(words.sentences[0].text, "Kenji first.");
-        assert_eq!(words.stopped.as_deref(), Some("It isn’t in this set."));
-    }
-
-    #[test]
-    fn a_lost_connection_leaves_what_was_there() {
-        let mut stream = Stream::default();
-        stream.push(view(true).as_bytes(), |_| {}).unwrap();
-        let Ok(Answer::View(view, _)) = stream.broken("Offline.".into()) else {
-            panic!("no view");
-        };
-        assert_eq!(view.words.unwrap().stopped.as_deref(), Some("Offline."));
-        assert!(Stream::default().broken("Offline.".into()).is_err());
-    }
-
-    #[test]
-    fn nobody_speaks_unless_words_were_coming() {
-        let mut stream = Stream::default();
-        stream.push(view(false).as_bytes(), |_| {}).unwrap();
-        assert!(stream.push(format!("{SAID}\n").as_bytes(), |_| {}).is_err());
-        let mut stopped = Stream::default();
-        for line in [view(true), format!("{NOTICE}\n")] {
-            stopped.push(line.as_bytes(), |_| {}).unwrap();
+            assert_eq!(view.words.as_ref().unwrap().stopped.as_deref(), Some(why));
         }
-        assert!(
-            stopped
-                .push(format!("{SAID}\n").as_bytes(), |_| {})
-                .is_err()
-        );
+    }
+
+    #[test]
+    fn nobody_says_anything_unannounced() {
+        for (first, next) in [
+            (VIEW, said("Two.")),
+            (NOTICE, said("Two.")),
+            (VIEW, VIEW.into()),
+        ] {
+            let (heard, _) = run(&[first, &next, DONE]);
+            assert!(heard.iter().all(|heard| heard == "view false"), "{heard:?}");
+        }
     }
 }

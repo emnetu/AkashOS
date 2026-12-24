@@ -3,20 +3,19 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, ViewSpec, Words,
+    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, Room, ViewSpec,
 };
 use leptos::prelude::*;
 
 use super::{
-    Drill, Here, Way, kept, mail, note, numbers,
+    Body, Drill, Here, Way, kept, mail, note, numbers,
     parts::{Head, Heading},
     pictures, proof,
-    question::name,
     room::{columns, height},
     rows::{Days, Rows},
-    said::{Top, around, facts, invented, is_opened, maker, only, read, size, title},
+    said::{Top, around, facts, invented, is_opened, maker, only, read, size, these, title},
     tasks,
-    waiting::{Connect, is_alone},
+    waiting::{Connect, Typed},
     words::Said,
 };
 use crate::{
@@ -28,16 +27,17 @@ use crate::{
         },
         frame::WHOLE,
     },
-    world::system::{Deletion, connect},
+    world::{
+        memory,
+        system::{Deletion, connect},
+    },
 };
 
 #[component]
 pub fn Frame(
+    body: Body,
     view: Arc<ViewSpec>,
-    fresh: bool,
     #[prop(optional_no_strip)] missing: Option<ProviderId>,
-    words: RwSignal<Option<Words>>,
-    children: Children,
 ) -> impl IntoView {
     let here = Here::expect();
     let clock = here.clock;
@@ -49,10 +49,13 @@ pub fn Frame(
         count,
     } = Top::of(&view, offset_min);
     let evidence = view.evidence.as_deref();
-    // An answer that begins with a long text has the question as its heading.
+    // An answer that begins with a long text has only the question above it.
     let untitled = |all: &Evidence| !all.reply.is_empty() && proof::quoted(all).is_none();
-    let asked = !is_opened(&view) && !evidence.is_some_and(untitled);
-    let asked = asked.then(|| title(&view));
+    let heading = heading.filter(|_| !evidence.is_some_and(untitled));
+    let asked = (!is_opened(&view)).then(|| {
+        let words = body.question().unwrap_or_else(|| title(&view));
+        view! { <Typed body words /> }
+    });
     let item = view.cards.first().and_then(|card| card.items.first());
     let item = item.filter(|_| whole).cloned();
     let deletion = item
@@ -60,7 +63,6 @@ pub fn Frame(
         .map(|item| view! { <Deletion id=item.id.clone() /> });
     let about = move || {
         let mut said: Vec<(bool, String)> = Vec::new();
-        said.extend(asked.clone().map(|asked| (false, asked)));
         // A picture has them below it.
         let item = item.as_ref().filter(|item| item.kind() != ItemKind::Media);
         if let Some(item) = item {
@@ -79,34 +81,21 @@ pub fn Frame(
     let made = {
         let view = view.clone();
         move || {
-            let from = [
-                invented(&view),
-                Some(read(&view, clock.get())),
-                Some(maker(&view)),
-            ];
+            let from = [invented(&view), read(&view, clock.get()), maker(&view)];
             from.into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" \u{b7} ")
         }
     };
-    // A model may say more about what people wrote. What AkashOS keeps itself needs none.
-    let better = view.evidence.is_none() && matches!(view.provenance, Provenance::Local);
-    let better = better && view.words.is_none();
-    let connect = better.then(|| {
-        let why = missing.map(|id| format!(" \u{b7} {} wasn't connected", name(id)));
-        let provider = missing.unwrap_or(ProviderId::Copilot);
-        let show = move || {
-            !here.thing.kept.get()
-                && match missing {
-                    Some(id) => connect::connected(here.world, id).is_none(),
-                    None => is_alone(here.world),
-                }
-        };
+    // Somebody was chosen to say something about it, and can't. What AkashOS keeps itself
+    // needs nobody.
+    let better = view.evidence.is_none() && view.words.is_none();
+    let connect = missing.filter(|_| better).map(|provider| {
+        let show =
+            move || !here.thing.kept.get() && connect::connected(here.world, provider).is_none();
         view! {
-            {why}
             <Show when=show>
-                " \u{b7} "
                 <Connect class="link" provider />
             </Show>
         }
@@ -115,6 +104,19 @@ pub fn Frame(
         view! { <Drill way=Way::ask(&request)>{typeset(&request)}</Drill> }
     });
     let next = next.collect_view();
+    let words = view.words.as_ref().map(|words| {
+        let reads = these(&view);
+        view! { <Said body provider=words.provider room=words.room reads /> }
+    });
+    // A few words stand beside the sentence, many beside the pieces.
+    let few = view.words.as_ref().is_some_and(|it| it.room == Room::Short);
+    let (beside, below) = if few { (words, None) } else { (None, words) };
+    // Whoever says something about it says there what they were given for it.
+    let cited = move || {
+        let over = body.over.get();
+        over.then(|| memory::cited(here.world, body.asking))
+    };
+    let shared = view.words.is_none().then_some(cited);
     let more = evidence.map(proof::more);
     // It was made before somebody ticked something off in it.
     let listed = StoredValue::new(tasks::of(&view));
@@ -146,22 +148,26 @@ pub fn Frame(
             data-view-id=view.id.clone()
             data-pinned=move || here.thing.kept.get().to_string()
             data-provenance=provenance
-            data-fresh=fresh.then_some("")
             data-whole=whole.then_some("")
             data-told=told.then_some("")
             aria-label=title(&view)
         >
             <header class="w-answer-head">
-                <p class="w-answer-about">{about}</p>
-                {heading}
-                <kept::Keep view=view.clone() />
-                {more}
-                {rest.map(|text| view! { <p class="w-answer-says">{still(text)}</p> })}
+                <div class="w-answer-line">
+                    <p class="w-answer-about">{asked} {about}</p>
+                    <kept::Keep body view=view.clone() />
+                </div>
+                <div class="w-answer-lead">
+                    {heading}
+                    {more}
+                    {rest.map(|text| view! { <p class="w-answer-says">{still(text)}</p> })}
+                </div>
+                {beside}
             </header>
-            <Said words />
+            {below}
             {proof}
             <footer class="w-answer-foot line">
-                {deletion} {next} <small class="tail">{made} {children()} {connect}</small>
+                {deletion} {next} {connect} <small class="tail">{made} {shared}</small>
             </footer>
         </section>
     }

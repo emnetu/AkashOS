@@ -9,7 +9,7 @@ use leptos::prelude::window;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortSignal, UrlSearchParams};
 
-use super::stream::{Answer, Step, Stream};
+use super::stream::{Answer, Heard, Stream};
 use crate::lab::NOW;
 
 const REPLIES: &str = "What needs a reply?";
@@ -40,7 +40,7 @@ pub(super) async fn boot() -> Result<Boot, String> {
 pub(super) async fn ask(
     request: &AskRequest,
     signal: &AbortSignal,
-    mut step: impl FnMut(Step),
+    heard: &mut impl FnMut(Heard),
 ) -> Result<Answer, String> {
     let mut stream = Stream::default();
     for (next, ms) in [
@@ -49,7 +49,7 @@ pub(super) async fn ask(
         (Stage::Composing, 190),
         (Stage::Checking, 45),
     ] {
-        stream.event(AgentEvent::Thinking { stage: next }, &mut step)?;
+        stream.event(AgentEvent::Thinking { stage: next }, heard)?;
         let tick = js_sys::Promise::new(&mut |resolve, reject| {
             if let Err(error) =
                 window().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms)
@@ -65,7 +65,7 @@ pub(super) async fn ask(
         }
     }
     let event = with(|world| world.answer(&request.ask)).ok_or("The preview is unavailable.")?;
-    stream.event(event, &mut step)?;
+    stream.event(event, heard)?;
     stream.event(
         AgentEvent::Done {
             memory: None,
@@ -77,9 +77,9 @@ pub(super) async fn ask(
                 ..Timing::default()
             },
         },
-        step,
+        heard,
     )?;
-    stream.finish()
+    stream.finish(Ok(()), heard)
 }
 
 pub(super) struct World {
@@ -353,7 +353,6 @@ impl World {
             });
         }
         AgentEvent::View {
-            coming: None,
             view: ViewSpec {
                 version: VIEW_VERSION,
                 id: format!("fixture-{}", self.serial),
@@ -372,6 +371,7 @@ impl World {
                 provenance: Provenance::Local,
                 created_ms: NOW,
             },
+            coming: None,
         }
     }
 }

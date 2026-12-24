@@ -52,7 +52,11 @@ fn citation(answer: &Answer) -> Option<Citation> {
                 ..
             }),
         ) if view.evidence.is_none()
-            && matches!(view.provenance, Provenance::Model { provider, .. } if provider == *to) =>
+            && (matches!(view.provenance, Provenance::Model { provider, .. } if provider == *to)
+                || view
+                    .words
+                    .as_ref()
+                    .is_some_and(|words| words.provider == *to)) =>
         {
             (ids, true)
         }
@@ -103,7 +107,9 @@ pub(crate) fn cited(world: World, question: Question) -> Option<AnyView> {
 
 #[cfg(test)]
 mod tests {
-    use akash_proto::{Confidence, Layout, ProviderId, VIEW_VERSION, ViewSpec};
+    use akash_proto::{
+        Coming, Confidence, Layout, ProviderId, Room, VIEW_VERSION, ViewSpec, Words,
+    };
 
     use super::*;
 
@@ -126,9 +132,9 @@ mod tests {
             },
             created_ms: 0,
         };
-        let answer = |view, sent_to| {
+        let answer = |view: ViewSpec, sent_to| {
             Answer::View(
-                view,
+                view.into(),
                 Some(MemoryAnswer::Matched {
                     ids: vec![MemoryId("labels".into())],
                     confidence: Confidence::Clear,
@@ -140,8 +146,16 @@ mod tests {
         assert!(citation(&answer(view.clone(), to)).unwrap().shared);
         assert!(citation(&answer(view.clone(), None)).is_none());
         assert!(citation(&answer(view.clone(), Some(ProviderId::Claude))).is_none());
-        let mut records = view;
+        let mut records = view.clone();
         records.evidence = Some(Box::default());
         assert!(citation(&answer(records, to)).is_none());
+        let mut local = view;
+        local.provenance = Provenance::Local;
+        assert!(citation(&answer(local.clone(), to)).is_none());
+        local.words = Some(Box::new(Words::new(Coming {
+            provider: ProviderId::Copilot,
+            room: Room::Short,
+        })));
+        assert!(citation(&answer(local, to)).unwrap().shared);
     }
 }
