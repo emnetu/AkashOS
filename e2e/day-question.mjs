@@ -29,6 +29,21 @@ export function checkProjectAnswer(project, original, { run, read, changed }, re
   return line;
 }
 
+// Count the declaration across the whole excerpt before checking which line is marked.
+// A second copy on a neighbouring line would otherwise go unnoticed.
+export async function checkSupportingLine(row, line) {
+  const lines = row.locator("ol > li");
+  const declaration = lines.locator(":scope > code").filter({ hasText: new RegExp(`^${RegExp.escape(source)}$`) });
+  assert.equal(await declaration.count(), 1, "Expected one exact WORKDAY declaration in the finding.");
+  const marked = declaration.locator("..");
+  const number = marked.locator(":scope > span");
+  assert.equal(await marked.getAttribute("aria-current"), "location", "The declaration must be the cited line.");
+  assert.deepEqual(await number.allTextContents(), [String(line)], "Wrong line number beside the declaration.");
+  // A single line has its number in the citation alone. With context, both must be readable.
+  if (await lines.count() > 1) assert(await textInSight(number, String(line)), "The line number is out of sight.");
+  assert(await textInSight(declaration, source), "The supporting declaration is out of sight.");
+}
+
 export async function askProject({ page, boot, repo, photo, confirm, probe }) {
   const { project_id } = grant(boot);
   let starts = 0;
@@ -85,8 +100,9 @@ export async function askProject({ page, boot, repo, photo, confirm, probe }) {
   await photo("answer");
   assert(await textInSight(heading, report) && await textInSight(answer.getByText(projectStandIn), projectStandIn),
     "The answer or its local stand-in label is out of sight.");
-  assert(await textInSight(row, finding) && await textInSight(visit, citation) &&
-    await textInSight(row.getByRole("code"), source), "The finding, citation and supporting line must all be visible.");
+  assert(await textInSight(row, finding) && await textInSight(visit, citation),
+    "The finding and citation must both be visible.");
+  await checkSupportingLine(row, line);
 
   await visit.click();
   const editor = page.getByRole("textbox", { name: file, exact: true });
