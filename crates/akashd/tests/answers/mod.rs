@@ -168,10 +168,47 @@ async fn what_agents_did_is_told_from_what_was_written_down_about_them() {
 }
 
 #[tokio::test]
-async fn an_agent_that_asks_and_the_mail_that_waits_need_somebody_in_one_list() {
+async fn without_a_project_the_examples_are_named_before_the_first_claim() {
+    let app = service_on(Arc::new(MemoryKernel::new(NOW).unwrap())).await;
+    assert!(boot(&app).await.live.projects.is_empty());
+    let view = asked(&app, "What needs me?").await;
+    assert!(view.title.starts_with("Sample data · "), "{}", view.title);
+    assert!(!view.title.contains("your tasks"));
+    let evidence = view.evidence.unwrap();
+    assert_eq!(evidence.from[0].says, "sample mail, tasks and plans");
+    let rows = &evidence.records;
+    assert!(rows.iter().any(|row| row.name == "Sample task"));
+    assert!(!rows.iter().any(|row| row.name == "Your task"));
+    let reply = Known::Words("Waits for your reply".into());
+    assert!(
+        rows.iter()
+            .any(|row| row.known(FieldName::Did) == Some(&reply))
+    );
+    let who = asked(&app, "Who is waiting for me?").await;
+    assert!(who.title.starts_with("Sample data · "), "{}", who.title);
+}
+
+#[tokio::test]
+async fn a_new_project_has_no_sample_obligations_and_a_practice_question_counts_once() {
     let (tmp, kernel) = projects();
     let app = granted(kernel, tmp.path()).await;
     let river = boot(&app).await.live.projects[0].project_id.clone();
+    for (question, title) in [
+        (
+            "What needs me?",
+            "Nothing in your projects needs you right now.",
+        ),
+        (
+            "Who is waiting for me?",
+            "Nobody in your projects is waiting for you right now.",
+        ),
+    ] {
+        let empty = asked(&app, question).await;
+        assert_eq!(empty.title, title);
+        let evidence = empty.evidence.unwrap();
+        assert_eq!(evidence.from[0].says, "your projects");
+        assert!(evidence.records.is_empty() && evidence.parts.is_empty());
+    }
     let asks = json!({ "do": "use", "tool": "ask_person", "input": {
         "doing": "I'm naming the boat.",
         "sentence": "The boat is called ___.",
@@ -188,35 +225,34 @@ async fn an_agent_that_asks_and_the_mail_that_waits_need_somebody_in_one_list() 
     assert_eq!(run.state, RunState::NeedsYou);
 
     let view = asked(&app, "What needs me?").await;
-    assert!(
-        view.title.contains("more things need you"),
-        "{}",
-        view.title
-    );
-    let evidence = view.evidence.unwrap();
-    let rows = &evidence.records;
     let called = format!("Practice run {}", run.name);
-    let agent = rows.iter().position(|row| row.name == called).unwrap();
+    assert_eq!(view.title, format!("{called} waits for your answer."));
+    let there = Deed::ReviewRun { run: run.run_id };
+    assert_eq!(leads(&view), Some(&there));
+    let evidence = view.evidence.unwrap();
+    let [agent] = &evidence.records[..] else {
+        panic!(
+            "expected one waiting question, got {} rows",
+            evidence.records.len()
+        );
+    };
+    assert_eq!(agent.name, called);
+    assert_eq!(
+        evidence.parts[0].rows.as_slice(),
+        std::slice::from_ref(&agent.id)
+    );
     let words = Known::Said {
         text: "The boat is called \u{2026}.".into(),
         by: None,
     };
-    assert_eq!(rows[agent].known(FieldName::Task), Some(&words));
-    let there = Deed::ReviewRun { run: run.run_id };
-    assert_eq!(rows[agent].opens.as_ref(), Some(&there));
-    let reply = Known::Words("Waits for your reply".into());
-    let mut mail = rows.iter().enumerate();
-    let mail = mail.find(|(_, row)| row.known(FieldName::Did) == Some(&reply));
-    let (mail, row) = mail.unwrap();
-    assert!(mail > agent && matches!(row.opens, Some(Deed::ShowItem { .. })));
-    assert!(
-        evidence.from[0]
-            .says
-            .ends_with("sample mail, tasks and plans")
-    );
+    assert_eq!(agent.known(FieldName::Task), Some(&words));
+    assert_eq!(agent.opens.as_ref(), Some(&there));
+    assert!(!evidence.from[0].says.contains("sample"));
 
     let who = asked(&app, "Who is waiting for me?").await;
-    assert!(who.title.starts_with(&called), "{}", who.title);
+    assert_eq!(who.title, view.title);
+    assert_eq!(leads(&who), Some(&there));
+    assert_eq!(who.evidence.unwrap().records.len(), 1);
 }
 
 #[tokio::test]

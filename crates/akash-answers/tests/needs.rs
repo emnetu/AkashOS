@@ -142,7 +142,7 @@ fn asked(known: &[Worked]) -> Vec<Need> {
 
 /// The sentence, and each row as "who: how it stands".
 fn told(known: &[Worked], items: &[Item]) -> (String, Vec<String>) {
-    let view = needs(&asked(known), known, items, false, CLOCK).view(
+    let view = needs(&asked(known), known, items, 0, false, CLOCK).view(
         "a-1".into(),
         "What needs me?".into(),
         CLOCK,
@@ -218,11 +218,14 @@ fn the_sentence_names_the_first_and_counts_the_rest() {
         title(&[], &[one]),
         "One of your tasks is due today at 17:00."
     );
-    assert_eq!(title(&[], &[]), "Nothing needs you right now.");
+    assert_eq!(
+        title(&[], &[]),
+        "Nothing in your mail, tasks and calendar needs you right now."
+    );
     let ada = run("Ada", RunState::Working, 0, TODAY);
     assert_eq!(
         title(&[ada], &[]),
-        "Nothing needs you right now. One agent is at work."
+        "Nothing in your mail, tasks and calendar needs you right now. One agent is at work."
     );
 }
 
@@ -233,7 +236,7 @@ fn only_what_cannot_wait_stands_out() {
         task("today", "Send the pictures", TODAY + 17 * HOUR),
         mail("mail", "Ines", Importance::High),
     ];
-    let answer = needs(&[], &[], &items, false, CLOCK);
+    let answer = needs(&[], &[], &items, 0, false, CLOCK);
     let marks = answer.evidence.records.iter().map(|record| {
         let Some(Value::State(mark)) = record.known(FieldName::State) else {
             panic!("{record:?}");
@@ -262,7 +265,7 @@ fn one_question_of_several_agents_is_one_need() {
         ),
     ] {
         need[0].holds_up = names.iter().map(|&name| name.into()).collect();
-        assert_eq!(needs(&need, &known, &[], false, CLOCK).says, title);
+        assert_eq!(needs(&need, &known, &[], 0, false, CLOCK).says, title);
     }
 }
 
@@ -270,7 +273,7 @@ fn one_question_of_several_agents_is_one_need() {
 #[test]
 fn a_need_that_no_known_agent_has_is_still_there() {
     let need = asked(&[run("Bo", RunState::NeedsYou, 0, TODAY)]);
-    let view = needs(&need, &[], &[], false, CLOCK).view("a-1".into(), "?".into(), CLOCK);
+    let view = needs(&need, &[], &[], 0, false, CLOCK).view("a-1".into(), "?".into(), CLOCK);
     assert_eq!(akash_cards::check_view(&view), Ok(()));
     assert_eq!(view.title, "An agent needs you.");
 }
@@ -279,8 +282,28 @@ fn a_need_that_no_known_agent_has_is_still_there() {
 fn invented_data_is_called_that() {
     let mut mail = mail("mail-1", "Ines", Importance::Normal);
     mail.sample = true;
-    let answer = needs(&[], &[], &[mail], false, CLOCK);
+    let answer = needs(&[], &[], &[mail], 0, false, CLOCK);
+    assert!(answer.says.starts_with("Sample data · "));
     assert_eq!(answer.evidence.from[0].says, "sample mail, tasks and plans");
+}
+
+#[test]
+fn a_project_leaves_out_examples_before_ranking_counting_and_naming_the_source() {
+    let mut example = task("example", "Call the pier", TODAY - DAY);
+    example.sample = true;
+    let mut example_mail = mail("example-mail", "Ines", Importance::High);
+    example_mail.sample = true;
+    let real = [
+        task("mine", "Send the pictures", TODAY + 17 * HOUR),
+        mail("mine-mail", "Theo", Importance::Normal),
+    ];
+    let mixed = [example, example_mail, real[0].clone(), real[1].clone()];
+    for (who, count) in [(false, 2), (true, 1)] {
+        let answer = needs(&[], &[], &mixed, 1, who, CLOCK);
+        assert_eq!(answer, needs(&[], &[], &real, 1, who, CLOCK));
+        assert_eq!(answer.evidence.records.len(), count);
+        assert!(!answer.evidence.from[0].says.contains("sample"));
+    }
 }
 
 #[test]
@@ -291,14 +314,14 @@ fn who_waits_is_somebody_and_never_a_task() {
         mail("mail-1", "Ines", Importance::Normal),
     ];
     let who =
-        |known: &[Worked], items: &[Item]| needs(&asked(known), known, items, true, CLOCK).says;
+        |known: &[Worked], items: &[Item]| needs(&asked(known), known, items, 0, true, CLOCK).says;
     assert_eq!(
         who(&[bo], &items),
         "Bo waits for your answer, and one more needs you."
     );
     assert_eq!(
         who(&[], &items[..1]),
-        "Nobody is waiting for you right now."
+        "Nobody in your mail is waiting for you right now."
     );
 }
 
@@ -313,10 +336,16 @@ fn a_whole_day_never_needs_somebody_at_an_hour() {
         summer_ends,
         lasting("event-4", TODAY, 3 * DAY),
     ];
-    assert_eq!(told(&[], &days).0, "Nothing needs you right now.");
+    assert_eq!(
+        told(&[], &days).0,
+        "Nothing in your mail, tasks and calendar needs you right now."
+    );
     // Ten hours from midnight are a night shift, and that began long ago.
     let night = lasting("event-5", TODAY, 11 * HOUR);
-    assert_eq!(told(&[], &[night]).0, "Nothing needs you right now.");
+    assert_eq!(
+        told(&[], &[night]).0,
+        "Nothing in your mail, tasks and calendar needs you right now."
+    );
 }
 
 #[test]
@@ -330,6 +359,12 @@ fn what_began_counts_for_its_first_quarter_of_an_hour() {
         title(15 * MINUTE),
         "Something in your calendar began at 09:45."
     );
-    assert_eq!(title(16 * MINUTE), "Nothing needs you right now.");
-    assert_eq!(title(5 * HOUR), "Nothing needs you right now.");
+    assert_eq!(
+        title(16 * MINUTE),
+        "Nothing in your mail, tasks and calendar needs you right now."
+    );
+    assert_eq!(
+        title(5 * HOUR),
+        "Nothing in your mail, tasks and calendar needs you right now."
+    );
 }

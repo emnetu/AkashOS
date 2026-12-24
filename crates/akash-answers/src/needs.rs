@@ -43,32 +43,59 @@ struct Need {
 
 /// `asked` is what the places say they need, `known` are all agents, and `items` what the person
 /// has that could need them today: mail that waits for a reply, tasks and appointments. With
-/// `who` it is only about somebody who waits.
+/// `who` it is only about somebody who waits. The examples belong to the world without
+/// project grants. Practice questions in a real project still need an answer.
 pub fn needs(
     asked: &[proto::Need],
     known: &[Worked],
     items: &[Item],
+    projects: usize,
     who: bool,
     clock: Clock,
 ) -> Answer {
-    let own = items.iter().enumerate();
-    let own = own.filter(|(_, item)| !who || item.kind() == ItemKind::Email);
-    let own = own.filter_map(|(at, item)| own_need(at, item, clock));
+    let items: Vec<_> = items
+        .iter()
+        .filter(|item| projects == 0 || !item.sample)
+        .filter(|item| !who || item.kind() == ItemKind::Email)
+        .collect();
+    let own = items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, item)| own_need(at, item, clock));
     let agents = asked.iter().map(|need| agent(need, known, clock));
     let mut all: Vec<Need> = agents.chain(own).collect();
     all.sort_by_key(|need| (need.waits, need.order));
 
-    let from = from(known, items, who);
+    let samples = items.iter().filter(|item| item.sample).count();
+    let prefix = match samples {
+        0 => "",
+        n if n == items.len() && asked.is_empty() => "Sample data · ",
+        _ => "Includes sample data · ",
+    };
+    let scope = match (projects > 0, who) {
+        (true, _) if items.is_empty() => "your projects",
+        (true, true) => "your projects and mail",
+        (true, false) => "your projects, mail, tasks and calendar",
+        (false, _) if samples > 0 && samples < items.len() => "personal and sample items",
+        (false, true) if samples > 0 => "sample mail",
+        (false, false) if samples > 0 => "sample mail, tasks and plans",
+        (false, true) => "your mail",
+        (false, false) => "your mail, tasks and calendar",
+    };
+    let from = match known.len() {
+        0 => scope.to_owned(),
+        n => format!("{} and {scope}", counted(n, "agent")),
+    };
     let next = ["What are the agents doing?", "Where did I stop?"];
     let Some(first) = all.first() else {
         let at_work = known.iter().filter(|worked| !worked.is_practice());
         let at_work = at_work.filter(|worked| worked.stands() == Stands::Works);
         let nothing = match who {
-            true => "Nobody is waiting for you right now.",
-            false => "Nothing needs you right now.",
+            true => format!("{prefix}Nobody in {scope} is waiting for you right now."),
+            false => format!("{prefix}Nothing in {scope} needs you right now."),
         };
         let says = match at_work.count() {
-            0 => nothing.into(),
+            0 => nothing,
             1 => format!("{nothing} One agent is at work."),
             n => format!("{nothing} {} agents are at work.", capital(number(n))),
         };
@@ -81,7 +108,7 @@ pub fn needs(
         1 => ", and one more thing needs you".into(),
         n => format!(", and {} more things need you", number(n)),
     };
-    let mut answer = Answer::new(format!("{}{more}.", first.says), from, clock).then(&next);
+    let mut answer = Answer::new(format!("{prefix}{}{more}.", first.says), from, clock).then(&next);
     answer.evidence.mentions = vec![Mention {
         words: first.leads.clone(),
         record: first.record.id.clone(),
@@ -96,21 +123,6 @@ pub fn needs(
         fields: vec![FieldName::Task, FieldName::Did],
     }];
     answer
-}
-
-fn from(known: &[Worked], items: &[Item], who: bool) -> String {
-    let samples = items.iter().filter(|item| item.sample).count();
-    let own = match samples {
-        0 if who => "your mail",
-        _ if who => "sample mail",
-        0 => "your mail, tasks and calendar",
-        n if n < items.len() => "your mail, tasks and calendar, some of it sample data",
-        _ => "sample mail, tasks and plans",
-    };
-    match known.len() {
-        0 => own.into(),
-        n => format!("{} and {own}", counted(n, "agent")),
-    }
 }
 
 /// One question can hold up several agents, and then it is still one.
@@ -209,9 +221,13 @@ fn own_need(at: usize, item: &Item, clock: Clock) -> Option<Need> {
                 0 => (Waits::Today, format!("due today at {}", clock.time(due))),
                 _ => return None,
             };
-            let leads = "One of your tasks".to_owned();
+            let (leads, label) = if item.sample {
+                ("A task", "Sample task")
+            } else {
+                ("One of your tasks", "Your task")
+            };
             let says = format!("{leads} is {does}");
-            (waits, due, "Your task".into(), capital(does), says, leads)
+            (waits, due, label.into(), capital(does), says, leads.into())
         }
         ItemBody::Event(event) if event.end_ms > clock.now_ms && today(event.start_ms) => {
             let start = event.start_ms;
@@ -224,15 +240,19 @@ fn own_need(at: usize, item: &Item, clock: Clock) -> Option<Need> {
                 true => format!("began at {time}"),
                 false => format!("begins at {time}"),
             };
-            let leads = "Something in your calendar".to_owned();
+            let (leads, label) = if item.sample {
+                ("An event", "Sample calendar")
+            } else {
+                ("Something in your calendar", "Your calendar")
+            };
             let says = format!("{leads} {does}");
             (
                 Waits::Soon,
                 start,
-                "Your calendar".into(),
+                label.into(),
                 capital(does),
                 says,
-                leads,
+                leads.into(),
             )
         }
         _ => return None,

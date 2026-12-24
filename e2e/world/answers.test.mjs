@@ -552,7 +552,14 @@ for (const width of [480, 1280, 1440]) {
   test(`No part of an answer is wider than its place at ${width}`, async () => {
     const page = await desk({ width, height: 900 });
     for (const words of ["What needs me today?", "What do I need for Tokyo?", "What is on this week?"]) {
-      await ask(page, words);
+      const empty = words === "What needs me today?" ? /your projects/i : undefined;
+      const line = await ask(page, words, empty);
+      if (line) {
+        assert.doesNotMatch(line, /sample|your task/i);
+        const fits = await page.getByTestId("said").evaluate(one => one.scrollWidth <= one.clientWidth + 1);
+        assert.ok(fits, line);
+        continue;
+      }
       const wide = await page.locator(answer).last().evaluate(body => {
         const parts = [...body.querySelectorAll(".part")];
         return parts.filter(one => one.scrollWidth > one.clientWidth + 1).map(one => one.innerText.slice(0, 80));
