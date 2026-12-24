@@ -236,6 +236,7 @@ impl Area {
             world.say("No project is open in this window.", None);
             return;
         }
+        self.find.given(words);
         world.asking.begin_with(world, words);
     }
 

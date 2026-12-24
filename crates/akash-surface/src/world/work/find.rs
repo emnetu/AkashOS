@@ -33,6 +33,8 @@ pub const FIND: &str = "find ";
 #[derive(Clone, Copy)]
 pub struct Find {
     hunt: RwSignal<Hunt>,
+    /// Ctrl Shift F and the search button supply "find " themselves.
+    prefixed: StoredValue<bool>,
     /// The project the hunt goes on in.
     place: StoredValue<Option<Key>>,
     known: RwSignal<Known, LocalStorage>,
@@ -78,7 +80,7 @@ fn request(area: Area, asked: &str) -> Result<Option<(Work, Query)>, String> {
         }
         return Ok(None);
     }
-    let query = query::read(asked);
+    let query = area.find.query(asked);
     if query == Query::Nothing {
         return Ok(None);
     }
@@ -112,6 +114,7 @@ impl Find {
     pub fn new() -> Self {
         Self {
             hunt: RwSignal::new(Hunt::default()),
+            prefixed: StoredValue::new(false),
             place: StoredValue::new(None),
             known: RwSignal::new_local(Known::default()),
             reading: StoredValue::new(None),
@@ -119,6 +122,20 @@ impl Find {
             turn: StoredValue::new(0),
             stop: StoredValue::new_local(None),
         }
+    }
+
+    pub fn given(&self, words: &str) {
+        self.prefixed.set_value(words.starts_with(FIND));
+    }
+
+    fn query(&self, asked: &str) -> Query {
+        if self.prefixed.get_value() {
+            if asked.starts_with(FIND) {
+                return query::search(asked);
+            }
+            self.prefixed.set_value(false);
+        }
+        query::read(asked)
     }
 
     /// Looks for whatever is in the asking field.
@@ -609,4 +626,27 @@ fn literal(text: &str) -> String {
         pattern.push(c);
     }
     pattern
+}
+
+#[test]
+fn the_shortcut_keeps_its_search_until_the_prefix_is_removed() {
+    let owner = Owner::new();
+    owner.set();
+    let find = Find::new();
+    for (prefix, text, names) in [
+        (FILE, "timeta", true),
+        (FIND, "a file", false),
+        (FIND, "in files", false),
+    ] {
+        find.given(prefix);
+        assert!(matches!(find.query(prefix), Query::Words(w) if w.text.is_empty()));
+        let asked = format!("{prefix}{text}");
+        let Query::Words(words) = find.query(&asked) else {
+            panic!("Expected a search for {asked}");
+        };
+        assert_eq!(words.text, text);
+        assert_eq!((words.names, words.lines), (names, !names));
+        assert_eq!(find.query(""), Query::Nothing);
+        assert_eq!(find.query("find a file"), Query::Nothing);
+    }
 }
