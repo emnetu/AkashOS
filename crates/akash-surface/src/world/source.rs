@@ -16,11 +16,13 @@ use super::{
 };
 use crate::live;
 
-pub fn follow(world: World) {
+pub fn follow(world: World, measured: ReadSignal<bool>) {
     let booted = world.shell.booted;
     let begun = StoredValue::new(false);
     Effect::new(move |_| {
-        if booted.get() && !begun.get_value() {
+        // A quick boot can beat the first resize notification. The initial
+        // positions and the saved view both need the real size of the sky.
+        if booted.get() && measured.get() && !begun.get_value() {
             begun.set_value(true);
             spawn_local(begin(world));
         }

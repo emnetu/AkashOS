@@ -8,7 +8,7 @@ import { browser, clean, leave, noted, open, ready, still } from "./window.mjs";
 let chrome, pin, saved, project, headline, measured;
 const answer = ".w-answer-view[data-pinned=true]";
 
-async function fresh(view, pins = [pin], neighbor = false) {
+async function fresh(view, pins = [pin], { neighbor = false, width = 1600, height = 1000, hidden = false } = {}) {
   const kept = memory({
     change(place) {
       place.name = "Lantern";
@@ -20,9 +20,18 @@ async function fresh(view, pins = [pin], neighbor = false) {
   kept.view = view;
   kept.answers = pins;
   const page = await open(chrome, {
-    hash: "#next", width: 1600, height: 1000,
+    hash: "#next", width, height,
     before: async page => {
       await page.emulateMedia({ colorScheme: "light" });
+      if (hidden) await page.addInitScript(() => {
+        const hide = new MutationObserver(() => {
+          const sky = document.querySelector(".w-sky");
+          if (!sky) return;
+          hide.disconnect();
+          sky.style.display = "none";
+        });
+        hide.observe(document, { childList: true, subtree: true });
+      });
       await kept.before(page);
       if (neighbor) await page.route("**/api/world", async route => {
         const response = await route.fetch();
@@ -48,6 +57,13 @@ async function fresh(view, pins = [pin], neighbor = false) {
       } }));
     },
   });
+  if (hidden) {
+    const sky = page.locator(".w-sky");
+    await sky.waitFor({ state: "attached" });
+    assert.equal(await sky.evaluate(node => node.offsetHeight), 0);
+    assert.equal(await page.locator("[data-testid=world][data-ready]").count(), 0);
+    await sky.evaluate(node => node.style.removeProperty("display"));
+  }
   await ready(page);
   await still(page);
   return { page, kept };
@@ -150,7 +166,7 @@ test("The restored answer stays readable through a resize and returns to the sam
 });
 
 async function expectProject(view, pins, neighbor) {
-  const { page } = await fresh(view, pins, neighbor);
+  const { page } = await fresh(view, pins, { neighbor });
   const name = page.locator(".w-head .w-name").filter({ hasText: "Lantern" });
   assert.equal(await name.innerText(), "Lantern");
   assert.ok(await visible(name));
@@ -184,4 +200,134 @@ test("An overview reopens as an overview, as does a desk with nothing left", asy
     clean(page);
     await page.context().close();
   }
+});
+
+const note = "What does my hinge note say?";
+const mail = "What needs a reply?";
+
+async function keep(page, words) {
+  const next = await page.getByTestId("pin").count();
+  await ask(page, words);
+  const button = page.getByTestId("pin").nth(next);
+  await button.waitFor();
+  await still(page);
+  const placed = page.waitForResponse("**/api/canvas/*");
+  await button.click();
+  const response = await placed;
+  assert.ok(response.ok());
+  await still(page);
+  return response.request().postDataJSON();
+}
+
+// Use the actual article height and the readable part of the window above the footer.
+async function reading(page, pins) {
+  const boxes = [];
+  for (const { view } of pins) {
+    const shown = page.locator(`${answer}[data-view-id="${view.id}"]`);
+    await page.waitForFunction(id => {
+      const slot = document.querySelector(`[data-view-id="${id}"]`)?.closest("[data-testid=thing]");
+      return slot && slot.offsetHeight === slot.querySelector(".w-full").offsetHeight;
+    }, view.id);
+    const title = shown.locator("h1");
+    boxes.push({
+      id: view.id, title: await title.innerText(), visible: await visible(title),
+      rect: await shown.evaluate(node => {
+        const box = node.closest("[data-testid=thing]");
+        return [box.offsetLeft, box.offsetTop, box.offsetWidth, box.offsetHeight];
+      }),
+    });
+  }
+  const camera = await page.locator(".w-world").evaluate(node => node.style.transform);
+  return { camera, boxes };
+}
+
+async function savedAnswers(size, questions, pan = false) {
+  const { page, kept } = await fresh(null, [], size);
+  await page.keyboard.press("1");
+  await still(page);
+  const pins = [];
+  for (const question of questions) pins.push(await keep(page, question));
+  if (size.height === 1180) {
+    await page.locator(`${answer} h1`).filter({ hasText: "Hinge ideas" }).click();
+  }
+  if (pan) {
+    await page.mouse.move(1400, 310);
+    await page.mouse.wheel(60, 15);
+    await still(page);
+  }
+  await noted(page);
+  const before = await reading(page, pins);
+  assert.ok(before.boxes.at(-1).visible, "The latest heading fits before leaving");
+  if (size.height !== 900) assert.ok(before.boxes.every(box => box.visible));
+  clean(page);
+  await page.context().close();
+  return { before, pins, view: kept.view };
+}
+
+for (const [label, questions, pan] of [
+  ["beside a single note", [note], false],
+  ["between two columns", [note, mail], false],
+  ["shifted by a manual pan", [mail, note], true],
+]) {
+  test(`The 1920-wide window keeps the reading position with its center ${label}`, async () => {
+    const size = { width: 1920, height: 1080 };
+    const { before, pins, view } = await savedAnswers(size, questions, pan);
+    assert.equal(before.boxes.some(({ rect: [x, , w] }) => x <= view.x * 2 && view.x * 2 <= x + w), pan);
+    const { page } = await fresh(view, pins, size);
+    assert.deepEqual(await reading(page, pins), before);
+    clean(page);
+    await page.context().close();
+  });
+}
+
+test("An initially hidden window restores its two columns once the sky has a size", async () => {
+  const size = { width: 1920, height: 1080 };
+  const { before, pins, view } = await savedAnswers(size, [note, mail]);
+  const { page } = await fresh(view, pins, { ...size, hidden: true });
+  assert.deepEqual(await reading(page, pins), before);
+  clean(page);
+  await page.context().close();
+});
+
+for (const [height, first, second] of [[1180, note, mail], [1180, mail, note], [900, note, mail], [900, mail, note]]) {
+  test(`At height ${height}, a stacked pair starting with “${first}” keeps its corners in either storage order`, async () => {
+    const size = { width: 1440, height };
+    const { before, pins, view } = await savedAnswers(size, [first, second]);
+    const [upper, lower] = before.boxes.map(box => box.rect);
+    assert.equal(lower[1] - upper[1] - upper[3], 24);
+    for (const order of [pins, [...pins].reverse()]) {
+      const { page } = await fresh(view, order, size);
+      // A displaced answer can still have an article on the distant Desk.
+      const places = await page.locator("[data-loose]").evaluateAll(slots =>
+        slots.map(slot => [slot.dataset.id, slot.offsetLeft, slot.offsetTop]).sort());
+      assert.deepEqual(places, pins.map(p => [`kept-${p.view.id}`, p.x, p.y]).sort());
+      assert.deepEqual(await reading(page, pins), before);
+      if (height === 900) {
+        // The upper heading really was above the screen. A short pan reaches it here.
+        await page.mouse.move(1330, 310);
+        await page.mouse.wheel(0, -110);
+        await still(page);
+        assert.ok((await reading(page, pins)).boxes.every(box => box.visible));
+      }
+      clean(page);
+      await page.context().close();
+    }
+  });
+}
+
+for (const down of [0, 120]) test(`A real overlap of two answers ${down} units apart is resolved`, async () => {
+  const other = structuredClone(pin);
+  other.id = other.view.id = "v-collision";
+  other.y += down;
+  const { page } = await fresh(saved, [pin, other]);
+  // A genuine collision may leave one article too far away to render its contents.
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-loose][data-near]")].every(slot =>
+    slot.querySelector("[data-view-id]") && slot.offsetHeight === slot.querySelector(".w-full").offsetHeight));
+  const boxes = await page.locator("[data-loose]").evaluateAll(slots =>
+    slots.map(slot => slot.getBoundingClientRect().toJSON()));
+  assert.equal(boxes.length, 2);
+  const [a, b] = boxes;
+  assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+  clean(page);
+  await page.context().close();
 });
