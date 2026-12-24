@@ -441,7 +441,10 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
   await page.keyboard.press("ArrowDown");
   await now("false");
   const name = await boxes.first().getAttribute("aria-label");
+  const id = await boxes.first().evaluate(box => box.closest("[data-item-id]").dataset.itemId);
+  const kept = async () => (await told(page, `/api/item/${encodeURIComponent(id)}`)).item;
   for (const back of ["Space", "Control+z"]) {
+    const before = await kept();
     await page.keyboard.press("Space");
     await now("true");
     const after = await words();
@@ -450,6 +453,7 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
     assert.deepEqual(await places(), stood);
     await page.keyboard.press(back);
     await now("false");
+    if (back === "Control+z") assert.deepEqual(await kept(), before, "with its old date");
     assert.deepEqual(await words(), said);
     assert.deepEqual(await places(), stood);
   }
@@ -468,6 +472,85 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
   fine(page);
   await page.context().close();
 });
+
+test("An opened appointment shows everything written in it, and its date in full", async () => {
+  const page = await desk({ width: 1280, height: 800 });
+  await ask(page, "Open Moth launch at Kura Hall");
+  const body = page.locator(answer).last();
+  const id = await body.locator("[data-testid=item]").first().getAttribute("data-item-id");
+  const { title, body: event } = (await told(page, `/api/item/${encodeURIComponent(id)}`)).item;
+  assert.equal(await body.locator("h1").innerText(), title);
+  const plain = words => words.replaceAll("\u2019", "'").replaceAll("\u00a0", " ");
+  const shown = plain(await body.innerText());
+  assert.match(shown, /(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d+ [A-Z][a-z]+, \d\d:\d\d to \d\d:\d\d/);
+  assert.ok(event.people.length > 1);
+  const written = [event.place, event.detail, ...event.people.flatMap(({ name, role, address }) => [name, role, address])];
+  for (const words of written.filter(Boolean)) assert.ok(shown.includes(plain(words)), words);
+  assert.ok(await body.evaluate(body => {
+    const sky = document.querySelector(".w-sky").getBoundingClientRect();
+    return body.getBoundingClientRect().bottom <= sky.bottom;
+  }), "All of it is in sight");
+  fine(page);
+  await page.context().close();
+});
+
+test("A week stands in the order of its hours, and the keys go along it", async () => {
+  const page = await desk({ width: 1280, height: 800 });
+  await ask(page, "What is on this week?");
+  const rows = page.locator(`${answer} .day-of [data-testid=item]`);
+  const events = [];
+  for (const id of await rows.evaluateAll(all => all.map(one => one.dataset.itemId))) {
+    events.push((await told(page, `/api/item/${encodeURIComponent(id)}`)).item);
+  }
+  assert.ok(events.length > 3);
+  const starts = events.map(one => one.body.start_ms);
+  assert.deepEqual(starts, [...starts].sort((a, b) => a - b));
+
+  // Each stroke begins where the hour of its day is, and no words lie outside the lines.
+  const drawn = await rows.evaluateAll(all => all.map(one => {
+    const box = one.getBoundingClientRect();
+    const words = one.querySelector(".words").getBoundingClientRect();
+    const from = one.querySelector(".stretch").getBoundingClientRect().left - box.left;
+    return { from: from / box.width, inside: words.left >= box.left - 1 && words.right <= box.right + 1 };
+  }));
+  assert.ok(drawn.every(one => one.inside), JSON.stringify(drawn));
+  const hour = ms => ms / 3_600_000 % 24;
+  const [early, late] = [0, events.length - 1].map(at => [hour(starts[at]), drawn[at].from]);
+  assert.equal(Math.sign(early[0] - late[0]), Math.sign(early[1] - late[1]));
+
+  await page.keyboard.press("ArrowDown");
+  const first = await page.evaluate(() => document.activeElement.innerText);
+  await page.keyboard.press("ArrowDown");
+  const second = page.locator(`${answer} .day-of button:focus`);
+  const name = await second.innerText();
+  assert.notEqual(name, first);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(([title, name]) => {
+    return [...document.querySelectorAll(title)].at(-1)?.innerText === name;
+  }, [`${answer} h1`, name]);
+  await still(page);
+  await page.keyboard.press("Escape");
+  await still(page);
+  assert.equal(await second.innerText(), name, "Esc leads back to where one was");
+  fine(page);
+  await page.context().close();
+});
+
+for (const width of [480, 1280, 1440]) {
+  test(`No part of an answer is wider than its place at ${width}`, async () => {
+    const page = await desk({ width, height: 900 });
+    for (const words of ["What needs me today?", "What do I need for Tokyo?", "What is on this week?"]) {
+      await ask(page, words);
+      const wide = await page.locator(answer).last().evaluate(body => {
+        const parts = [...body.querySelectorAll(".part")];
+        return parts.filter(one => one.scrollWidth > one.clientWidth + 1).map(one => one.innerText.slice(0, 80));
+      });
+      assert.deepEqual(wide, [], words);
+    }
+    fine(page);
+    await page.context().close();
+  });
+}
 
 test("A question without an answer says so and suggests others", async () => {
   const page = await desk();

@@ -3,8 +3,8 @@
 use std::{slice::from_ref, time::Duration};
 
 use akash_proto::{
-    Actor, Appearance, Glance, History, HistoryEntry, HistoryVersion, Item, PastChange, Since,
-    UndoOutcome,
+    Acted, Actor, Appearance, Glance, History, HistoryEntry, HistoryVersion, Item, ItemDetail,
+    PastChange, Since, UndoOutcome,
 };
 use tokio::{sync::Barrier, task::JoinSet, time::sleep};
 
@@ -34,10 +34,10 @@ async fn delete(app: &Router, path: &str) -> PastChange {
     done(app, Method::DELETE, path, json!(null)).await.json()
 }
 
-async fn set_done(app: &Router, is_done: bool) {
+async fn set_done(app: &Router, is_done: bool) -> Acted {
     let action = json!({ "action": "set_done", "done": is_done });
     let path = format!("{TICKETS}/act");
-    done(app, Method::POST, &path, action).await;
+    done(app, Method::POST, &path, action).await.json()
 }
 
 async fn undo(app: &Router, seq: u64) -> UndoOutcome {
@@ -106,6 +106,26 @@ async fn a_deleted_item_waits_in_the_bin_and_comes_back_as_it_was() {
     assert_eq!((change.undoes, now), (Some(deleted.seq), back));
     assert_eq!(changes(&app, BIN).await, []);
     assert_eq!(found().await, before);
+}
+
+#[tokio::test]
+async fn taking_back_a_tick_leaves_the_task_as_old_as_it_was() {
+    let app = service_on(with_item(&todo("todo-tickets"))).await;
+    let task = async || {
+        let detail = call(&app, Method::GET, TICKETS, "").await;
+        detail.json::<ItemDetail>().item
+    };
+    let before = task().await;
+
+    let ticked = set_done(&app, true).await;
+    assert_eq!(ticked.item, task().await);
+    assert_ne!(ticked.item.updated_ms, before.updated_ms);
+    // It is done already, so there is nothing to take back, and not the change before either.
+    assert_eq!(set_done(&app, true).await.change, None);
+
+    let outcome = undo(&app, ticked.change.unwrap()).await;
+    assert!(matches!(outcome, UndoOutcome::Done { .. }));
+    assert_eq!(task().await, before);
 }
 
 #[tokio::test]
