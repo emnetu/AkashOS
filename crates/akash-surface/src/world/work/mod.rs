@@ -11,6 +11,7 @@ mod code;
 pub(crate) mod diff;
 mod draft;
 mod find;
+mod first;
 mod head;
 mod hits;
 mod kept;

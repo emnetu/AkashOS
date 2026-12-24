@@ -172,7 +172,7 @@ pub fn field(which: &Which) -> String {
 
 impl Pulls {
     /// Every row there is, from the top.
-    fn choices(&self) -> Vec<Which> {
+    pub fn choices(&self) -> Vec<Which> {
         self.now.with(|now| {
             let next = now.as_ref().map(|now| now.next.as_slice());
             self.rows

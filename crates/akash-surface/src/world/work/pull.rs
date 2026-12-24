@@ -35,6 +35,10 @@ mod trouble;
 mod undo;
 pub mod words;
 
+pub use self::{
+    change::Change,
+    places::{Places, tells},
+};
 use self::{
     decide::Tried,
     offer::Plan,
@@ -42,7 +46,7 @@ use self::{
 };
 use super::{
     super::state::{Place, Thing, World},
-    service,
+    SIZE, service,
     state::Work,
 };
 
@@ -56,6 +60,8 @@ const AGAIN: &str = "/api/live/pulls/again";
 const ALLOW: &str = "/api/live/pulls/allow";
 /// From this width on, the chosen one stands beside the rows. `work.css` knows it too.
 const BESIDE: f64 = 860.0;
+/// So much width the rows and the chosen one take, where there is as much.
+const WIDE: f64 = 2_320.0;
 /// This many are read beforehand, unless they change more lines than that.
 const AHEAD: usize = 4;
 const LINES: u32 = 3_000;
@@ -408,10 +414,23 @@ impl Work {
     /// Reads what the service has kept, before anybody asks for it.
     pub fn begin_pulls(&self) {
         if !self.area.world.sample {
+            self.take_width();
             self.plan_ahead();
             self.pulls.watch_meaning();
             self.read_pulls(LIST);
         }
+    }
+
+    /// The chosen one stands beside the rows, so a wide window gives them more of its width.
+    fn take_width(&self) {
+        let work = *self;
+        Effect::new(move |_| {
+            let has_both = work.is_empty() && work.pulls.which.with(Option::is_some);
+            let width = if has_both { WIDE } else { SIZE.w };
+            if let Some(thing) = work.thing() {
+                untrack(|| work.area.world.becomes(thing, width));
+            }
+        });
     }
 
     /// The stream says how far the service is. The list is only read again for another version.
