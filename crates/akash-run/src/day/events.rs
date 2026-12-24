@@ -51,6 +51,8 @@ pub enum What {
     Ends {
         because: String,
         report: Option<String>,
+        /// The person saw it before they left.
+        seen: bool,
     },
     Answers {
         id: String,
@@ -187,6 +189,11 @@ impl Plan<'_> {
                 continue;
             }
             let because = state.why.clone();
+            if state.state == Stands::Done
+                && let Some(step) = steps::finished(story, agent, state)
+            {
+                self.add(state.at, apart, &agent.id, What::Does(step));
+            }
             let what = match state.state {
                 Stands::Working if state.at == agent.started => continue,
                 Stands::Working => What::Works {
@@ -198,6 +205,7 @@ impl Plan<'_> {
                 Stands::Done => What::Ends {
                     because: because.unwrap_or_default(),
                     report: story.report(agent, state.at),
+                    seen: story.away().is_some_and(|(left, _)| state.at < left),
                 },
             };
             self.add(state.at, apart, &agent.id, what);

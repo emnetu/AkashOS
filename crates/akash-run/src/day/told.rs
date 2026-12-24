@@ -14,6 +14,14 @@ pub struct Told {
     pub agents: Vec<Agent>,
     pub pictures: Vec<Picture>,
     pub messages: Vec<Message>,
+    pub moments: Vec<Return>,
+}
+
+/// A moment at which the person comes back, or only looks.
+#[derive(Deserialize)]
+pub struct Return {
+    pub at: Time,
+    pub away_since: Option<Time>,
 }
 
 #[derive(Clone, Deserialize)]

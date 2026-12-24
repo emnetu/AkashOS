@@ -57,6 +57,22 @@ impl Story {
         self.told.pictures.iter().find(|picture| picture.id == id)
     }
 
+    pub fn above(&self, agent: &Agent) -> Option<&Agent> {
+        self.agent(&agent.started_by)
+    }
+
+    /// When the person was away last, before this moment.
+    pub fn away(&self) -> Option<(Time, Time)> {
+        let breaks = self
+            .told
+            .moments
+            .iter()
+            .filter_map(|it| Some((it.away_since?, it.at)));
+        let mut before = breaks.filter(|(left, _)| *left < self.moment.at);
+        let (left, came) = before.next_back()?;
+        Some((left, came.min(self.moment.at)))
+    }
+
     /// Whether this can happen without words that nobody has said.
     pub fn happens(&self, who: &RunId, at: Time) -> bool {
         let follows = |it: &&Because| it.who == *who && (it.from..=it.to).contains(&at);

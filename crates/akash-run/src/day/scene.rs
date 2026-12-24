@@ -1,0 +1,190 @@
+//! How the day stands: what each agent has done, heard and made so far.
+
+mod actor;
+mod view;
+
+use std::sync::Arc;
+
+use akash_proto::{
+    Made, MayChange, ProjectId, QuestionId, QuestionState, Run, RunAgent, RunChoice, RunId,
+    RunQuestion, RunState, RunStepKind, Said,
+};
+
+use actor::Actor;
+
+use super::{
+    events::{Event, Step, What},
+    pictures::{self, Version},
+    story::Story,
+};
+use crate::question;
+
+/// What real runs say when they begin.
+const BEGINS: &str = "It works on a copy. Your project changes only when you apply the result.";
+
+pub struct Scene {
+    story: Arc<Story>,
+    versions: Vec<Version>,
+    midnight_ms: i64,
+    /// In the order they started.
+    agents: Vec<Actor>,
+    /// Every version, the oldest first.
+    made: Vec<Made>,
+    cursor: u64,
+    /// The cursor when an agent was last removed.
+    gone: u64,
+}
+
+impl Scene {
+    /// Before anything has happened. `cursor` is where an earlier scene stopped.
+    pub fn new(story: Arc<Story>, midnight_ms: i64, cursor: u64) -> Self {
+        Self {
+            versions: pictures::versions(&story.told),
+            story,
+            midnight_ms,
+            agents: Vec::new(),
+            made: Vec::new(),
+            cursor,
+            gone: cursor,
+        }
+    }
+
+    pub fn apply(&mut self, event: &Event) {
+        let at_ms = self.midnight_ms + event.at.0;
+        if matches!(event.what, What::Begins) {
+            return self.begins(&event.who, at_ms);
+        }
+        let mut agents = self.agents.iter();
+        let Some(place) = agents.position(|agent| agent.run.run_id == event.who) else {
+            return;
+        };
+        match &event.what {
+            What::Does(step) => self.makes(place, step, at_ms),
+            What::Asks => self.agents[place].run.question = self.question(&event.who, at_ms),
+            _ => {}
+        }
+        self.cursor += 1;
+        let agent = &mut self.agents[place];
+        agent.cursor = self.cursor;
+        agent.apply(&event.what, at_ms, self.midnight_ms);
+    }
+
+    fn begins(&mut self, who: &RunId, at_ms: i64) {
+        let story = self.story.clone();
+        let Some(agent) = story.agent(&who.0) else {
+            return;
+        };
+        let mut projects = story.told.projects.iter();
+        let project = projects.find(|project| project.id == agent.project);
+        let task = agent.asked.first().map(|asked| asked.text.clone());
+        let started = Step::new(RunStepKind::Started, "Started on a copy of the project");
+        self.agents.push(Actor::new(Run {
+            run_id: who.clone(),
+            name: agent.name.clone(),
+            part: Some(agent.job.clone()),
+            project_id: Some(ProjectId(agent.project.clone())),
+            project: project.map_or_else(String::new, |project| project.name.clone()),
+            under: story.above(agent).map(|above| above.id.clone()),
+            shares: None,
+            task: task.unwrap_or_default(),
+            about: None,
+            may_change: MayChange::Everything,
+            others: 0,
+            by: RunAgent::Sample,
+            state: RunState::Working,
+            cut_off: false,
+            stuck: None,
+            since_ms: at_ms,
+            because: BEGINS.into(),
+            started_ms: at_ms,
+            question: None,
+            earlier: Vec::new(),
+            messages: Vec::new(),
+            saying: None,
+            summary: None,
+            report: None,
+            seen: false,
+            last: started.at(1, at_ms),
+            steps: 0,
+            read: 0,
+            changed: 0,
+            left_out: 0,
+            made: 0,
+            newest: None,
+            can_undo: false,
+        }));
+        // Everyone in its tree can start one less.
+        self.cursor += 1;
+        let top = self.way(who).first().map(|top| top.run_id.clone());
+        let tree: Vec<RunId> = self.below(&top.unwrap_or(who.clone()));
+        for agent in &mut self.agents {
+            if tree.contains(&agent.run.run_id) {
+                agent.cursor = self.cursor;
+            }
+        }
+    }
+
+    fn makes(&mut self, place: usize, step: &Step, at_ms: i64) {
+        let agent = &self.agents[place];
+        let (run, seq) = (agent.run.clone(), agent.steps.len() as u32 + 1);
+        for id in &step.makes {
+            let mut versions = self.versions.iter();
+            let Some(version) = versions.find(|version| version.id.0 == *id) else {
+                continue;
+            };
+            self.made.push(Made {
+                made_id: version.id.clone(),
+                file: version.file.clone(),
+                at_ms,
+                path: version.path.clone(),
+                what: version.what.clone(),
+                title: Some(Said(version.title.clone())),
+                says: Some(Said(version.says.clone())).filter(|says| !says.0.is_empty()),
+                project_id: run.project_id.clone(),
+                project: run.project.clone(),
+                by: self.way(&run.run_id),
+                step: seq,
+                version: version.version,
+                before: version.before.clone(),
+            });
+        }
+    }
+
+    fn question(&self, who: &RunId, asked_ms: i64) -> Option<RunQuestion> {
+        let agent = self.story.agent(&who.0)?;
+        let asks = agent.question.as_ref()?;
+        let said = |text: &str| Said(text.into());
+        let choices = asks.choices.iter().map(|choice| RunChoice {
+            answer: said(&choice.answer),
+            effect: said(&choice.effect),
+            writes: Vec::new(),
+            picture: self.made(&choice.picture).cloned(),
+        });
+        let waiting = asks.holds_up.iter().map(|held| {
+            let name = self
+                .story
+                .agent(&held.agent.0)
+                .map(|agent| agent.name.as_str());
+            format!("{} {}.", name.unwrap_or_default(), held.why)
+        });
+        let id = QuestionId("1".into());
+        let mut question = RunQuestion {
+            question_id: id.clone(),
+            first: id,
+            cause: String::new(),
+            asked_ms,
+            doing: said(&asks.doing),
+            before: said(&asks.question),
+            after: said(""),
+            place: None,
+            found: Vec::new(),
+            choices: choices.collect(),
+            suggestion: Some(said(&asks.because)),
+            waiting: Said(waiting.collect::<Vec<_>>().join(" ")),
+            outdated: Vec::new(),
+            state: QuestionState::Open,
+        };
+        question.cause = question::cause(&agent.project, &question);
+        Some(question)
+    }
+}

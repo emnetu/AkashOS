@@ -59,6 +59,17 @@ pub fn of(story: &Story, agent: &Agent, words: &[Word]) -> Vec<(Time, Step)> {
     steps
 }
 
+/// Its last step. Without one when what it said or opened last tells it already.
+pub fn finished(story: &Story, agent: &Agent, state: &told::State) -> Option<Step> {
+    let mut steps = agent.steps.iter().filter(|step| step.at == state.at);
+    if steps.any(|step| matches!(step.kind, Kind::Say | Kind::Open)) {
+        return None;
+    }
+    let mut step = Step::new(RunStepKind::Finished, state.why.clone()?);
+    step.said = story.report(agent, state.at);
+    Some(step)
+}
+
 fn name<'a>(story: &'a Story, who: &'a str) -> &'a str {
     story.agent(who).map_or(who, |agent| agent.name.as_str())
 }
