@@ -264,6 +264,7 @@ mod tests {
             state: *state,
             required: None,
             at_ms: None,
+            says: None,
             address: None,
         };
         states.iter().map(one).collect()
