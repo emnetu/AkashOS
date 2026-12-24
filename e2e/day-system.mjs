@@ -95,8 +95,14 @@ async function reloadUnkept(page, photo, probe, projectZoom) {
   // Esc leaves the project selected. Asking there would test a project answer instead.
   const far = await savedZoom(zoom => zoom < projectZoom, "the overview");
   await reloadWorld(page, "reloading Everything");
-  assert(await onScreen(overview.getByRole("button", { name: projectName, exact: true })),
+  // The project row can also announce the standing. Its name has a separate span.
+  const project = overview.locator("button.project-row").filter({
+    has: page.getByText(projectName, { exact: true }), visible: true,
+  });
+  assert(await onScreen(project) && await textInSight(project, projectName),
     "The overview did not return before asking.");
+  assert.equal(await overview.locator("[data-testid=place-card][data-chosen]").count(), 0,
+    "The project is still selected after reloading Everything.");
   const words = "What needs a reply?";
   await ask(page, words);
   const answer = page.getByRole("article", { name: words, exact: true });
@@ -336,6 +342,7 @@ export async function whySlow({ page, photo, confirm }) {
   const explanation = await confirm();
   const shown = responseText(page, explanation);
   await answer(page, shown, "the explanation from the current machine reading");
+  await still(page);
   assert(await onScreen(shown.first()), "The machine explanation is outside the window.");
   await photo("explanation");
   return explanation;
