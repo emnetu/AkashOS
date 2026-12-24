@@ -370,15 +370,15 @@ fn Member(
             open_agent(world, id.get_value(), None);
         }
     };
-    let status = move || {
-        if let Some(delivery) = messages::delivery(crew, &id.get_value()) {
-            let answer = delivery
-                .answer()
-                .map(|a| format!(" “{a}”"))
-                .unwrap_or_default();
-            return Some(format!("{}{answer}", delivery.line(crew.clock())));
-        }
-        current.with(|r| Some(standing(crew, r.as_ref()?, near.get())))
+    let status = move || current.with(|r| Some(standing(crew, r.as_ref()?, near.get())));
+    let receipt = move || {
+        let delivery = messages::delivery(crew, &id.get_value())?;
+        let answer = delivery.answer().map(|a| a.to_owned());
+        Some(view! {
+            <small>" · Message: " {delivery.line(crew.clock())}
+                {answer.map(|a| view! { " " <q dir="auto">{a}</q> })}
+            </small>
+        })
     };
     let extra = move || {
         current.with(|run| {
@@ -468,7 +468,7 @@ fn Member(
                     data-field=format!("agent-{}", id.get_value().0)
                     tabindex=move || if active() { 0 } else { -1 } on:click=look>{label}</button>
                 " " <small><bdi>{part}</bdi></small>
-                <p dir="auto">{status}</p>
+                <p dir="auto"><span>{status}</span>{receipt}</p>
                 <small class="w-agents-extra">{extra}</small>
                 {move || action.get().map(|label| view! {
                     <button class="link" hidden=move || reader::deciding(world) on:click=press>{label}</button>
