@@ -82,10 +82,16 @@ export async function browser() {
 }
 
 /// The service is busy, or another window searches the same project. The window asks again by
-/// itself, so only what it does after that counts.
-function isAskedAgain(message) {
+/// itself, so only what it does after that counts. A folder without a repository has none to
+/// show.
+function isExpected(message) {
   const status = /status of (\d+)/.exec(message.text())?.[1];
-  return status === "429" || (status === "409" && message.location().url.includes("/api/live/search"));
+  const { url } = message.location();
+  return (
+    status === "429" ||
+    (status === "409" && url.includes("/api/live/search")) ||
+    (status === "404" && url.includes("/api/live/repository"))
+  );
 }
 
 /// Opens the new surface. `cpu` is how many times slower the processor is.
@@ -98,7 +104,7 @@ export async function open(chrome, { hash = "#next/fixture", search = "", width 
   page.wrong = [];
   page.on("pageerror", error => page.wrong.push(error.message));
   page.on("console", message => {
-    if (message.type() === "error" && !isAskedAgain(message)) page.wrong.push(message.text());
+    if (message.type() === "error" && !isExpected(message)) page.wrong.push(message.text());
   });
   await inTurn(() => enter(page));
   const cdp = await context.newCDPSession(page);

@@ -67,8 +67,47 @@ struct Hands {
     /// The click that ends a drag presses nothing.
     spent: bool,
     space: bool,
-    /// Whether the wheel is turning something's text, and until when.
-    wheel: (bool, f64),
+    wheel: Turn,
+}
+
+/// One turn of the wheel, or one stroke on a touchpad: many small steps.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Turn {
+    /// It scrolls something's text. Otherwise it moves the world.
+    in_text: bool,
+    /// The next step still belongs to it.
+    until: f64,
+    pointer: Point,
+    along: Point,
+}
+
+impl Turn {
+    /// The turn the next step belongs to. Whoever goes back the way the world has just come
+    /// isn't held up by a text that lies under the pointer since then.
+    fn step(self, pointer: Point, by: Point, now: f64, is_text: impl FnOnce() -> bool) -> Self {
+        let goes_on = now < self.until;
+        let rests = (pointer.x - self.pointer.x).hypot(pointer.y - self.pointer.y) < SLACK;
+        let leads_back = self.along.x * by.x + self.along.y * by.y < 0.0;
+        let in_text = if goes_on {
+            self.in_text
+        } else {
+            !(rests && leads_back && !self.in_text) && is_text()
+        };
+        let before = if goes_on {
+            self.along
+        } else {
+            Point::default()
+        };
+        Self {
+            in_text,
+            until: now + SAME_TURN_MS,
+            pointer,
+            along: Point {
+                x: before.x + by.x,
+                y: before.y + by.y,
+            },
+        }
+    }
 }
 
 pub fn listen(world: World, sky: HtmlElement) {
@@ -335,21 +374,17 @@ fn wheel(world: World, hand: Hand, sky: &HtmlElement, hands: StoredValue<Hands, 
             _ => 1.0,
         };
         let (across, down) = (event.delta_x() * unit, event.delta_y() * unit);
-        let now = now();
+        let pointer = local(&own, &event);
         if !event.ctrl_key() {
-            let (in_text, until) = hands.with_value(|hands| hands.wheel);
-            let in_text = if now < until {
-                in_text
-            } else {
-                target(&event).is_some_and(|element| scrolls(&element, across, down))
-            };
-            hands.update_value(|hands| hands.wheel = (in_text, now + SAME_TURN_MS));
-            if in_text {
+            let by = Point { x: across, y: down };
+            let is_text = || target(&event).is_some_and(|element| scrolls(&element, across, down));
+            let turn = hands.with_value(|hands| hands.wheel.step(pointer, by, now(), is_text));
+            hands.update_value(|hands| hands.wheel = turn);
+            if turn.in_text {
                 return;
             }
         }
         event.prevent_default();
-        let pointer = local(&own, &event);
         if event.ctrl_key() {
             hand.zooms(pointer, (-down.clamp(-CLICK, CLICK) * PINCH).exp());
         } else if event.shift_key() && across == 0.0 {
@@ -596,5 +631,25 @@ impl World {
         if !(self.trail.is(Why::Around) && self.trail.back(*self)) {
             self.look_out();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_under_the_pointer_holds_nobody_up_who_goes_back() {
+        let pointer = Point { x: 40.0, y: 300.0 };
+        let elsewhere = Point { x: 400.0, y: 300.0 };
+        let (on, back) = (Point { x: 120.0, y: 0.0 }, Point { x: -120.0, y: 0.0 });
+        let later = 10.0 * SAME_TURN_MS;
+        let moved = Turn::default().step(pointer, on, 1.0, || false);
+        assert!(!moved.step(pointer, back, later, || true).in_text);
+        assert!(moved.step(pointer, on, later, || true).in_text);
+        assert!(moved.step(elsewhere, back, later, || true).in_text);
+        assert!(!moved.step(elsewhere, on, SAME_TURN_MS, || true).in_text);
+        let read = Turn::default().step(pointer, on, 1.0, || true);
+        assert!(read.step(pointer, back, later, || true).in_text);
     }
 }
