@@ -62,23 +62,28 @@ pub fn Frame(
     let deletion = item
         .as_ref()
         .map(|item| view! { <Deletion id=item.id.clone() /> });
-    let about = move || {
-        let mut said: Vec<(bool, String)> = Vec::new();
-        // A picture has them below it.
-        let item = item.as_ref().filter(|item| item.kind() != ItemKind::Media);
-        if let Some(item) = item {
-            said.extend(facts(&here.now(item), clock.get()));
+    // A picture has them below it.
+    let item = item.filter(|item| item.kind() != ItemKind::Media);
+    let about = item.map(|item| {
+        move || {
+            let said = facts(&here.now(&item), clock.get()).into_iter();
+            let said = said.map(|(strong, text)| {
+                if strong {
+                    view! { <strong>{text}</strong> }.into_any()
+                } else {
+                    view! { <span>{text}</span> }.into_any()
+                }
+            });
+            said.collect_view()
         }
-        said.extend(count.clone().map(|count| (false, count)));
-        let said = said.into_iter().map(|(strong, text)| {
-            if strong {
-                view! { <strong>{text}</strong> }.into_any()
-            } else {
-                view! { <span>{text}</span> }.into_any()
-            }
-        });
-        said.collect_view()
+    });
+    // The question has its line to itself. Without one, they lead to the name.
+    let (above, after) = if asked.is_some() {
+        (None, about)
+    } else {
+        (about, None)
     };
+    let count = count.map(|count| view! { <span>{count}</span> });
     let made = {
         let view = view.clone();
         move || {
@@ -155,12 +160,13 @@ pub fn Frame(
         >
             <header class="w-answer-head">
                 <div class="w-answer-line">
-                    <p class="w-answer-about">{asked} {about}</p>
+                    <p class="w-answer-about">{asked} {above} {count}</p>
                     <kept::Keep body view=view.clone() />
                 </div>
                 <div class="w-answer-lead">
                     {heading}
                     {more}
+                    {after.map(|facts| view! { <p class="w-answer-about">{facts}</p> })}
                     {rest.map(|text| view! { <p class="w-answer-says">{still(text)}</p> })}
                 </div>
                 {beside}
@@ -168,7 +174,7 @@ pub fn Frame(
             {below}
             {proof}
             <footer class="w-answer-foot line">
-                {deletion} {next} {connect} <small class="tail">{made} {shared}</small>
+                {next} {connect} {deletion} <small class="tail">{made} {shared}</small>
             </footer>
         </section>
     }
