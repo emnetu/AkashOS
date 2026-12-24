@@ -105,16 +105,6 @@ impl Answers {
     }
 }
 
-/// The question that a thing answers, letter by letter. The field shows it while somebody is
-/// at the answer.
-pub fn asks(world: World, thing: Key) -> Option<String> {
-    let find = |loose: &Vec<Thing>| loose.iter().find(|it| it.key == thing).copied();
-    match world.loose.with(find)?.body.get_value() {
-        areas::Body::Answer(body) => body.question(),
-        _ => None,
-    }
-}
-
 /// How many questions somebody is at work on, down to the last word about them. One counts
 /// from `Enter` until its answer is over or was closed. Whoever reads a project for it and
 /// waits for the person isn't at work.
@@ -249,7 +239,7 @@ impl Body {
 
     /// The question, letter by letter as it was typed or offered. Something that was opened
     /// once and kept has none.
-    fn question(&self) -> Option<String> {
+    pub fn question(&self) -> Option<String> {
         let opened = |state: &State| matches!(state, State::There(view) if said::is_opened(view));
         if !self.asked && self.state.with_untracked(opened) {
             return None;
@@ -410,7 +400,7 @@ impl Body {
             self.state
                 .try_update_untracked(|state| *state = State::Gone);
         });
-        Effect::new(move || self.settle(thing));
+        Effect::new(move || self.settle(world, thing));
         let phase = Memo::new(move |_| {
             self.state.with(|state| match state {
                 State::Asking { .. } => 0,
@@ -482,7 +472,7 @@ impl Body {
     }
 
     /// The thing gets the width and the words of what is in it now.
-    fn settle(self, thing: Thing) {
+    fn settle(self, world: World, thing: Thing) {
         // What is opened has its own name, and who answered a second question knows its words.
         let opened = self
             .asks
@@ -500,13 +490,7 @@ impl Body {
         if let Some(title) = title.filter(|title| thing.title.with_untracked(|was| was != title)) {
             thing.title.set(title);
         }
-        if thing.slot.with_untracked(|slot| slot.rect.w != width) {
-            // Without a height it is measured again, and finds a clear spot for its new size.
-            thing.slot.update(|slot| {
-                slot.rect.w = width;
-                slot.rect.h = 0.0;
-            });
-        }
+        world.becomes(thing, width);
     }
 }
 

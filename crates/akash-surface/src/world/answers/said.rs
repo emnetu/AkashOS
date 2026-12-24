@@ -318,11 +318,11 @@ pub fn span(ms: u64) -> String {
     }
 }
 
-/// Short sentences stand large. A long one is set like text, so that it can be read.
+/// Answers beside each other speak in the same size. Only a very long sentence is set like
+/// text, so that it can be read.
 pub fn size(heading: &str) -> &'static str {
     match heading.chars().count() {
-        0..=64 => "title",
-        65..=130 => "large",
+        0..=130 => "large",
         _ => "sentence",
     }
 }

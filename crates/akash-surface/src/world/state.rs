@@ -1015,13 +1015,8 @@ impl World {
 
     /// Back: ends what interrupted, or goes one step out.
     pub fn escape(&self) {
-        if self.asking.sent.waits.get_untracked() {
-            return self.asking.close();
-        }
-        if self.asking.is_open() {
-            self.asking.close();
-            self.trail.back_to(*self, Why::Asked);
-            return;
+        if self.asking.is_open() || self.trail.is(Why::Asked) {
+            return self.asking.end(*self);
         }
         let thing = self.at.get_untracked().thing;
         match thing.and_then(|key| self.thing(key)) {
@@ -1251,7 +1246,12 @@ impl World {
             scale: 1.0,
         });
         self.loose.update(|loose| loose.push(thing));
-        focus::into(*self, thing);
+        if self.asking.is_ahead_of(thing) {
+            // They will be in the answer when they are done, and not where they were before.
+            self.trail.left(*self, None);
+        } else {
+            focus::into(*self, thing);
+        }
         thing
     }
 

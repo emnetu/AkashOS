@@ -159,7 +159,7 @@ test("An answer that takes its time is waited for beside where someone is", asyn
   await page.keyboard.press("Enter");
   const cancel = page.locator(answer).getByRole("button", { name: "Cancel" });
   await cancel.waitFor();
-  await page.locator(answer).getByText("show my mail", { exact: true }).waitFor();
+  assert.equal(await page.getByTestId("ask").inputValue(), "show my mail");
   await page.locator(`${answer} [data-testid=view]`).waitFor({ timeout: 5000 });
   await still(page);
   assert.equal(await cancel.count(), 0);
