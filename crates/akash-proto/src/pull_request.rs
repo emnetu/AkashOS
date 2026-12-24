@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FileDiff, ProjectId};
+use crate::{FileDiff, MadeId, NamedRun, ProjectId, Said};
 
 /// Somebody else's words from GitHub: a title, a comment, a branch, the name of a check.
 ///
@@ -166,6 +166,19 @@ pub struct PullRequest {
     pub number: u64,
     pub title: Foreign,
     pub by: GitHubUser,
+    /// The agent on this computer that made it, if one did.
+    #[serde(default)]
+    pub agent: Option<NamedRun>,
+    /// What changes for whoever uses the project, in one sentence of that agent.
+    #[serde(default)]
+    pub what: Option<Said>,
+    /// What that agent says about how it stands now: how it differs from what was merged in
+    /// the meantime, or what doesn't go together.
+    #[serde(default)]
+    pub says: Option<Said>,
+    /// What it looks like, before and after. The one that shows most comes first.
+    #[serde(default)]
+    pub pictures: Vec<PullPicture>,
     /// What its author wrote about it.
     pub about: Foreign,
     pub branch: Foreign,
@@ -198,6 +211,23 @@ pub struct PullRequest {
     /// A list in here isn't complete, because GitHub has more than AkashOS reads. The page has
     /// all of it.
     pub shortened: bool,
+}
+
+/// The same view before and after. Something new has no `before`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullPicture {
+    pub before: Option<PullShot>,
+    pub after: Option<PullShot>,
+}
+
+/// `POST /api/run/picture` draws it, as every other picture that an agent made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullShot {
+    pub made_id: MadeId,
+    /// In pixels, so that its place is kept before it is there.
+    pub width: u32,
+    pub height: u32,
+    pub at_ms: i64,
 }
 
 /// Whose turn it is. Worked out from the facts beside it, without a model.
