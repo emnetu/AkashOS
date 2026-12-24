@@ -229,6 +229,26 @@ async function selected(page, focused = true) {
   assert.deepEqual(now, [focused, draft, 4, 8, "backward"]);
 }
 
+test("The empty prompt is the same at rest and open, and disappears behind a draft", async () => {
+  const page = await overview();
+  const input = page.getByRole("combobox", { name: "Ask AkashOS", exact: true });
+  const empty = async () => {
+    assert.equal(await input.getAttribute("placeholder"), "Ask AkashOS or search");
+    assert.ok(await input.evaluate(field => field.matches(":placeholder-shown")));
+  };
+  await empty();
+  await page.keyboard.press("Control+k");
+  assert.equal(await page.locator(".w-ask[data-open]").count(), 1);
+  await empty();
+  await selectDraft(page);
+  await selected(page);
+  assert.ok(!await input.evaluate(field => field.matches(":placeholder-shown")));
+  await page.keyboard.press("Escape");
+  await empty();
+  clean(page);
+  await page.context().close();
+});
+
 test("Esc enters the latest answer if the draft began after layout but before focus", async () => {
   const page = await overview();
   await ask(page, "show my mail");
