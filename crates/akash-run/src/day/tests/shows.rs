@@ -126,7 +126,7 @@ fn what_the_agents_do_afterwards_only_names_what_there_is() {
     fn named(value: &Value, key: &str, found: &mut HashSet<String>) {
         match value {
             Value::Object(fields) => {
-                found.extend(fields.get(key).and_then(Value::as_str).map(Into::into));
+                found.extend(fields.get(key).and_then(Value::as_str).map(str::to_owned));
                 fields.values().for_each(|value| named(value, key, found));
             }
             Value::Array(list) => list.iter().for_each(|value| named(value, key, found)),
@@ -135,7 +135,8 @@ fn what_the_agents_do_afterwards_only_names_what_there_is() {
     }
     let ids = |list: &Value| -> HashSet<String> {
         let list = list.as_array().unwrap().iter();
-        list.map(|it| it["id"].as_str().unwrap().into()).collect()
+        list.map(|it| it["id"].as_str().unwrap().to_owned())
+            .collect()
     };
     let after = include_str!("../../../day/after.json");
     let after: Value = serde_json::from_str(after).unwrap();
