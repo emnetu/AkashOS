@@ -132,7 +132,16 @@ pub async fn post<A: DeserializeOwned>(
 
 /// A picture as the browser keeps it. Whatever else the service sends is none.
 pub async fn image(path: &str) -> Result<Blob, Refused> {
-    let response: web_sys::Response = reach(Request::get(path).build()).await?.into();
+    picture(reach(Request::get(path).build()).await?).await
+}
+
+/// The same for one that takes more than an address to ask for.
+pub async fn image_of(path: &str, question: &impl Serialize) -> Result<Blob, Refused> {
+    picture(reach(Request::post(path).json(question)).await?).await
+}
+
+async fn picture(response: Response) -> Result<Blob, Refused> {
+    let response: web_sys::Response = response.into();
     let blob = response.blob().map_err(|_| UNREADABLE)?;
     let blob = JsFuture::from(blob).await.map_err(|_| OFFLINE)?;
     let blob: Blob = blob.dyn_into().map_err(|_| UNREADABLE)?;
