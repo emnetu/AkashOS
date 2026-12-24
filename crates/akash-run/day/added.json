@@ -73,8 +73,7 @@
     "madder": [
       { "at": { "day": 0, "time": "08:46" }, "text": "Makes the sounds from paper: tearing for the oars, rustling for the water. Only the foghorn is real." },
       { "at": { "day": 0, "time": "13:57" }, "text": "Oars and water can be heard. The foghorn is in, and Madder checks whether you hear it." },
-      { "at": { "day": 0, "time": "14:17" }, "text": "Oars and water can be heard. The foghorn can't, and Madder doesn't see why." },
-      { "at": { "day": 0, "time": "14:41" }, "text": "Oars and water can be heard. The foghorn can't, and Madder doesn't see why. It asked Alder for help at 14:41, and Alder hasn't read that yet." }
+      { "at": { "day": 0, "time": "14:17" }, "text": "Oars and water can be heard. The foghorn can't, and Madder doesn't see why." }
     ],
     "teasel": [
       { "at": { "day": -1, "time": "11:20" }, "text": "Works on issue 1179: after a restart Tinwave is louder than you left it." },
@@ -88,7 +87,7 @@
     "umber": [
       { "at": { "day": -6, "time": "12:48" }, "text": "Long station names go on in a second line. The fix is up as pull request 1169." },
       { "at": { "day": -3, "time": "16:52" }, "text": "Two fixes, two pull requests: long station names, and a stop button that you can see. Both wait for a review." },
-      { "at": { "day": -1, "time": "22:20" }, "text": "Two fixes, two pull requests. The long names were solved by somebody else at 22:14, and Umber asks you whether to close its own." }
+      { "at": { "day": -1, "time": "22:20" }, "text": "Two fixes, two pull requests. The long names were solved by somebody else at 22:14." }
     ],
     "woad": [
       { "at": { "day": 0, "time": "10:52" }, "text": "The last station lies in a place that every update empties. It moves to the settings." },

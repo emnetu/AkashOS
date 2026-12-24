@@ -132,8 +132,12 @@ impl Need {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "snake_case")]
 pub enum NeedFrom {
-    Run { run: RunId },
-    Terminal { session: SessionId },
+    Run {
+        run: RunId,
+    },
+    Terminal {
+        session: SessionId,
+    },
     /// One whose [turn](crate::PullTurn) is the person's: something in it is broken or asked,
     /// or it only has to be merged.
     PullRequest {

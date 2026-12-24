@@ -193,8 +193,9 @@ pub struct Run {
     pub messages: Vec<RunMessage>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
-    /// Where it is with its task, in two or three sentences, as it was told last. `None` until
-    /// somebody has told it.
+    /// What its work is about and how far that got, in two or three sentences, as it was told
+    /// last. `None` until somebody has told it. Who waits for whom and what it hasn't read isn't
+    /// in it: that changes with one press, and this sentence doesn't.
     #[serde(default)]
     pub summary: Option<Said>,
     /// What it reported at the end. When it may change nothing, this is the answer.

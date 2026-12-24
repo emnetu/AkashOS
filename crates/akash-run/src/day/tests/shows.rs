@@ -65,7 +65,10 @@ async fn the_first_window_decides_when_the_day_is() {
     kernel.set_now_ms(kernel.now_ms() + DAY / 2);
     // Nobody has seen it yet, so nothing happens.
     assert_eq!(day.0.play(), None);
-    assert_eq!(day.get(&id("teasel")).unwrap().run.state, RunState::Reported);
+    assert_eq!(
+        day.get(&id("teasel")).unwrap().run.state,
+        RunState::Reported
+    );
 
     day.opens(0);
     let came = |day: &Day| day.world().sample.unwrap().away.unwrap().came_ms;
@@ -108,13 +111,16 @@ async fn what_helps_a_stuck_agent_is_offered_and_does_help() {
         let from = NeedFrom::Run { run: id(who) };
         needs().into_iter().find(|need| need.from == from)
     };
-    assert_eq!(about("larch").unwrap().holds_up, ["Alder", "Rook"]);
+    let holds_up = |who| about(who).unwrap().holds_up;
+    assert_eq!(holds_up("larch"), ["Larch", "Alder", "Rook"]);
+    assert_eq!(holds_up("madder"), ["Madder"]);
 
     let mut offers = about("madder").unwrap().offers.into_iter();
     let Some(Deed::SayToRuns { to, text }) = offers.next().map(|offer| offer.deed) else {
         panic!("nothing to say to it");
     };
-    open.day.say(RunSay { to, text }).unwrap();
+    let pull = None;
+    open.day.say(RunSay { to, text, pull }).unwrap();
     open.waits(40);
     assert!(about("madder").is_none());
     assert_eq!(open.run("madder").state, RunState::Reported);
