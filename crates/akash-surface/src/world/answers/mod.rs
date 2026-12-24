@@ -263,7 +263,7 @@ impl Body {
             State::Nothing(_) if reads() => room::WIDE,
             state => state.width(),
         };
-        width.min(self.most)
+        room::within(self.most, width)
     }
 
     /// Asks. `arrived` runs once there is something to see: an answer, or a word about why
