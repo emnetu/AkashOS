@@ -17,6 +17,7 @@ mod acts;
 mod acts_view;
 mod by_file;
 mod change;
+mod comment;
 mod decide;
 mod facts;
 mod offer;
@@ -37,6 +38,7 @@ pub mod words;
 
 pub use self::{
     change::Change,
+    comment::{Comment, Comments},
     places::{Places, tells},
 };
 use self::{

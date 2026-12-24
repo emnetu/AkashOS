@@ -87,6 +87,8 @@ pub fn offer(act: Act, stops: Option<&str>, plan: Option<&Plan>, went: Option<&W
             }
             Can::Sent
         }
+        // Its own field says that, beside the words.
+        Some(Went::Refused(_)) if does == Does::Answer => can,
         // What it would do stays behind that, because the next press says yes to it.
         Some(Went::Refused(why)) => {
             says.insert(0, own(format!("{why} ")));

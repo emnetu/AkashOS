@@ -12,7 +12,7 @@ use super::{
 };
 use crate::world::work::{service, state::Work};
 
-const PLAN: &str = "/api/live/pulls/plan";
+pub const PLAN: &str = "/api/live/pulls/plan";
 
 /// A press that nobody has confirmed, or that was refused.
 #[derive(Clone, PartialEq)]
@@ -157,7 +157,7 @@ impl Pulls {
     pub fn went(&self, number: u64, does: Does) -> Option<Went> {
         let is_it = |one: &&Tried| (one.number, one.does) == (number, does);
         self.tried
-            .with_untracked(|all| all.iter().find(is_it).map(|one| one.went.clone()))
+            .with(|all| all.iter().find(is_it).map(|one| one.went.clone()))
     }
 
     /// Whoever goes on to another one has read why the last press did nothing.

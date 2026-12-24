@@ -1071,6 +1071,42 @@
   padding: var(--space-3) 0 var(--space-4);
 }
 
+/* Words for everybody at GitHub are written where questions are, and never beside them. */
+
+.w-foot-middle:has(.w-work-comment) .w-ask {
+  display: none;
+}
+
+.w-work-comment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: var(--space-1) var(--space-3);
+  width: min(48em, 60vw);
+  max-width: 100%;
+}
+
+.w-work-comment > p {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.w-work-comment > p:empty {
+  display: none;
+}
+
+.w-work-comment strong {
+  color: var(--ink);
+  font-weight: var(--weight-action);
+}
+
+.w-work-comment [role="alert"] {
+  color: var(--ink);
+}
+
 /* Beside something else there is only room for the rows. */
 @container work (width < 860px) {
   .w-work[data-pulls] {

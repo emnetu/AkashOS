@@ -35,12 +35,13 @@ impl Work {
         let (world, pulls) = (self.area.world, self.pulls);
         let (number, at_ms) = (did.number, did.at_ms);
         let until = did.back.as_ref().and_then(|back| back.until_ms);
+        let was_at_it = is_at_the_buttons();
         match did.what {
             Done::Closed => world.say(format!("{number} is closed."), self.undo(&did)),
             Done::Reopened => world.say(format!("{number} is open again."), None),
+            Done::Answered => self.is_published(number),
             _ => {}
         }
-        let was_at_it = is_at_the_buttons();
         pulls.did.update(|all| {
             all.retain(|one| one.number != number);
             all.push(did);
@@ -135,5 +136,5 @@ fn opening(number: u64) -> String {
 
 fn is_at_the_buttons() -> bool {
     let at = document().active_element();
-    at.is_some_and(|at| at.closest(".w-work-acts").ok().flatten().is_some())
+    at.is_some_and(|at| at.closest(".w-work-acts, .w-work-comment").ok().flatten().is_some())
 }

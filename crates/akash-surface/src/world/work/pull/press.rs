@@ -76,7 +76,7 @@ impl Work {
             }
             Does::TakeBack => self.undo_decision(pull.number),
             Does::SendBack => self.send_back(pull),
-            Does::Answer => self.answer(pull),
+            Does::Answer => self.comment_on(pull.number),
         }
     }
 
@@ -88,9 +88,8 @@ impl Work {
         }
         let pulls = self.pulls;
         let is_closer = pulls.open.with_untracked(Option::is_some);
-        let is_covered = self.current.get_untracked().is_some() || self.reading.open.get_untracked();
         let chosen = pulls.chosen.with_untracked(|row| Some(row.as_ref()?.pull.number));
-        let Some(number) = chosen.filter(|_| !is_covered) else {
+        let Some(number) = chosen.filter(|_| !untrack(|| self.is_covered())) else {
             return;
         };
         key.prevent_default();
@@ -104,6 +103,11 @@ impl Work {
         if untrack(|| pulls.leads(&offers)) {
             self.act(offers[0].does);
         }
+    }
+
+    /// A file or a comparison is in front of it.
+    pub fn is_covered(&self) -> bool {
+        self.current.get().is_some() || self.reading.open.get()
     }
 
     pub fn undo_decision(&self, number: u64) {
@@ -138,7 +142,10 @@ impl Work {
 
     pub fn say_yes(&self, number: u64, head: String, does: Does, seen: String) {
         let (work, pulls) = (*self, self.pulls);
-        let is_on_its_way = matches!(pulls.went(number, does), Some(Went::Sent | Went::Slowly));
+        let is_on_its_way = matches!(
+            untrack(|| pulls.went(number, does)),
+            Some(Went::Sent | Went::Slowly)
+        );
         let Some(project_id) = self.project().filter(|_| !is_on_its_way) else {
             return;
         };
@@ -166,13 +173,13 @@ impl Work {
         });
         spawn_local(async move {
             service::wait(SLOW_MS).await;
-            if pulls.went(number, does) == Some(Went::Sent) {
+            if untrack(|| pulls.went(number, does)) == Some(Went::Sent) {
                 pulls.tell(number, does, Some(Went::Slowly));
             }
         });
     }
 
-    fn was_refused(&self, number: u64, does: Does, refused: Refused) {
+    pub fn was_refused(&self, number: u64, does: Does, refused: Refused) {
         let is_unknown = refused.status.is_none();
         let why = match is_unknown {
             true => "Nobody knows yet whether that went through.".to_owned(),
@@ -186,6 +193,10 @@ impl Work {
             }
             self.area.world.trouble(why);
         } else {
+            // Whoever has put the words away wouldn't learn of it.
+            if does == Does::Answer && !untrack(|| self.is_commented(number)) {
+                self.area.world.trouble(why.clone());
+            }
             self.pulls.tell(number, does, Some(Went::Refused(why)));
         }
         match is_unknown {

@@ -23,7 +23,7 @@ use super::{
     kept::{Kept, Mark},
     needed::Needed,
     page::Page,
-    pull::{self, Pulls, Seen},
+    pull::{self, Comments, Pulls, Seen},
     service,
     spot::{Refusal, quantity},
     start::{Start, Turns},
@@ -56,6 +56,8 @@ pub struct Area {
     pub turns: Turns,
     pub away: Away,
     pub needed: Needed,
+    /// What somebody writes to everybody at GitHub.
+    pub comments: Comments,
 }
 
 /// The files of one project.
@@ -166,6 +168,7 @@ impl Area {
             turns: Turns::new(),
             away: Away::new(),
             needed: Needed::new(),
+            comments: Comments::new(),
         };
         area.find.follow(area);
         area.keep_all();

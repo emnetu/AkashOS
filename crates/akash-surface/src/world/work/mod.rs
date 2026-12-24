@@ -38,6 +38,8 @@ mod typing;
 mod unsaved;
 mod wanted;
 
+pub use pull::Comment;
+
 use akash_proto::{Deed, Offer, ProjectId, PullRequests, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
