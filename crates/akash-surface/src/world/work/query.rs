@@ -9,6 +9,11 @@ pub enum Query {
     /// `src/board.rs:`, with the line still to come.
     LineOf(String),
     Words(Words),
+    /// A text search in exactly this project, even if another one is open.
+    InProject {
+        project: String,
+        words: Words,
+    },
     /// Several words that don't say they are about files. "Why is it slow?" is a question,
     /// even if some file has that line.
     Several,
@@ -56,6 +61,17 @@ fn meant(asked: &str) -> &str {
 }
 
 pub fn read(asked: &str) -> Query {
+    if let Some((identifier, project)) = defined_in(asked.trim()) {
+        return Query::InProject {
+            project: project.to_owned(),
+            words: Words {
+                text: identifier.to_owned(),
+                names: false,
+                lines: true,
+                whole: false,
+            },
+        };
+    }
     let asked = meant(asked);
     if asked.is_empty() {
         return Query::Nothing;
@@ -88,6 +104,36 @@ pub fn read(asked: &str) -> Query {
         lines: kind.map_or(quoted, |kind| kind != "file"),
         whole: kind == Some("word"),
     })
+}
+
+/// Only the complete instruction changes the meaning of `find`. A match is still
+/// just a line containing the identifier. Quoted text and `find:` stay literal.
+fn defined_in(asked: &str) -> Option<(&str, &str)> {
+    let (find, rest) = asked.split_once(' ')?;
+    if !find.eq_ignore_ascii_case("find") {
+        return None;
+    }
+    let rest = after(rest.trim_start(), "where")?;
+    let (name, rest) = rest.split_once(char::is_whitespace)?;
+    let mut letters = name.chars();
+    let first = letters.next()?;
+    if !(first == '_' || first.is_alphabetic()) || !letters.all(|c| c == '_' || c.is_alphanumeric())
+    {
+        return None;
+    }
+    let rest = after(rest.trim_start(), "is")?;
+    let rest = rest.trim_end_matches('?').trim_end();
+    let project = if rest.eq_ignore_ascii_case("defined") || rest.eq_ignore_ascii_case("defined in")
+    {
+        ""
+    } else {
+        after(after(rest, "defined")?, "in")?
+    };
+    // The usual "find ... in files" explicitly asks for the preceding text.
+    if project.eq_ignore_ascii_case("files") || project.eq_ignore_ascii_case("all files") {
+        return None;
+    }
+    Some((name, project))
 }
 
 /// `find`, `file`, `text` or `word`, and what follows.
@@ -322,6 +368,69 @@ mod tests {
         );
         assert_eq!(read("finder"), words("finder", true, false, false));
         assert_eq!(read("übersicht"), words("übersicht", true, false, false));
+    }
+
+    #[test]
+    fn only_a_single_identifier_and_the_full_project_name_are_sought() {
+        for (asked, identifier, project) in [
+            (
+                "Find where shore_light is defined in foldmouth",
+                "shore_light",
+                "foldmouth",
+            ),
+            (
+                "  FIND where HarborBell2 IS defined IN Paper Boats?  ",
+                "HarborBell2",
+                "Paper Boats",
+            ),
+            (
+                "find where _lamp is defined in Pier in east",
+                "_lamp",
+                "Pier in east",
+            ),
+            ("find where bell is defined in", "bell", ""),
+            ("find where bell is defined", "bell", ""),
+        ] {
+            let Query::InProject {
+                project: scope,
+                words,
+            } = read(asked)
+            else {
+                panic!("Expected a named search for {asked}");
+            };
+            assert_eq!((words.text.as_str(), scope.as_str()), (identifier, project));
+            assert!(words.lines && !words.names && !words.whole);
+        }
+    }
+
+    #[test]
+    fn literal_searches_keep_the_whole_phrase() {
+        let phrase = "where shore_light is defined in foldmouth";
+        let literal = words(phrase, false, true, false);
+        assert_eq!(read(&format!("find \"{phrase}\"")), literal);
+        assert_eq!(read(&format!("find: {phrase}")), literal);
+        assert_eq!(read(&format!("text {phrase}")), literal);
+        assert_eq!(
+            read(&format!("file {phrase}")),
+            words(phrase, true, false, false)
+        );
+        assert_eq!(
+            read("find where light is defined in all files"),
+            words("where light is defined", false, true, false)
+        );
+        for text in [
+            "shore_light in foldmouth",
+            "where \"shore_light\" is defined in foldmouth",
+            "where shore light is defined in foldmouth",
+            "where 3lamps is defined in foldmouth",
+            "where lamps.rs is defined in foldmouth",
+            "where shore_light is used in foldmouth",
+        ] {
+            assert_eq!(
+                read(&format!("find {text}")),
+                words(text, false, true, false)
+            );
+        }
     }
 
     #[test]

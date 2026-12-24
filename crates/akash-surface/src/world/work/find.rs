@@ -64,6 +64,39 @@ enum End {
     Refused(live::Refused),
 }
 
+/// Resolve the project and the text together for both the service and the list.
+/// A named project never falls back to the one under the caret.
+fn request(area: Area, asked: &str) -> Result<Option<(Work, Query)>, String> {
+    let query = query::read(asked);
+    if query == Query::Nothing {
+        return Ok(None);
+    }
+    let Query::InProject { project, words } = query else {
+        return Ok(area.searched().map(|work| (work, query)));
+    };
+    if project.is_empty() {
+        return Err("Name the project to search.".into());
+    }
+    let place = area.world.places.with(|places| {
+        let mut matches = places.iter().filter(|place| {
+            !place.desk
+                && (place.name.with(|name| name.eq_ignore_ascii_case(&project))
+                    || place.called().eq_ignore_ascii_case(&project))
+        });
+        let Some(place) = matches.next() else {
+            return Err(format!("No project named {project} is open."));
+        };
+        if matches.next().is_some() {
+            return Err(format!("More than one project is named {project}."));
+        }
+        Ok(*place)
+    })?;
+    if area.world.sample || place.project.with(Option::is_none) {
+        return Err(format!("{project} isn't open in this window."));
+    }
+    Ok(Some((area.work(place), Query::Words(words))))
+}
+
 impl Find {
     pub fn new() -> Self {
         Self {
@@ -84,14 +117,13 @@ impl Find {
 
     fn look(&self, area: Area) {
         let asked = area.world.asking.text.get();
-        let query = query::read(&asked);
-        if query == Query::Nothing {
-            self.forget();
-            area.meant.set(None);
-            return;
-        }
-        let Some(work) = area.searched() else {
-            return;
+        let (work, query) = match request(area, &asked) {
+            Ok(None) => {
+                area.meant.set(None);
+                return self.forget();
+            }
+            Err(_) => return self.forget(),
+            Ok(Some(request)) => request,
         };
         let words = match self.judged(work, &query) {
             Some(Verdict::Read(path)) => return self.read(work, path),
@@ -122,9 +154,26 @@ impl Find {
         let world = area.world;
         world.places.track();
         let asked = world.asking.text.get();
-        let work = area.searched()?;
+        let (work, query) = match request(area, &asked) {
+            Ok(request) => request?,
+            Err(line) => {
+                self.goals.set_value(None);
+                return Some(Found {
+                    asks: Some("Find in files"),
+                    // As with an empty "find", there is nothing to look up elsewhere.
+                    search: Some(Search {
+                        query: String::new(),
+                        missed: false,
+                        marked: None,
+                    }),
+                    name: "Find in files".into(),
+                    line,
+                    rows: [].into(),
+                    looking: false,
+                });
+            }
+        };
         let project = work.place.called();
-        let query = query::read(&asked);
         // Without a kind it is still a question to AkashOS, and can lead anywhere.
         let begins = |kind: &str| {
             let head = asked.trim_start().get(..kind.len());
@@ -214,6 +263,18 @@ impl Find {
     /// Nothing if a question that only might be about files isn't.
     fn shown(&self, work: Work, project: &str, words: &Words, sure: bool) -> Option<Shown> {
         self.hunt.with(|hunt| {
+            // The field can change before the search effect runs. Never reuse a
+            // matching row from a different project, even for the same identifier.
+            if self
+                .place
+                .get_value()
+                .is_some_and(|place| place != work.place.key)
+            {
+                return Some(Shown {
+                    looking: true,
+                    ..said(&format!("Looking in {project}"))
+                });
+            }
             let listed = hunt.listed(words, |name| about(work, name));
             let ended = hunt.has_ended(words);
             let trouble = hunt.trouble.as_ref().filter(|_| ended);
