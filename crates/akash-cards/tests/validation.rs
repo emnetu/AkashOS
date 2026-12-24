@@ -117,6 +117,7 @@ fn note_view() -> ViewSpec {
         }],
         evidence: None,
         followups: vec![],
+        words: None,
         provenance: Provenance::Local,
         created_ms: 0,
     }

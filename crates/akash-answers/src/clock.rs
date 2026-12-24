@@ -109,6 +109,17 @@ impl Clock {
         midnight - DAY + LATE..end
     }
 
+    /// Whether something takes whole days, so that its hours mean nothing. As everywhere in the
+    /// window: some calendars end a day at 23:59, and after the clocks have changed a midnight
+    /// is an hour off.
+    pub(crate) fn takes_whole_days(self, from: i64, to: i64) -> bool {
+        let at_midnight = |ms: i64| {
+            let past = self.local(ms).rem_euclid(DAY);
+            past <= HOUR || past >= DAY - HOUR
+        };
+        to - from >= 23 * HOUR && at_midnight(from) && at_midnight(to)
+    }
+
     pub fn span(self, day: Day) -> Range<i64> {
         match day {
             Day::Yesterday => self.yesterday(),

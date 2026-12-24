@@ -22,7 +22,7 @@ fn status(run: &Run) -> &'static str {
         RunState::Applied if run.last.kind == RunStepKind::Undone => "Partly undone",
         RunState::Applied => "Applied",
         _ if run.last.kind == RunStepKind::Undone => "Undone",
-        RunState::Ready => "Finished",
+        RunState::Ready | RunState::Reported => "Finished",
         RunState::Stopped => "Stopped",
         RunState::Failed => "Failed",
     }
@@ -86,6 +86,7 @@ fn reach(run: &Run) -> String {
     };
     let who = match run.by {
         RunAgent::Practice => "Practice only. No model takes part.",
+        RunAgent::Sample => "Sample data. Nobody is at work.",
         RunAgent::Model {
             provider: ProviderId::Copilot,
             ..
@@ -101,6 +102,7 @@ fn reach(run: &Run) -> String {
 fn scope(agent: &RunAgent) -> &'static str {
     match agent {
         RunAgent::Practice => "Only its copy. No model.",
+        RunAgent::Sample => "Sample data. Nobody is at work.",
         RunAgent::Model { .. } => "Only its copy. Its provider gets what it reads.",
     }
 }

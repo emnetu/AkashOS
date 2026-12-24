@@ -127,8 +127,16 @@ fn asked(
     let explained = !how && told.explained.is_some_and(|all| all > enough);
     // "Walk me through the code" only says to whom.
     let me = words.iter().skip(2).any(|word| word == "me");
+    let here_is = here.place().filter(|place| place.project.is_some());
+    // "My trains" are no part of a project, unless something in it is called that.
+    let own = words.windows(2).any(|pair| {
+        let all = here_is.and_then(|place| files(place.project.as_ref()?));
+        let known = is_software(&pair[1]) || all.is_some_and(|all| files::holds(&all, &pair[1]));
+        pair[0] == "my" && tells(&pair[1]) && !known
+    });
     let plain = told.person
         || me
+        || own
         || told.time
         || told.state
         || told.counted
@@ -147,7 +155,6 @@ fn asked(
         let files = place.project.as_ref().and_then(files);
         files.is_some_and(|files| telling.iter().any(|word| files::holds(&files, word)))
     };
-    let here_is = here.place().filter(|place| place.project.is_some());
     let place = if named.is_some() {
         here.meant(named).into_iter().next()?
     } else if let Some(here_is) = here_is {
@@ -208,7 +215,7 @@ fn asked(
         let search = sought.min_by_key(rank).map(|word| {
             offer(
                 format!("Find “{word}” in {}", called(place)),
-                "Every line with this word.",
+                "Shows every line with this word, if there is one.",
                 Deed::Find {
                     project: Some(project),
                     words: format!("find {word}"),

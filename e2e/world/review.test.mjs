@@ -22,6 +22,7 @@ before(async () => {
   await mkdir(join(project, ".git", "objects", "pack"), { recursive: true });
   await writeFile(join(project, ".git", "HEAD"), "ref: refs/heads/main\n");
   await writeFile(join(project, "README.md"), "Teh river is quiet.\n");
+  await writeFile(join(project, "ferry.md"), Array.from({ length: 160 }, (_, at) => `Crossing ${at + 1} waits for the water.\n`).join(""));
   const socket = createServer().listen(0, "127.0.0.1");
   await once(socket, "listening");
   const address = `127.0.0.1:${socket.address().port}`;
@@ -63,11 +64,11 @@ after(async () => {
   if (root) await rm(root, { recursive: true, maxRetries: 5 });
 });
 
-const files = async () => (await readdir(project)).filter(path => ![".git", "README.md"].includes(path)).sort();
+const files = async () => (await readdir(project)).filter(path => ![".git", "README.md", "ferry.md"].includes(path)).sort();
 const button = (panel, name) => panel.getByRole("button", { name });
 
-async function inProject(t, before = window.first) {
-  const page = await window.open(chrome, { hash: "#next", width: 1280, height: 800, calm: true, before });
+async function inProject(t, before = window.first, size = { width: 1280, height: 800 }) {
+  const page = await window.open(chrome, { hash: "#next", ...size, calm: true, before });
   t.after(() => page.context().close());
   await window.ready(page);
   await page.keyboard.press("1");
@@ -81,13 +82,18 @@ async function preview(page, act) {
   return { plan: response.request().postDataJSON(), report: await response.json() };
 }
 
-async function selectFirstLine(page, prefix = "") {
+async function openFile(page, name) {
   await page.keyboard.press("Control+p");
-  await page.getByTestId("ask").fill("file README.md");
-  await page.getByRole("option", { name: /README\.md/ }).first().click();
-  const editor = page.getByRole("textbox", { name: "README.md" });
+  await page.getByTestId("ask").fill(`file ${name}`);
+  await page.getByRole("option", { name: new RegExp(name) }).first().click();
+  const editor = page.getByRole("textbox", { name });
   await editor.locator(".w-work-line").first().waitFor();
   await editor.focus();
+  return editor;
+}
+
+async function selectFirstLine(page, prefix = "") {
+  await openFile(page, "README.md");
   await page.keyboard.press("Control+Home");
   if (prefix) await page.keyboard.type(prefix);
   await page.keyboard.press("Shift+End");
@@ -116,13 +122,14 @@ async function followRun(page, run) {
   return page.locator(`[data-id="agents/run/${run.run_id}"]`);
 }
 
-async function review(t, changes, mentioned = Object.keys(changes)) {
+async function review(t, changes, mentioned = Object.keys(changes), size = undefined, first = null) {
   const script = Object.entries(changes).map(([path, text]) => ({
     do: "use", tool: "write_file", input: { path, text },
   }));
   const sentences = mentioned.map(path => ({ says: `Added ${path}.`, files: [path] }));
   script.push({ do: "use", tool: "finish", input: { report: "Practice only.", sentences } });
-  const page = await inProject(t);
+  const page = await inProject(t, window.first, size);
+  const start = first ? await first(page) : () => button(page, /Have an agent do something/).click();
   await page.route("**/api/run/start", route => {
     const request = route.request().postDataJSON();
     assert.equal(request.with.agent, "practice");
@@ -134,9 +141,9 @@ async function review(t, changes, mentioned = Object.keys(changes)) {
     if (new URL(request.url()).pathname === "/api/run/apply") decisions.push(request.postDataJSON().blocks);
   });
   const form = page.getByRole("region", { name: "Before the agent starts" });
-  const first = await preview(page, () => button(page, /Have an agent do something/).click());
+  const begun = await preview(page, start);
   const practice = form.getByRole("radio", { name: "Practice agent" });
-  const chosen = standIn ? await preview(page, () => practice.check()) : first;
+  const chosen = standIn ? await preview(page, () => practice.check()) : begun;
   assert.equal(chosen.plan.with.agent, "practice");
   const { blind_spot } = chosen.report;
   assert(blind_spot, "The isolated service has no personal Git settings");
@@ -301,7 +308,7 @@ test("Copilot by name: the confirmed plan starts once and the answer leads to it
   const run = await (await reply).json();
   assert.equal(run.by.provider, "copilot");
   assert.equal(run.by.agent, "model");
-  assert.deepEqual(starts, [{ project_id: first.plan.project_id, task, with: first.plan.with, may_change: chosen.plan.may_change }]);
+  assert.deepEqual(starts, [{ project_id: first.plan.project_id, task, with: first.plan.with, may_change: chosen.plan.may_change, others: 0 }]);
   await form.waitFor({ state: "hidden" });
   await page.getByTestId("flag").waitFor();
   const follow = await followRun(page, run);
@@ -490,3 +497,56 @@ test("Each file that acts later needs its own named choice, even when a sentence
   await undo();
   window.clean(page);
 });
+
+for (const [width, height] of [[1280, 720], [1920, 1080], [3440, 1440]]) {
+  test(`A receipt stands beside the file one was in: ${width} by ${height}`, async t => {
+    let was;
+    const line = page => page.evaluate(() => {
+      const box = one => (({ left, top, right, bottom }) => ({ left, top, right, bottom }))(one.getBoundingClientRect());
+      const here = document.querySelector(".w-work-lines [data-here]");
+      const inside = (one, other) => one.left >= other.left - 1 && one.top >= other.top - 1 && one.right <= other.right + 1 && one.bottom <= other.bottom + 1;
+      const file = box(here.closest("[data-testid=thing]"));
+      const receipt = document.querySelector(".w-agents-receipt")?.closest("[data-testid=thing]");
+      const sky = box(document.querySelector(".w-sky"));
+      return {
+        text: here.textContent,
+        top: Math.round(here.getBoundingClientRect().top),
+        file, receipt: receipt && box(receipt),
+        inSight: { file: inside(file, sky), receipt: receipt ? inside(box(receipt), sky) : null },
+      };
+    });
+    const picture = async (page, name) => {
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `receipt-${width}-${name}.png`) });
+    };
+    const { page, panel, undo } = await review(t, { "times.md": "Sailing times\n" }, undefined, { width, height }, async page => {
+      const editor = await openFile(page, "ferry.md");
+      for (let pages = 0; pages < 3; pages++) await page.keyboard.press("PageDown");
+      await window.still(page);
+      was = await line(page);
+      await picture(page, "before");
+      assert(await editor.evaluate(el => el === document.activeElement));
+      return () => page.keyboard.press("Control+Shift+Enter");
+    });
+    await picture(page, "review");
+    const isBeside = async when => {
+      await window.still(page);
+      await picture(page, when);
+      const now = await line(page);
+      assert.equal(now.text, was.text, when);
+      assert.deepEqual(now.inSight, { file: true, receipt: true }, when);
+      assert(now.receipt.left > now.file.right || now.receipt.bottom < now.file.top || now.receipt.top > now.file.bottom, when);
+      assert(Math.abs(now.top - was.top) <= 1, `${when}: the line is at ${now.top} and was at ${was.top}`);
+    };
+    await button(panel, /Put it all into/).click();
+    await button(panel, /^Undo:/).waitFor();
+    await isBeside("put in");
+    await undo();
+    await isBeside("undone");
+    await page.keyboard.press("Escape");
+    await window.still(page);
+    const now = await line(page);
+    await picture(page, "back");
+    assert.deepEqual([now.text, now.top], [was.text, was.top]);
+    window.clean(page);
+  });
+}

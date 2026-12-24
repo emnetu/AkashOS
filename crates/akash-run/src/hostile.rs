@@ -45,6 +45,7 @@ fn anywhere() -> RunStart {
         task: "Correct the opening hours.".into(),
         about: None,
         may_change: MayChange::Everything,
+        others: 0,
         with: RunWith::Model { provider },
     }
 }
@@ -380,6 +381,7 @@ async fn what_git_ignores_is_given_only_where_the_person_named_it() {
     let paths = vec!["hours.toml".into(), "mine/".into()];
     let may_change = MayChange::Only { paths };
     let preview = lab.open().await.preview(RunPlan {
+        others: 0,
         project_id: shop(),
         about: Some(about.clone()),
         may_change: may_change.clone(),
@@ -461,6 +463,7 @@ async fn rules_that_cant_be_read_let_nothing_through() {
         let lab = Lab::new();
         put(&lab, &[(rules, &endless), ("web/page.html", "Open.\n")]);
         let preview = lab.open().await.preview(RunPlan {
+            others: 0,
             project_id: shop(),
             about: None,
             may_change: MayChange::Everything,

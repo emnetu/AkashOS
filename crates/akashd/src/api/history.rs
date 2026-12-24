@@ -2,7 +2,7 @@
 
 use akash_proto::{
     Actor, ChangeSetting, History, HistoryQuery, HistoryTarget, HistoryVersion, ItemId, PastChange,
-    Placement, UndoOutcome,
+    Placement, Setting, UndoOutcome,
 };
 use axum::{
     Json,
@@ -33,7 +33,15 @@ async fn set(
     wait(services, move |services| {
         let _alone = services.alone();
         let person = services.fs.by(Actor::Person);
-        Ok(Json(person.set(change.to, change.continues)?))
+        let provider = match change.to {
+            Setting::Provider(id) => Some(id),
+            _ => None,
+        };
+        let recorded = person.set(change.to, change.continues)?;
+        if let Some(provider) = provider {
+            services.agent.warm(provider);
+        }
+        Ok(Json(recorded))
     })
     .await
 }

@@ -250,6 +250,8 @@ impl Sample {
             text: text.into(),
             path: None,
             said: None,
+            run: None,
+            shows: None,
         };
         self.steps.update_value(|steps| {
             let list = steps.entry(run.run_id.clone()).or_default();
@@ -378,6 +380,7 @@ fn choice(answer: &str, effect: &str, writes: Vec<RunLines>) -> RunChoice {
         answer: Said(answer.into()),
         effect: Said(effect.into()),
         writes,
+        picture: None,
     }
 }
 
@@ -457,16 +460,21 @@ pub(super) fn kite() -> Run {
         project_id: None,
         project: "Skerry".into(),
         task: "People whose boat is cancelled can swap their ticket.".into(),
+        under: None,
+        shares: None,
         about: None,
         may_change: Default::default(),
+        others: 0,
         by: RunAgent::Practice,
         state: RunState::NeedsYou,
         cut_off: false,
+        stuck: None,
         since_ms: asked_ms,
         because: "Waiting for your answer.".into(),
         started_ms: (15 * 60 + 5) * MINUTE,
         question: Some(question),
         earlier: Vec::new(),
+        messages: Vec::new(),
         saying: None,
         report: None,
         seen: false,
@@ -477,11 +485,15 @@ pub(super) fn kite() -> Run {
             text: "Asked about refunds/swap.ts.".into(),
             path: Some("refunds/swap.ts".into()),
             said: None,
+            run: None,
+            shows: None,
         },
         steps: 1,
         read: 0,
         changed: 0,
         left_out: 0,
+        made: 0,
+        newest: None,
         can_undo: false,
     }
 }

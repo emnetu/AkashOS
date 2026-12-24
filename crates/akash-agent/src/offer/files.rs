@@ -234,6 +234,13 @@ pub(super) fn holds(files: &[String], word: &str) -> bool {
     word.len() > 2 && quick && files.iter().any(is)
 }
 
+/// Whether one thing in the project is called all of this.
+pub(super) fn holds_all(files: &[String], said: &[&String]) -> bool {
+    let said: Vec<String> = said.iter().map(|word| (*word).clone()).collect();
+    let words = fit::words(&said, false);
+    !said.is_empty() && files.iter().any(|path| fit(path, &words).is_some())
+}
+
 /// `None` when it can't be about a file, whatever there is.
 fn asked(text: &str, here: &Here) -> Option<Asked> {
     let mut asked = Asked {

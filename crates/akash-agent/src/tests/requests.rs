@@ -281,7 +281,12 @@ impl Reply {
 
 fn judge(case: &Case, reply: &Reply, items: &[Item], day: Day) -> Option<&'static str> {
     let shown = reply.shown();
-    let cards = reply.view.as_ref().map_or(0, |v| v.cards.len());
+    // A few pictures may come along with an answer that is about something else.
+    let along = |card: &Card| card.kind == CardKind::Media && card.emphasis == Emphasis::Quiet;
+    let cards = reply.view.as_ref().map_or(0, |view| {
+        let last = view.cards.last().is_some_and(along);
+        view.cards.len() - usize::from(last)
+    });
     let mut worst = None;
     let right = case.answers.iter().any(|answer| {
         let wanted = wanted(answer, items, day, &case.source);

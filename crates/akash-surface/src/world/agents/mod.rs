@@ -14,7 +14,8 @@ use std::collections::{HashMap, HashSet};
 
 use akash_proto::{
     AskedBy, Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer,
-    RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates, in_short,
+    RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunStepKind, RunUpdates,
+    in_short,
 };
 use akash_space::Size;
 use leptos::prelude::*;
@@ -124,7 +125,7 @@ impl Crew {
         }
         match run.by {
             RunAgent::Practice => format!("Practice run {}", run.name),
-            RunAgent::Model { .. } => run.name.clone(),
+            RunAgent::Model { .. } | RunAgent::Sample => run.name.clone(),
         }
     }
 
@@ -465,6 +466,19 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
             .filter(|run| !reader::only_reads(run) && crew.in_place(run, place))
             .map(|run| follow::card(crew, run))
             .collect()
+    })
+}
+
+/// Whether an agent is done and nothing of it waits for anybody.
+pub fn rests(world: World, body: &Body) -> bool {
+    let Body::Following(id) = body else {
+        return false;
+    };
+    let run = Crew::of(world).find(id);
+    run.is_some_and(|run| match run.state {
+        RunState::Applied => true,
+        RunState::Stopped if run.changed == 0 => true,
+        _ => run.last.kind == RunStepKind::Undone,
     })
 }
 

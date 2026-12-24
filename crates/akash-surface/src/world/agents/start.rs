@@ -242,6 +242,7 @@ impl Form {
             project_id,
             with: Some(with),
             may_change,
+            others: 0,
             about: if self.include.get() {
                 self.about.get_value()
             } else {
@@ -330,6 +331,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             project_id,
             about,
             may_change,
+            others,
             with: Some(with),
         }) = plan.get_untracked()
         else {
@@ -346,6 +348,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             task,
             about,
             may_change,
+            others,
             with,
         };
         pending.set(true);
@@ -374,6 +377,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             };
             let text = match run.by {
                 RunAgent::Practice => format!("Started a practice agent in {}.", run.project),
+                RunAgent::Sample => format!("Started {} in {}.", run.name, run.project),
                 RunAgent::Model { .. } => format!("Started Copilot in {}.", run.project),
             };
             super::reader::heard(world, &run);

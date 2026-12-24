@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Appearance, CheckpointId, Forget, ItemAction, ItemId, MotionPreference, PlaceId, ProjectId,
-    ProviderId, RestoreScope, SessionId,
+    ProviderId, RestoreScope, RunAudience, SessionId,
 };
 
 /// Something the person can press, with what it will do said beforehand.
@@ -153,6 +153,17 @@ pub enum Deed {
     },
     StopRun {
         run: RunId,
+    },
+    /// Writes to one, some or all agents. The words can be taken back from whoever hasn't read
+    /// them yet.
+    SayToRuns {
+        to: RunAudience,
+        text: String,
+    },
+    /// The pictures and pages that agents made. Without `project`: in all of them.
+    ShowMade {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
     },
 
     /// Answers in the window, beside what the person is at.

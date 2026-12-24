@@ -21,6 +21,7 @@ use world::World;
 pub(crate) mod facts;
 mod fit;
 mod recent;
+pub(crate) mod unsaid;
 pub(crate) mod world;
 
 pub(crate) use fit::Finder;
@@ -173,7 +174,8 @@ impl Answer {
             named.to_vec()
         };
         let found = if named.is_empty() {
-            finder.answer(&mut intent, recent)
+            let found = finder.answer(&mut intent, recent);
+            finder.unsaid(request, &intent, found)
         } else {
             Found {
                 groups: by_kind(world, named, &Clause::default()),

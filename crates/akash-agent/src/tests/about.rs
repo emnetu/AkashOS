@@ -14,6 +14,8 @@ fn brief(question: &Question) -> String {
         Day::Last => "last",
     };
     match question {
+        Question::Needs { who: true } => "who".into(),
+        Question::Needs { who: false } => "needs".into(),
         Question::Computer => "computer".into(),
         Question::Stopped(on) => format!("stopped {}", day(on)),
         Question::Agents(on) => format!("agents {}", on.as_ref().map_or("now", day)),
@@ -60,7 +62,10 @@ fn no_ordinary_request_is_taken_for_one_of_them() {
     let mut wrong = vec![];
     for case in requests::cases(&text, TODAY) {
         for asked in &case.turns {
-            if let Some(question) = about(asked, None) {
+            // Their own mail and tasks are part of what needs them.
+            let question = about(asked, None);
+            let question = question.filter(|it| !matches!(it, Question::Needs { .. }));
+            if let Some(question) = question {
                 wrong.push(format!("{asked} => {}", brief(&question)));
             }
         }

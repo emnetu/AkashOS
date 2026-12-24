@@ -248,7 +248,7 @@
   font-size: var(--w-small);
 }
 
-.w .w-system-quiet .word {
+.w :is(.w-system-quiet, .w-system-change small) .word {
   display: inline;
   white-space: normal;
 }

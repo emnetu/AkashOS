@@ -6,6 +6,7 @@
 
 pub mod found;
 pub mod meant;
+pub mod sent;
 pub mod words;
 
 use akash_proto::{Deed, ItemId, MemoryInput, Offer};
@@ -23,6 +24,7 @@ use super::{
 };
 use found::{Found, PAGE};
 use meant::{Lines, Meant};
+use sent::Sent;
 use words::Words;
 
 const PROJECTS: usize = 4;
@@ -46,6 +48,8 @@ pub struct Asking {
     last: StoredValue<String>,
     /// `Enter` came before there was anything to take.
     soon: StoredValue<bool>,
+    /// What was asked, until it stands in its answer.
+    pub sent: Sent,
 }
 
 impl Asking {
@@ -62,6 +66,7 @@ impl Asking {
             sure: RwSignal::new(false),
             last: StoredValue::new(String::new()),
             soon: StoredValue::new(false),
+            sent: Sent::new(),
         }
     }
 
@@ -81,6 +86,10 @@ impl Asking {
     /// The caret is in the field when this returns, so the letter that led here goes into
     /// it.
     pub fn open(&self, world: World) {
+        // Whoever writes on begins something new.
+        if self.sent.waits.get_untracked() {
+            self.close();
+        }
         if !self.is_open() {
             world.trail.interrupt(world, Why::Asked);
             self.choose(0);
@@ -130,6 +139,13 @@ impl Asking {
         self.source.set_value(MemoryInput::Typed);
         self.edit.set_value(memory::Edit::Unknown);
         self.open.set(false);
+        if self.sent.waits.get_untracked() {
+            self.sent.waits.set(false);
+            // Before the letter that may have led here goes into it.
+            if let Some(field) = self.field.get_untracked() {
+                field.set_value("");
+            }
+        }
     }
 
     /// Someone went on with something else. The words wait until they come back.
@@ -180,7 +196,11 @@ impl Asking {
             .get_untracked()
             .filter(|field| field.value() == text)
             .map(|_| (text, self.source.get_value()));
-        self.close();
+        if matches!(offer.deed, Deed::Ask { .. } | Deed::AskProject { .. }) {
+            self.send();
+        } else {
+            self.close();
+        }
         world.trail.back_to(world, Why::Asked);
         self.submitted.set_value(sent);
         world.run(offer.deed);
@@ -402,7 +422,11 @@ pub fn Field() -> impl IntoView {
     let asks = move || found.with(|found| found.as_ref()?.asks);
     let shows = move || count() > 0 || found.with(Option::is_some);
     view! {
-        <div class="w-ask" data-open=move || asking.open.get() on:focusout=left>
+        <div
+            class="w-ask"
+            data-open=move || asking.open.get() || asking.sent.waits.get()
+            on:focusout=left
+        >
             <div class="w-ask-more" hidden=move || !asking.open.get() || !shows()>
                 <found::Line found chosen=row.into() turn=turn />
                 <div

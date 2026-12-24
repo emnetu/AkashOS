@@ -197,6 +197,9 @@
     box-shadow:inset 0 0 0 calc(var(--stroke)*1px) color-mix(in srgb,var(--pressable) 72%,transparent); stroke:var(--on-action); stroke-width:2;
     stroke-dasharray:1 2; stroke-dashoffset:1.1; transition:background-color var(--quick),box-shadow var(--quick);
   }
+  /* Six of these make the browser draw everything around them in another way, which it has to
+     prepare first. So a tick that can't be seen isn't there. */
+  .check:not([aria-checked="true"]) > svg > path { visibility:hidden; }
   .check:hover > svg { box-shadow:inset 0 0 0 calc(var(--stroke)*1px) var(--pressable); }
   /* The box fills, and then the tick is drawn into it. It goes at once. */
   .check[aria-checked="true"] > svg {

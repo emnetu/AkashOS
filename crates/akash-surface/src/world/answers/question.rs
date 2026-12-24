@@ -20,7 +20,7 @@ use crate::{
 
 /// What is put together on this computer is nearly always faster than this. So an answer
 /// appears where it stays, and only a slow one is waited for in the world.
-const SOON: Duration = Duration::from_millis(150);
+const SOON: Duration = Duration::from_millis(100);
 /// Something asked, and where its answer is to stand.
 pub struct Question {
     pub id: String,

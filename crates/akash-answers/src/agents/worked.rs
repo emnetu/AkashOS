@@ -29,6 +29,8 @@ pub enum Stands {
     Answered,
     Works,
     Idle,
+    /// To the agent that started it.
+    Reported,
     Applied,
 }
 
@@ -39,7 +41,7 @@ impl Stands {
             Self::Works => Mark::Now,
             Self::Failed => Mark::Failed,
             Self::Stopped => Mark::Stopped,
-            Self::Answered | Self::Idle | Self::Applied => Mark::Done,
+            Self::Answered | Self::Idle | Self::Reported | Self::Applied => Mark::Done,
         }
     }
 
@@ -58,6 +60,8 @@ impl Stands {
             (Self::Works, true) => "is at work",
             (Self::Works, false) => "are at work",
             (Self::Idle, _) => "changed nothing",
+            (Self::Reported, true) => "has reported to its agent",
+            (Self::Reported, false) => "have reported to their agent",
             (Self::Applied, true) => "is done",
             (Self::Applied, false) => "are done",
         }
@@ -72,6 +76,7 @@ impl Worked {
             RunState::Ready if self.run.may_change == MayChange::Nothing => Stands::Answered,
             RunState::Ready => Stands::Idle,
             RunState::Working => Stands::Works,
+            RunState::Reported => Stands::Reported,
             RunState::Applied => Stands::Applied,
             RunState::Stopped => Stands::Stopped,
             RunState::Failed => Stands::Failed,
@@ -103,7 +108,7 @@ impl Worked {
             Stands::Asks | Stands::Changed | Stands::Failed | Stands::Works => true,
             Stands::Answered | Stands::Idle => !self.run.seen,
             Stands::Stopped => today.contains(&self.run.since_ms),
-            Stands::Applied => false,
+            Stands::Reported | Stands::Applied => false,
         }
     }
 
@@ -117,6 +122,7 @@ impl Worked {
             Stands::Answered => "Answered your question".into(),
             Stands::Works => "At work".into(),
             Stands::Idle => "Changed nothing".into(),
+            Stands::Reported => "Reported to its agent".into(),
             Stands::Applied => "In your project".into(),
         }
     }

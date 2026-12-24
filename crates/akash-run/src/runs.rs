@@ -100,6 +100,9 @@ impl Runs {
         let office = &self.0;
         let task = words(&request.task, TASK)
             .ok_or(Error::Invalid("Say in 1 to 8000 characters what to do."))?;
+        if request.others > 0 {
+            return Err(Error::Invalid("An agent can't start others yet."));
+        }
         let place = office.asked_for(&request.project_id)?;
         let agent = office.agent(request.with.clone())?;
         let by = agent.by();
@@ -128,7 +131,7 @@ impl Runs {
         let now_ms = office.kernel.now_ms();
         let rules = self.rules_for(place.project.identity(), &by)?;
         let (because, first) = match by {
-            RunAgent::Practice => (
+            RunAgent::Practice | RunAgent::Sample => (
                 "It follows a script on a copy of your project. No model takes part.",
                 "Started a practice run on a copy of your project. No model takes part.",
             ),
@@ -177,6 +180,8 @@ impl Runs {
                 text: String::new(),
                 path: None,
                 said: None,
+                run: None,
+                shows: None,
             },
             steps: 0,
             read: 0,
@@ -239,7 +244,7 @@ impl Runs {
             RunState::Applied => true,
             RunState::Stopped | RunState::Failed => record.changed == 0 || record.closed(),
             RunState::Ready => record.changed == 0 && record.seen,
-            RunState::Working | RunState::NeedsYou => false,
+            RunState::Working | RunState::NeedsYou | RunState::Reported => false,
         });
         if old.len() < too_many {
             return Err(Error::Full(
@@ -387,10 +392,12 @@ impl Runs {
             RunState::Applied if draft.record.applied.is_some() => {
                 Some("Its result is in your project. Undo that first.")
             }
-            RunState::Ready | RunState::Applied if words.is_some() => None,
-            RunState::Ready | RunState::Applied | RunState::Stopped | RunState::Failed => {
-                Some("It is finished. Say what should be different.")
-            }
+            RunState::Ready | RunState::Reported | RunState::Applied if words.is_some() => None,
+            RunState::Ready
+            | RunState::Reported
+            | RunState::Applied
+            | RunState::Stopped
+            | RunState::Failed => Some("It is finished. Say what should be different."),
         };
         if let Some(why_not) = why_not {
             return Err(Error::Conflict(why_not.into()));

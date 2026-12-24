@@ -16,7 +16,9 @@ impl Services {
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
-        self.fs.by(Actor::Person).save_settings(settings)
+        self.fs.by(Actor::Person).save_settings(settings)?;
+        self.agent.warm(settings.provider);
+        Ok(())
     }
 
     /// Requests stop going to a provider the person disconnected.

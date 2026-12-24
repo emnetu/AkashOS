@@ -200,6 +200,7 @@ pub(crate) fn start_with(runs: &Runs, with: RunWith) -> crate::Result<Run> {
         may_change: MayChange::Everything,
         project_id: shop(),
         task: "Correct the opening hours.".into(),
+        others: 0,
         with,
     })
 }

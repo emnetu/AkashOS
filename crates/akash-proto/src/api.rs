@@ -3,8 +3,8 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AskMemory, Beside, DrillTarget, Item, ItemId, Live, LiveCatalog, MemoryAnswer, Offer, PlaceId,
-    ViewSpec,
+    AskMemory, Beside, Coming, DrillTarget, Item, ItemId, Live, LiveCatalog, MemoryAnswer, Offer,
+    PlaceId, Sentence, ViewSpec,
 };
 
 /// `POST /api/enter`. Delivered by the launcher in the window's URL fragment.
@@ -196,7 +196,12 @@ pub enum Ask {
     Drill { target: DrillTarget },
 }
 
-/// Every stream ends with exactly one `Done`, after either a `View` or a `Notice`.
+/// Every stream has exactly one `View` or, when there is nothing to show, one `Notice`. It
+/// ends with exactly one `Done`.
+///
+/// The view comes at once and never changes. If it says that words are `coming`, any number
+/// of `Said` follow, and then a `Notice` if they stopped too early. The view and everything
+/// that was said stay.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
@@ -206,6 +211,12 @@ pub enum AgentEvent {
     },
     View {
         view: ViewSpec,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        coming: Option<Coming>,
+    },
+    Said {
+        model: String,
+        sentence: Sentence,
     },
     Notice {
         notice: Notice,
@@ -253,6 +264,12 @@ pub enum NoticeReason {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Timing {
+    /// Until the view was on its way.
+    #[serde(default)]
+    pub view_ms: f64,
+    /// Until the first sentence of a model was, if there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words_ms: Option<f64>,
     pub gather_ms: f64,
     pub compose_ms: f64,
     pub check_ms: f64,
