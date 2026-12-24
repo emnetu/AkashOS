@@ -170,9 +170,7 @@ impl Work {
     /// The focus goes back to where someone was as soon as that shows, unless they went
     /// somewhere else by then.
     fn go_on_within(self) {
-        let shows = Memo::new(move |_| {
-            !self.is_empty() || self.pulls.which.with(Option::is_some)
-        });
+        let shows = Memo::new(move |_| !self.is_empty() || self.pulls.which.with(Option::is_some));
         Effect::new(move |was: Option<bool>| {
             let is_done = was == Some(true);
             if !is_done && shows.get() {
@@ -226,7 +224,10 @@ impl Work {
         let is_kept = |file: &File| !file.private.get_value();
         let files = self.files.get_untracked().into_iter().filter(is_kept);
         let current = self.current.get_untracked().filter(is_kept);
-        let (picked, open) = (self.pulls.picked.get_untracked(), self.pulls.open.get_untracked());
+        let (picked, open) = (
+            self.pulls.picked.get_untracked(),
+            self.pulls.open.get_untracked(),
+        );
         let field = match &current {
             Some(file) => Some(file.field()),
             None if open.is_some() => Some(pull::FIELD.to_owned()),

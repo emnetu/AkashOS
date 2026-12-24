@@ -106,7 +106,7 @@ impl Work {
         let is_it = |row: Row| row.pull.number == number;
         self.area.comments.about.get() == Some((key, number))
             && is_here
-            && !world.asking.open.get()
+            && !world.asking.is_asked()
             && !self.is_covered()
             && self.pulls.at_hand().is_some_and(is_it)
     }

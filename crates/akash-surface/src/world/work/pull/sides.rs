@@ -116,7 +116,9 @@ impl Pulls {
                 return Vec::new();
             }
             let rows = pulls.rows.get();
-            let next = pulls.now.with(|now| now.as_ref().map(|now| now.next.clone()));
+            let next = pulls
+                .now
+                .with(|now| now.as_ref().map(|now| now.next.clone()));
             let next = next.unwrap_or_default();
             let sides = rows.iter().map(|row| Beside::of(&row.pull));
             let sides = sides.chain(next.iter().map(Beside::of_next));
@@ -127,7 +129,11 @@ impl Pulls {
             shots.flatten().flatten().take(SHOTS).collect::<Vec<_>>()
         });
         Effect::new(move |_| {
-            shots.with(|shots| shots.iter().for_each(|shot| drop(live::made(picture_of(shot)))));
+            shots.with(|shots| {
+                shots
+                    .iter()
+                    .for_each(|shot| drop(live::made(picture_of(shot))))
+            });
         });
     }
 }
@@ -141,8 +147,14 @@ pub fn Sides(work: Work) -> impl IntoView {
     };
     let what = Memo::new(move |_| of(speaks::what, speaks::what_next));
     let beside = Memo::new(move |_| {
-        let chosen = pulls.chosen.with(|row| Some(Beside::of(&row.as_ref()?.pull)));
-        chosen.or_else(|| pulls.waiting.with(|one| Some(Beside::of_next(one.as_ref()?))))
+        let chosen = pulls
+            .chosen
+            .with(|row| Some(Beside::of(&row.as_ref()?.pull)));
+        chosen.or_else(|| {
+            pulls
+                .waiting
+                .with(|one| Some(Beside::of_next(one.as_ref()?)))
+        })
     });
     let is_told = move || beside.with(|beside| matches!(beside, Some(Beside::Another(..))));
     let sides = move || {
@@ -207,7 +219,11 @@ pub fn picture_of(shot: &PullShot) -> PictureOf {
     let is_small = points < WIDE;
     PictureOf {
         made_id: shot.made_id.clone(),
-        size: if is_small { PictureSize::Small } else { PictureSize::Whole },
+        size: if is_small {
+            PictureSize::Small
+        } else {
+            PictureSize::Whole
+        },
     }
 }
 

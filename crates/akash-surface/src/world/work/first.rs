@@ -19,7 +19,9 @@ pub fn First(work: Work) -> impl IntoView {
     let has_places = Memo::new(move |_| pulls.now.with(|now| tells(now.as_ref())));
     let has_rows = Memo::new(move |_| pulls.which.with(Option::is_some));
     let room = Memo::new(move |_| {
-        let high = work.thing().map(|thing| thing.slot.with(|slot| slot.rect.h));
+        let high = work
+            .thing()
+            .map(|thing| thing.slot.with(|slot| slot.rect.h));
         match has_rows.get() {
             true => room(high.unwrap_or_default(), pulls.choices().len()),
             false => MOST,

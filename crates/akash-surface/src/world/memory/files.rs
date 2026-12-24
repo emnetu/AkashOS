@@ -9,9 +9,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, BlobPropertyBag, File, HtmlAnchorElement, Url};
 
-use super::{
-    Book, Draft, Filter, Pending, Transfer, World, count, page::Reading, paused, place,
-};
+use super::{Book, Draft, Filter, Pending, Transfer, World, count, page::Reading, paused, place};
 use crate::live;
 
 const INVALID: &str = "That isn't a valid AkashOS memory file.";

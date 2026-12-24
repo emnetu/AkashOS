@@ -36,7 +36,11 @@ pub fn what(pull: &PullRequest) -> String {
         None => {
             let about = words::plain(&pull.about.0);
             let whole = sentences(&about, 200);
-            let begun = if whole.is_empty() { words::beginning(&about) } else { whole };
+            let begun = if whole.is_empty() {
+                words::beginning(&about)
+            } else {
+                whole
+            };
             begun.to_owned()
         }
     }
@@ -55,15 +59,13 @@ pub fn spoken(pull: &PullRequest) -> Option<Spoken> {
         at_ms: Some(review.at_ms),
         words: sentences(&words::plain(&review.words.0), 240).to_owned(),
     });
-    reviews
-        .find(|review| !review.words.is_empty())
-        .or_else(|| {
-            Some(Spoken {
-                by: maker(pull),
-                at_ms: None,
-                words: pull.says.as_ref()?.0.clone(),
-            })
+    reviews.find(|review| !review.words.is_empty()).or_else(|| {
+        Some(Spoken {
+            by: maker(pull),
+            at_ms: None,
+            words: pull.says.as_ref()?.0.clone(),
         })
+    })
 }
 
 pub fn facts(pull: &PullRequest) -> Vec<(Speaks, Vec<Part>)> {
@@ -76,7 +78,9 @@ pub fn facts(pull: &PullRequest) -> Vec<(Speaks, Vec<Part>)> {
         let says = own(format!(" {}", words::verdict(review)));
         Some((speaks, vec![Part::Name(review.by.name.0.clone()), says]))
     });
-    let draft = pull.draft.then(|| (Speaks::Against, vec![own("Still a draft")]));
+    let draft = pull
+        .draft
+        .then(|| (Speaks::Against, vec![own("Still a draft")]));
     [Some(checks(pull)), Some(merging(pull)), verdict, draft]
         .into_iter()
         .flatten()
@@ -84,7 +88,11 @@ pub fn facts(pull: &PullRequest) -> Vec<(Speaks, Vec<Part>)> {
 }
 
 fn checks(pull: &PullRequest) -> (Speaks, Vec<Part>) {
-    let has = |states: &[Check]| pull.checks.iter().any(|check| states.contains(&check.state));
+    let has = |states: &[Check]| {
+        pull.checks
+            .iter()
+            .any(|check| states.contains(&check.state))
+    };
     let mut says = vec![own(words::checks(&pull.checks))];
     let speaks = if has(&[Check::Failed, Check::NeedsApproval, Check::Cancelled]) {
         let mut failed = pull.checks.iter().filter(|one| one.state == Check::Failed);
@@ -158,7 +166,11 @@ mod tests {
     fn a_name_from_github_never_stands_inside_a_sentence() {
         let mut one = pull(32);
         one.checks = checks(&[Check::Failed, Check::Passed]);
-        let failed = [own("1 of 2 checks failed"), own(": "), Part::Name("test 1".into())];
+        let failed = [
+            own("1 of 2 checks failed"),
+            own(": "),
+            Part::Name("test 1".into()),
+        ];
         assert_eq!(facts(&one)[0], (Speaks::Against, failed.to_vec()));
 
         one.checks[0].says = Some(Foreign("house-09.png has 3.4 MB".into()));
@@ -173,11 +185,17 @@ mod tests {
         let code = |text: &str| Part::Code(text.into());
         let passed = vec![own("All 2 checks passed"), own(", before the conflict")];
         let split = vec![own("Conflict with "), code("main")];
-        assert_eq!(facts(&one), [(Speaks::For, passed), (Speaks::Against, split)]);
+        assert_eq!(
+            facts(&one),
+            [(Speaks::For, passed), (Speaks::Against, split)]
+        );
 
         one.conflicts = vec![conflict(1188, Some(2))];
         let said = |one: &PullRequest| facts(one).remove(1).1;
-        assert_eq!(said(&one), [own("Conflict in 2 places of "), code("player/volume.ts")]);
+        assert_eq!(
+            said(&one),
+            [own("Conflict in 2 places of "), code("player/volume.ts")]
+        );
         one.conflicts = vec![conflict(1188, Some(2)), conflict(1190, None)];
         assert_eq!(said(&one), [own("Conflict in "), code("player/volume.ts")]);
         one.conflicts[1].files[0].path.0 = "player/dial.ts".into();
@@ -195,7 +213,10 @@ mod tests {
             review("Odile", PullVerdict::Commented, "Tomorrow."),
         ];
         let said = spoken(&one).unwrap();
-        assert_eq!((said.by.as_str(), said.words.as_str()), ("Odile", "Tomorrow."));
+        assert_eq!(
+            (said.by.as_str(), said.words.as_str()),
+            ("Odile", "Tomorrow.")
+        );
     }
 
     #[test]

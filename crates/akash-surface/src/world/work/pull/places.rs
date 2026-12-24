@@ -116,9 +116,7 @@ fn One(work: Work, which: Which) -> impl IntoView {
     let (title, line) = (id("title"), id("line"));
     let about = format!("{title} {line}");
     let which = StoredValue::new(which);
-    let told = Memo::new(move |_| {
-        which.with_value(|which| pulls.told(which, &back::clock(world)))
-    });
+    let told = Memo::new(move |_| which.with_value(|which| pulls.told(which, &back::clock(world))));
     let is_chosen = Memo::new(move |_| {
         which.with_value(|which| pulls.which.with(|chosen| chosen.as_ref() == Some(which)))
     });

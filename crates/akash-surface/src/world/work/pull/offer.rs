@@ -165,7 +165,12 @@ mod tests {
     }
 
     /// Whether it can be pressed, and what stands under it.
-    fn told(act: Act, stops: Option<&str>, plan: Option<&Plan>, went: Option<Went>) -> (Can, String) {
+    fn told(
+        act: Act,
+        stops: Option<&str>,
+        plan: Option<&Plan>,
+        went: Option<Went>,
+    ) -> (Can, String) {
         let offer = offer(act, stops, plan, went.as_ref());
         let plain = |part: &Part| match part {
             Part::Own(text) => text.clone(),
@@ -195,7 +200,12 @@ mod tests {
         let held = told(act(MERGE), None, Some(&held), None);
         assert_eq!(held, no("Two people have to approve it."));
 
-        let old = told(act(MERGE), Some("Once GitHub answers."), Some(&plan()), None);
+        let old = told(
+            act(MERGE),
+            Some("Once GitHub answers."),
+            Some(&plan()),
+            None,
+        );
         assert_eq!(old, no("Once GitHub answers."));
 
         let waits = Act {
@@ -223,6 +233,9 @@ mod tests {
         let slow = (Can::Sent, "Waiting for GitHub.".to_owned());
         assert_eq!(after(Went::Slowly), slow);
         let refused = after(Went::Refused("It has a newer commit.".into()));
-        assert_eq!(refused, (Can::Now, format!("It has a newer commit. {WOULD}")));
+        assert_eq!(
+            refused,
+            (Can::Now, format!("It has a newer commit. {WOULD}"))
+        );
     }
 }

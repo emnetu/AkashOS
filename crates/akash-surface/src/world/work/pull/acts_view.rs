@@ -28,7 +28,10 @@ pub fn Acts(work: Work) -> impl IntoView {
     });
     let told = Memo::new(move |_| {
         if let Some(next) = pulls.waiting.get() {
-            return vec![own(format!("{} Nobody on GitHub can see it yet.", next.line))];
+            return vec![own(format!(
+                "{} Nobody on GitHub can see it yet.",
+                next.line
+            ))];
         }
         let told = || {
             let pull = pulls.at_hand()?.pull;
@@ -67,11 +70,15 @@ fn One(work: Work, offer: Memo<Option<Offer>>, leads: Memo<bool>, at: usize) -> 
     let says = format!("w-work-act-{}-{at}", work.place.key);
     let can = Memo::new(move |_| offer.with(|offer| Some(offer.as_ref()?.can)));
     let is = move |which: Can| can.get() == Some(which);
-    let label = move |at: usize| {
-        move || offer.with(|offer| Some(offer.as_ref()?.labels()[at].to_owned()))
-    };
+    let label =
+        move |at: usize| move || offer.with(|offer| Some(offer.as_ref()?.labels()[at].to_owned()));
     let what: Memo<Vec<Part>> = Memo::new(move |_| {
-        offer.with(|offer| offer.as_ref().map(|offer| offer.says.clone()).unwrap_or_default())
+        offer.with(|offer| {
+            offer
+                .as_ref()
+                .map(|offer| offer.says.clone())
+                .unwrap_or_default()
+        })
     });
     let press = move |event: MouseEvent| {
         let does = offer.with_untracked(|offer| offer.as_ref().map(|offer| offer.does));

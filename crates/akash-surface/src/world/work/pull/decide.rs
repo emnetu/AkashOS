@@ -127,9 +127,8 @@ impl Pulls {
                 self.plans.with(|plans| plans.iter().any(is_it))
             };
             let mut acts = self.acts(row).into_iter();
-            let next = acts.find(|act| {
-                !act.waits && action(act.does).is_some() && !is_known(act.does)
-            })?;
+            let next =
+                acts.find(|act| !act.waits && action(act.does).is_some() && !is_known(act.does))?;
             Some((row.pull.clone(), next.does, action(next.does)?))
         })
     }
@@ -176,8 +175,7 @@ impl Pulls {
     pub fn forget_failures(&self) {
         let is_failed = |plan: &Plan| plan.says.as_ref().is_err_and(|why| why != NOT_YET);
         if self.plans.with_untracked(|all| all.iter().any(is_failed)) {
-            self.plans
-                .update(|all| all.retain(|plan| !is_failed(plan)));
+            self.plans.update(|all| all.retain(|plan| !is_failed(plan)));
         }
     }
 }
@@ -202,7 +200,13 @@ impl Work {
         });
     }
 
-    async fn read_plan(self, project_id: ProjectId, pull: PullRequest, does: Does, action: PullAction) {
+    async fn read_plan(
+        self,
+        project_id: ProjectId,
+        pull: PullRequest,
+        does: Does,
+        action: PullAction,
+    ) {
         let question = PlanPull {
             project_id,
             number: pull.number,

@@ -25,7 +25,11 @@ pub fn Change(work: Work) -> impl IntoView {
     let pulls = work.pulls;
     let name = Memo::new(move |_| {
         let number = pulls.chosen.with(|row| Some(row.as_ref()?.pull.number));
-        let of_next = || pulls.waiting.with(|next| Some(says::named_next(next.as_ref()?)));
+        let of_next = || {
+            pulls
+                .waiting
+                .with(|next| Some(says::named_next(next.as_ref()?)))
+        };
         number.map(words::named).or_else(of_next)
     });
     let tallest = pulls.tallest();
@@ -67,7 +71,8 @@ fn Spoken(work: Work) -> impl IntoView {
         let said = spoken.get().flatten()?;
         let when = move || {
             let clock = back::clock(work.area.world);
-            said.at_ms.map(|ms| format!(", {}", words::when(ms, &clock)))
+            said.at_ms
+                .map(|ms| format!(", {}", words::when(ms, &clock)))
         };
         Some(view! {
             <p class="w-work-says">
@@ -102,7 +107,9 @@ fn For(work: Work) -> impl IntoView {
     };
     let open = move |_| {
         let number = of.with_untracked(|of| of.as_ref().map(|of| of.number));
-        number.into_iter().for_each(|number| work.open_lines(number));
+        number
+            .into_iter()
+            .for_each(|number| work.open_lines(number));
     };
     let size = move || {
         let size = size.get()?;

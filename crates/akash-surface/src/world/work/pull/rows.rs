@@ -116,7 +116,12 @@ pub fn all(rows: &[Row], next: &[PullWaiting]) -> Vec<Which> {
 pub fn chosen(rows: &[Row], next: &[PullWaiting], picked: Option<&Which>) -> Option<Which> {
     let all = all(rows, next);
     let became = |run: &RunId| {
-        let is_its = |row: &&Row| row.pull.agent.as_ref().is_some_and(|own| own.run_id == *run);
+        let is_its = |row: &&Row| {
+            row.pull
+                .agent
+                .as_ref()
+                .is_some_and(|own| own.run_id == *run)
+        };
         let row = rows.iter().rfind(is_its)?;
         Some(Which::Pull(row.pull.number))
     };

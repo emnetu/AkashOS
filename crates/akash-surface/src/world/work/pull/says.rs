@@ -138,7 +138,11 @@ pub fn told(row: &Row, did: Option<&Did>, ways: &[MergeWay], clock: &Clock) -> T
 }
 
 pub fn named_next(next: &PullWaiting) -> String {
-    let has = if next.ready { "has finished" } else { "works on" };
+    let has = if next.ready {
+        "has finished"
+    } else {
+        "works on"
+    };
     format!("What {} {has}", next.run.name)
 }
 

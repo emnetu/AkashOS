@@ -310,7 +310,13 @@ mod tests {
                 at_ms: 0,
                 back: None,
             };
-            acts(&row, &[MergeWay::Squash], &PullPlaces::default(), Some(&did)).len()
+            acts(
+                &row,
+                &[MergeWay::Squash],
+                &PullPlaces::default(),
+                Some(&did),
+            )
+            .len()
         };
         assert_eq!((after(Done::Closed), after(Done::Reopened)), (0, 3));
     }

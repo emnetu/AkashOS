@@ -225,7 +225,9 @@ impl Pulls {
             let newest = seen(find(&list, open.number)?);
             (newest != *open && !self.has_lines(open)).then_some(newest)
         });
-        let is_news = self.did.with_untracked(|did| did.iter().any(|did| !did.stands(&list)));
+        let is_news = self
+            .did
+            .with_untracked(|did| did.iter().any(|did| !did.stands(&list)));
         if is_news {
             self.did.update(|did| did.retain(|did| did.stands(&list)));
         }
@@ -257,7 +259,9 @@ impl Pulls {
     /// What shows, and what someone is likely to open next.
     fn ahead(&self) -> Vec<Seen> {
         let mut ahead: Vec<Seen> = self.open.get_untracked().into_iter().collect();
-        let chosen = self.chosen.with_untracked(|row| Some(seen(&row.as_ref()?.pull)));
+        let chosen = self
+            .chosen
+            .with_untracked(|row| Some(seen(&row.as_ref()?.pull)));
         ahead.extend(chosen.filter(|chosen| !ahead.contains(chosen)));
         let is_next = |pull: &&PullRequest| {
             pull.standing.turn == PullTurn::Yours && pull.size.added + pull.size.removed <= LINES

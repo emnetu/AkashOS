@@ -88,7 +88,9 @@ impl Work {
         }
         let pulls = self.pulls;
         let is_closer = pulls.open.with_untracked(Option::is_some);
-        let chosen = pulls.chosen.with_untracked(|row| Some(row.as_ref()?.pull.number));
+        let chosen = pulls
+            .chosen
+            .with_untracked(|row| Some(row.as_ref()?.pull.number));
         let Some(number) = chosen.filter(|_| !untrack(|| self.is_covered())) else {
             return;
         };

@@ -121,9 +121,12 @@ impl Work {
 
     /// The buttons are gone. Whoever pressed one with the keyboard goes on from its row.
     fn go_to_row(&self, number: u64) {
-        let is_lost = !document()
-            .active_element()
-            .is_some_and(|at| at.closest(".w-work-one, .w-work-pulls").ok().flatten().is_some());
+        let is_lost = !document().active_element().is_some_and(|at| {
+            at.closest(".w-work-one, .w-work-pulls")
+                .ok()
+                .flatten()
+                .is_some()
+        });
         if let Some(thing) = self.thing().filter(|_| is_lost) {
             let is_closer = self.pulls.open.with_untracked(Option::is_some);
             let to = match is_closer {
@@ -141,5 +144,10 @@ fn opening(number: u64) -> String {
 
 fn is_at_the_buttons() -> bool {
     let at = document().active_element();
-    at.is_some_and(|at| at.closest(".w-work-acts, .w-work-comment").ok().flatten().is_some())
+    at.is_some_and(|at| {
+        at.closest(".w-work-acts, .w-work-comment")
+            .ok()
+            .flatten()
+            .is_some()
+    })
 }

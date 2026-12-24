@@ -24,7 +24,9 @@ pub fn Paths(work: Work) -> impl IntoView {
                 let number = of.with_untracked(|of| of.as_ref().map(|of| of.number));
                 changes.at.set(at);
                 changes.depth.set_value(None);
-                number.into_iter().for_each(|number| work.open_lines(number));
+                number
+                    .into_iter()
+                    .for_each(|number| work.open_lines(number));
             };
             view! {
                 <li>
@@ -39,7 +41,8 @@ pub fn Paths(work: Work) -> impl IntoView {
         Some((0..shown).map(row).collect_view())
     };
     let has_any = Memo::new(move |_| {
-        let is_here = |changes: Changes| changes.files.with(|files| matches!(files, Files::Here(_)));
+        let is_here =
+            |changes: Changes| changes.files.with(|files| matches!(files, Files::Here(_)));
         changes.get().is_some_and(is_here)
     });
     view! {
