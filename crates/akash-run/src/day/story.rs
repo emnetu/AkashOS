@@ -6,7 +6,7 @@
 use akash_proto::RunId;
 
 use super::{
-    told::{self, Added, Agent, Because, Kind, Message, Step, Told},
+    told::{self, Added, Agent, Because, Kind, Message, Stands, Step, Told},
     when::{Moment, Time},
 };
 
@@ -70,10 +70,21 @@ impl Story {
         messages.any(|it| it.id == message && (it.from != YOU || it.at <= self.moment.at))
     }
 
-    /// What agents say to the person.
-    pub fn to_you(&self) -> impl Iterator<Item = (&Agent, &Message)> {
-        let messages = self.told.messages.iter().filter(|it| it.to == YOU);
-        messages.filter_map(|it| Some((self.agent(&it.from)?, it)))
+    /// What it told whoever wants to know when it was done, at that moment.
+    pub fn report(&self, agent: &Agent, at: Time) -> Option<String> {
+        let mut messages = self.told.messages.iter();
+        let message = messages.find(|it| it.from == agent.id.0 && it.at == at)?;
+        Some(message.text.clone())
+    }
+
+    /// What it wrote to the person or to another agent while it had more to do.
+    pub fn letters<'a>(&'a self, agent: &'a Agent) -> impl Iterator<Item = &'a Message> {
+        let done = |at| {
+            let mut states = agent.states.iter();
+            states.any(|it| it.at == at && it.state == Stands::Done)
+        };
+        let messages = self.told.messages.iter().filter(|it| it.from == agent.id.0);
+        messages.filter(move |it| !done(it.at) && self.happens(&agent.id, it.at))
     }
 
     /// Everything that agents are told, by the person or by each other.
