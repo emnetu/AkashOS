@@ -87,7 +87,8 @@ pub struct Need {
     /// The same for as long as it is the same question, so a window can keep its place.
     /// One cause is one need, even where it holds up several places: they share the id.
     pub id: String,
-    /// "Copilot needs you to sign in again."
+    /// "Copilot needs you to sign in again." It has to stand alone, so the one of a pull
+    /// request begins with its number: "31 is ready. Every check passed."
     pub asks: String,
     pub since_ms: i64,
     /// When it is too late, or when something happens without an answer.

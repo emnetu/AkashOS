@@ -136,11 +136,14 @@ fn agent(at: usize, need: &proto::Need, known: &[Worked], clock: Clock) -> Need 
                 _ => RecordKind::Item,
             };
             let asks = cut(need.asks.trim_end_matches('.'));
-            // Its title is somebody else's, so it stands apart from our sentence.
+            // Its title is somebody else's, so it stands apart from our sentence. The number is
+            // in the name of the row already.
             let (about, did) = match &need.from {
-                NeedFrom::PullRequest { title, .. } => {
+                NeedFrom::PullRequest { title, number, .. } => {
                     let text = cut(&title.0);
-                    (Value::Said { text, by: None }, asks)
+                    let did = asks.strip_prefix(&format!("{number} "));
+                    let did = did.map(|did| capital(did.into())).unwrap_or(asks);
+                    (Value::Said { text, by: None }, did)
                 }
                 _ => (Value::Words(asks), "Needs you".into()),
             };
@@ -163,7 +166,7 @@ fn agent(at: usize, need: &proto::Need, known: &[Worked], clock: Clock) -> Need 
             }
         }
     };
-    if let [_, others @ ..] = &need.holds_up[..]
+    if let (NeedFrom::Run { .. }, [_, others @ ..]) = (&need.from, &need.holds_up[..])
         && !others.is_empty()
     {
         record.name = match others {
@@ -195,10 +198,17 @@ fn agent(at: usize, need: &proto::Need, known: &[Worked], clock: Clock) -> Need 
         _ => (Waits::Asked, at as i64),
     };
     let who = record.name.clone();
+    let says = match &need.from {
+        NeedFrom::PullRequest { number, .. } if need.asks.starts_with(&format!("{number} ")) => {
+            let first = need.asks.split(". ").next().unwrap_or_default();
+            format!("Pull request {}", cut(first.trim_end_matches('.')))
+        }
+        _ => format!("{who} {does}"),
+    };
     Need {
         waits,
         order,
-        says: format!("{who} {does}"),
+        says,
         leads: who,
         record,
     }

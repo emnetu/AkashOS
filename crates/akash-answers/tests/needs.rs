@@ -304,15 +304,15 @@ fn a_pull_request_that_needs_somebody_leads_to_it() {
         offers: vec![],
     };
     let pulls = [
-        need(12, "Two checks failed.", false),
-        need(14, "It's ready to go in.", true),
+        need(12, "12 failed two checks.", false),
+        need(14, "14 is ready. Every check passed.", true),
     ];
     let answer = needs(&pulls, &[], &[], false, CLOCK);
     let view = answer.view("a-1".into(), "What needs me?".into(), CLOCK);
     assert_eq!(akash_cards::check_view(&view), Ok(()));
     assert_eq!(
         view.title,
-        "Pull request 14 waits for your yes, and one more thing needs you."
+        "Pull request 14 is ready, and one more thing needs you."
     );
     let evidence = view.evidence.unwrap();
     let there = Deed::ShowPulls {
@@ -326,8 +326,10 @@ fn a_pull_request_that_needs_somebody_leads_to_it() {
         by: None,
     };
     assert_eq!(last.known(FieldName::Task), Some(&title));
-    let asks = Value::Words("Two checks failed".into());
-    assert_eq!(last.known(FieldName::Did), Some(&asks));
+    let did = |at: usize| evidence.records[at].known(FieldName::Did);
+    let words = |text: &str| Value::Words(text.into());
+    assert_eq!(did(0), Some(&words("Is ready. Every check passed")));
+    assert_eq!(did(1), Some(&words("Failed two checks")));
 }
 
 #[test]
