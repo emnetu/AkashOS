@@ -126,16 +126,27 @@ fn asked(known: &[Worked]) -> Vec<Need> {
     let waits = known.iter().filter(|worked| {
         matches!(worked.run.state, RunState::NeedsYou) || worked.run.state == RunState::Ready
     });
-    let need = |worked: &Worked| Need {
-        id: format!("run:{}", worked.run.run_id.0),
-        asks: "It needs you.".into(),
-        since_ms: worked.run.since_ms,
-        by_ms: None,
-        holds_up: vec![worked.run.name.clone()],
-        from: NeedFrom::Run {
-            run: worked.run.run_id.clone(),
-        },
-        offers: vec![],
+    let need = |worked: &Worked| {
+        let run = &worked.run.run_id;
+        let review = Offer {
+            label: "Review it".into(),
+            effect: "Shows every change.".into(),
+            way_back: true,
+            deed: Deed::ReviewRun { run: run.clone() },
+        };
+        let (holds_up, offers) = match worked.run.state {
+            RunState::Ready => (vec![], vec![review]),
+            _ => (vec![worked.run.name.clone()], vec![]),
+        };
+        Need {
+            id: format!("run:{}", run.0),
+            asks: "It needs you.".into(),
+            since_ms: worked.run.since_ms,
+            by_ms: None,
+            holds_up,
+            from: NeedFrom::Run { run: run.clone() },
+            offers,
+        }
     };
     waits.map(need).collect()
 }
@@ -190,8 +201,8 @@ fn whatever_can_wait_the_least_comes_first_whoever_it_is_from() {
         rows,
         [
             "Your calendar: Begins at 10:20",
-            "Bo: Waits for your answer",
             "Practice run Eva: Waits for your answer",
+            "Bo: Waits for your answer",
             "Cleo: 3 files to review",
             "Your task: Two days late",
             "Your task: Due today at 17:00",
@@ -273,6 +284,52 @@ fn a_need_that_no_known_agent_has_is_still_there() {
     let view = needs(&need, &[], &[], false, CLOCK).view("a-1".into(), "?".into(), CLOCK);
     assert_eq!(akash_cards::check_view(&view), Ok(()));
     assert_eq!(view.title, "An agent needs you.");
+}
+
+#[test]
+fn a_pull_request_that_needs_somebody_leads_to_it() {
+    let river = ProjectId("river".into());
+    let need = |number, asks: &str, ready| Need {
+        id: format!("pull:{number}"),
+        asks: asks.into(),
+        since_ms: TODAY,
+        by_ms: None,
+        holds_up: vec![],
+        from: NeedFrom::PullRequest {
+            project: river.clone(),
+            number,
+            title: Foreign("Paint the pier".into()),
+            ready,
+        },
+        offers: vec![],
+    };
+    let pulls = [
+        need(12, "12 failed two checks.", false),
+        need(14, "14 is ready. Every check passed.", true),
+    ];
+    let answer = needs(&pulls, &[], &[], false, CLOCK);
+    let view = answer.view("a-1".into(), "What needs me?".into(), CLOCK);
+    assert_eq!(akash_cards::check_view(&view), Ok(()));
+    assert_eq!(
+        view.title,
+        "Pull request 14 is ready, and one more thing needs you."
+    );
+    let evidence = view.evidence.unwrap();
+    let there = Deed::ShowPulls {
+        project: Some(river.clone()),
+        number: Some(12),
+    };
+    let last = &evidence.records[1];
+    assert_eq!(last.opens, Some(there));
+    let title = Value::Said {
+        text: "Paint the pier".into(),
+        by: None,
+    };
+    assert_eq!(last.known(FieldName::Task), Some(&title));
+    let did = |at: usize| evidence.records[at].known(FieldName::Did);
+    let words = |text: &str| Value::Words(text.into());
+    assert_eq!(did(0), Some(&words("Is ready. Every check passed")));
+    assert_eq!(did(1), Some(&words("Failed two checks")));
 }
 
 #[test]
