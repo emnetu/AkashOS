@@ -185,6 +185,19 @@ impl Answer {
         let fits = |line: &String| !line.is_empty() && self.plain(line, 2 * MAX_TITLE);
         let headline = Some(said.headline).filter(fits);
         let headline = headline.or_else(|| said.lines.iter().find(|l| fits(l)).map(|l| short(l)));
+        let headline = if self.gap.is_none() && self.hits.iter().any(|hit| hit.item.sample) {
+            let source = if self.hits.iter().all(|hit| hit.item.sample) {
+                "Sample data"
+            } else {
+                "Includes sample data"
+            };
+            headline
+                .map(|line| format!("{source} · {line}"))
+                .filter(fits)
+                .or_else(|| Some(source.to_owned()))
+        } else {
+            headline
+        };
         // What was named stays beside it: "AkashOS can't print yet", and the floor plan.
         let offers = match self.gap {
             _ if self.deletes() => self.deletions(query),
@@ -228,6 +241,7 @@ impl Answer {
         let effect = match &item.body {
             ItemBody::Email(mail) => format!("Email from {}.", spoken(&mail.from.name)),
             ItemBody::Note(_) => "A note.".into(),
+            ItemBody::Todo(_) if item.sample => "A sample task.".into(),
             ItemBody::Todo(_) => "A task.".into(),
             ItemBody::Event(_) => "In your calendar.".into(),
             ItemBody::Media(_) => "A photo.".into(),

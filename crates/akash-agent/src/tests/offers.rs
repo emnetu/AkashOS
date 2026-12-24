@@ -354,6 +354,134 @@ fn no_match_has_no_project_action_or_suggestion() {
     }
 }
 
+#[test]
+fn the_window_alone_can_offer_to_remember_typed_words() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    for query in [
+        "Remember this: Blue Finch prefers ochre labels.",
+        "Remember that Harbor needs a new checkout.rs",
+        "REMEMBER THIS, fix the theme in Harbor",
+    ] {
+        let here = here("harbor");
+        let request = GlanceRequest {
+            query: query.into(),
+            at: here.at.clone(),
+            ..Default::default()
+        };
+        let glance = agent
+            .glance(&request, here, &|_| panic!("file search"), &|| {
+                panic!("reader")
+            })
+            .unwrap();
+        assert!(
+            glance.offers.is_empty() && glance.hits.is_empty() && glance.suggestions.is_empty()
+        );
+        assert!(glance.headline.is_none() && glance.detail.is_none());
+    }
+    for query in [
+        "I like green labels",
+        "Please remember my labels",
+        "Do you remember this?",
+        "The note says remember this: ochre",
+    ] {
+        let here = here("harbor");
+        let request = GlanceRequest {
+            query: query.into(),
+            at: here.at.clone(),
+            ..Default::default()
+        };
+        let glance = agent.glance(&request, here, &files, &reader).unwrap();
+        assert!(
+            !glance
+                .offers
+                .iter()
+                .any(|offer| matches!(offer.deed, Deed::Remember { .. } | Deed::EnableMemory))
+        );
+    }
+}
+
+#[test]
+fn project_needs_never_preview_sample_obligations() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let mut here = here("harbor");
+    for waiting in [false, true] {
+        if waiting {
+            here.places[0].standing.needs.push(Need {
+                id: "choice".into(),
+                asks: "Choose a colour".into(),
+                since_ms: TODAY.now,
+                by_ms: None,
+                holds_up: vec!["Harbor".into()],
+                from: NeedFrom::Run {
+                    run: RunId("practice".into()),
+                },
+                offers: vec![],
+            });
+        }
+        for ask in [
+            "What needs me?",
+            "Who is waiting for me?",
+            "What needs me today?",
+        ] {
+            for end in 0..=ask.len() {
+                let query = &ask[..end];
+                let request = GlanceRequest {
+                    query: query.into(),
+                    at: here.at.clone(),
+                    seq: end as u32,
+                    ..Default::default()
+                };
+                let glance = agent
+                    .glance(&request, here.clone(), &files, &reader)
+                    .unwrap();
+                assert_eq!(glance.seq, end as u32);
+                assert!(
+                    glance.hits.is_empty() && glance.suggestions.is_empty(),
+                    "{query}"
+                );
+                assert!(
+                    glance.headline.is_none() && glance.detail.is_none(),
+                    "{query}"
+                );
+                if end == ask.len() {
+                    assert_eq!(glance.offers.len(), 1);
+                    assert_eq!(
+                        glance.offers[0].deed,
+                        Deed::Ask {
+                            request: ask.into()
+                        }
+                    );
+                    assert!(!glance.offers[0].effect.contains("your"));
+                }
+            }
+        }
+    }
+    for query in [
+        "What needs a reply?",
+        "open tasks",
+        "Open the note about packing",
+    ] {
+        let request = GlanceRequest {
+            query: query.into(),
+            at: here.at.clone(),
+            ..Default::default()
+        };
+        let glance = agent
+            .glance(&request, here.clone(), &files, &reader)
+            .unwrap();
+        assert!(glance.hits.iter().any(|hit| hit.item.sample), "{query}");
+        assert!(glance.headline.unwrap().starts_with("Sample"), "{query}");
+    }
+}
+
 /// Questions about an open project and those that only sound like it.
 #[test]
 fn a_question_about_the_project_goes_to_whoever_can_read_it() {

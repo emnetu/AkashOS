@@ -78,6 +78,17 @@ impl Agent {
         } else {
             ""
         };
+        if let Some(offers) = offer::reserved(query, &here) {
+            return Ok(Glance {
+                seq: request.seq,
+                headline: None,
+                detail: None,
+                hits: vec![],
+                suggestions: vec![],
+                offers,
+                took_us: self.kernel.uptime_us().saturating_sub(start),
+            });
+        }
         let world = self.world()?;
         let recent = self.recent();
         let here = Here {

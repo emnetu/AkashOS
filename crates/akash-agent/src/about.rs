@@ -182,15 +182,36 @@ fn stopped(said: &Said) -> Option<Question> {
     (where_ || what || last || file).then_some(Question::Stopped(said.day.unwrap_or(Day::Last)))
 }
 
+const PEOPLE: &str = "anyone anybody something next who's";
+const ASKING: &str = "what who which anything anyone anybody something does is are show tell";
+
+/// Is this still the beginning of a question about what needs the person?
+/// A named subject, as in "what needs a reply", takes the usual route again.
+pub(crate) fn needs_in_progress(text: &str) -> bool {
+    let mut said = Said::new(text);
+    let Some(last) = said.words.pop() else {
+        return text.trim().is_empty();
+    };
+    let starts = |row: &str| row.split_whitespace().any(|w| w.starts_with(&last));
+    if said.words.is_empty() {
+        return starts(ASKING) || starts("needs");
+    }
+    let allowed = [NEEDS, PEOPLE, AROUND, "today"];
+    let subject = said.has(NEEDS) || starts(NEEDS) || starts("is are for me my anyone anything");
+    subject
+        && (said.has(ASKING) || said.has("needs"))
+        && said.only(&allowed)
+        && allowed.into_iter().any(starts)
+}
+
 /// "What needs me?", "anything waiting for me?" Whoever names mail or a person means only that.
 fn needs(said: &Said) -> Option<Question> {
     let me = said.has("me") || said.has("my") && said.has("attention answer decision input");
-    let asks = said.has("what who which anything anyone anybody something does is are show tell")
-        || said.words.first().is_some_and(|word| word == "needs");
+    let asks = said.has(ASKING) || said.words.first().is_some_and(|word| word == "needs");
     let needs =
         said.has("need needs wait waits waiting requires want wants blocked holding pending");
     let now = matches!(said.day, None | Some(Day::Today));
-    let known = said.only(&[NEEDS, "anyone anybody something next who's"]);
+    let known = said.only(&[NEEDS, PEOPLE]);
     let who = said.has("who anyone anybody somebody");
     (known && me && asks && needs && now).then_some(Question::Needs { who })
 }

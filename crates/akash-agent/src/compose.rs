@@ -174,7 +174,7 @@ impl Answer {
             ),
             _ => (
                 "Not sure what you're after".into(),
-                "Try a name, a subject or a day. Your mail, files, notes, tasks, photos, numbers and calendar are all here.",
+                "Try a name, a subject or a day. AkashOS checks mail, files, notes, tasks, photos, numbers and the calendar.",
             ),
         };
         Notice {
