@@ -12,6 +12,9 @@ use crate::{
     world::work::{back, state::Work},
 };
 
+/// So many pictures are asked for before someone chooses what they belong to.
+const SHOTS: usize = 24;
+
 #[derive(Clone, PartialEq)]
 enum Beside {
     /// Somebody else's went in, so both say what they do.
@@ -48,8 +51,9 @@ impl Beside {
         match self {
             Self::Another(..) => Some((2, 1.7)),
             Self::Shots(PullPicture { before, after }) => {
-                let shots = before.iter().chain(after);
-                Some((shots.clone().count(), shots.last().map_or(1.6, ratio)))
+                let ratios: Vec<f64> = before.iter().chain(after).map(ratio).collect();
+                let tallest = ratios.iter().copied().reduce(f64::min);
+                Some((ratios.len(), tallest.unwrap_or(1.6)))
             }
             Self::Nothing => None,
         }
@@ -102,6 +106,31 @@ impl Pulls {
             all.push("var(--least)".to_owned());
             Some(format!("max({})", all.join(", ")))
         })
+    }
+}
+
+impl Pulls {
+    /// Asks for the pictures of every row, so what someone chooses next is there at once.
+    pub fn see_ahead(&self) {
+        let pulls = *self;
+        let shots = Memo::new(move |_| {
+            if !pulls.is_here.get() {
+                return Vec::new();
+            }
+            let rows = pulls.rows.get();
+            let next = pulls.now.with(|now| now.as_ref().map(|now| now.next.clone()));
+            let next = next.unwrap_or_default();
+            let sides = rows.iter().map(|row| Beside::of(&row.pull));
+            let sides = sides.chain(next.iter().map(Beside::of_next));
+            let shots = sides.filter_map(|one| match one {
+                Beside::Shots(PullPicture { before, after }) => Some([before, after]),
+                _ => None,
+            });
+            shots.flatten().flatten().take(SHOTS).collect::<Vec<_>>()
+        });
+        Effect::new(move |_| {
+            shots.with(|shots| shots.iter().for_each(|shot| drop(live::made(picture_of(shot)))));
+        });
     }
 }
 
@@ -196,9 +225,10 @@ fn Shown(work: Work, shot: PullShot, is: &'static str) -> impl IntoView {
         _ => "What it looks like with this change",
     };
     let source = move || coming.with(Picture::source);
+    let own = ratio(&shot).to_string();
     view! {
         <figure>
-            <div class="w-work-shot">
+            <div class="w-work-shot" style=("--own", own)>
                 <img src=source alt=alt decoding="sync" draggable="false" />
                 <Show when=is_lost.clone()>
                     <p>"This picture isn't there any more."</p>

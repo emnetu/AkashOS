@@ -66,7 +66,7 @@
   color: var(--body);
 }
 
-.w-work[data-empty] > .w-work-brief {
+.w-work[data-empty] .w-work-brief {
   width: min(100%, 44em);
 }
 
@@ -579,4 +579,181 @@
   width: max-content;
   visibility: hidden;
   white-space: pre;
+}
+
+/* The pull requests of a project. On the left who waits for whom, on the right what the
+   chosen one changes, and below that, at the same spot for each of them, what one can do. */
+
+.w-work-start {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.w-work-pulls {
+  margin-bottom: var(--space-6);
+  outline: none;
+}
+
+.w-full[data-work="project"] {
+  container: work / inline-size;
+}
+
+.w-work[data-pulls] {
+  --list: min(39cqw, 680px);
+  --between: clamp(28px, 2.6vw, 64px);
+  /* A picture and a sentence only get so wide, and there is always so much height. */
+  --shot: 52em;
+  --card: 34em;
+  --least: 20em;
+  display: grid;
+  grid-template: minmax(0, 1fr) / var(--list) minmax(0, 1fr);
+  column-gap: var(--between);
+  padding: 0;
+}
+
+/* The chosen row is a little brighter than the page around it, so it reaches out a little. */
+.w-work[data-pulls] .w-work-start {
+  margin: 0 calc(-1 * var(--space-4));
+  padding: 0 var(--space-4);
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.w-work[data-pulls] .w-work-start > * {
+  flex: none;
+}
+
+.w-work[data-pulls] .w-work-brief {
+  width: auto;
+  overflow: visible;
+}
+
+.w-work-pulls > header {
+  display: grid;
+  margin-bottom: var(--space-3);
+}
+
+.w-work-pulls > header > h3 {
+  color: var(--ink);
+  font: var(--weight-title) calc(var(--size-title) * .72) / var(--leading-title) var(--voice);
+  font-variant-numeric: lining-nums;
+  letter-spacing: var(--tracking-title);
+}
+
+.w-work-pulls > h4 {
+  margin: var(--space-5) 0 var(--space-1);
+  color: var(--quiet);
+  font: var(--weight-action) var(--size-control) / var(--leading-body) var(--plain);
+}
+
+.w-work-pull {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  justify-content: stretch;
+  justify-items: start;
+  gap: 1px var(--space-3);
+  width: calc(100% + 2 * var(--space-4));
+  margin: 0 calc(-1 * var(--space-4));
+  padding: 11px var(--space-4);
+  border-radius: var(--radius-row);
+  color: var(--body);
+  line-height: var(--leading-rail);
+  text-align: left;
+  white-space: normal;
+}
+
+.w-work-pull:hover {
+  color: var(--body);
+}
+
+.w-work-pull[aria-current] {
+  background: var(--wash);
+}
+
+.w-work-pull:focus-visible {
+  outline-offset: calc(-1 * var(--space-1));
+}
+
+.w-work-pull > svg {
+  grid-row: 1 / span 3;
+  align-self: start;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--quiet);
+}
+
+.w-work-pull[data-needs] > svg {
+  color: var(--needs);
+}
+
+.w-work-pull > :not(svg) {
+  grid-column: 2;
+}
+
+.w-work-pull b {
+  color: var(--ink);
+}
+
+.w-work-pull data {
+  margin-right: var(--space-2);
+  color: var(--quiet);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.w-work-trouble {
+  max-width: 46em;
+  color: var(--body);
+  font-size: var(--size-control);
+}
+
+/* What the chosen one changes. The buttons stand right below the largest comparison of this
+   project, so they are at the same spot for each of them and close to what they are about. */
+
+.w-work-one {
+  --right: calc(100cqw - var(--list) - var(--between));
+  display: grid;
+  grid-template-rows: minmax(0, calc(var(--tall, var(--least)) + 12em)) auto;
+  align-content: start;
+  min-width: 0;
+  min-height: 0;
+}
+
+.w-work-shows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding-bottom: var(--space-5);
+  overflow: hidden auto;
+  container-type: inline-size;
+  scrollbar-width: thin;
+}
+
+.w-work-shows > * {
+  flex: none;
+}
+
+.w-work-what {
+  max-width: 46em;
+  color: var(--ink);
+  font-size: var(--read-size);
+  line-height: var(--leading-text);
+}
+
+/* As large as the room allows, whole, and never stretched. Only this gives way when the
+   words need more of the height. */
+.w-work-pair {
+  --word: calc(var(--size-control) * var(--leading-rail) + var(--space-2));
+  --each: calc((100cqw - (var(--many) - 1) * var(--space-4)) / var(--many));
+  display: flex;
+  flex: 0 1 calc(min(var(--widest, var(--shot)), var(--each)) / var(--ratio) + var(--word));
+  gap: var(--space-4);
+  min-height: 9em;
+  container-type: size;
+}
+
+.w-work-pair[data-told] {
+  --widest: var(--card);
 }

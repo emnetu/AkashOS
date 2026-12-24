@@ -11,7 +11,7 @@ use akash_proto::{
     ReadPullFiles,
 };
 use leptos::{prelude::*, task::spawn_local};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 mod acts;
 mod acts_view;
@@ -417,6 +417,7 @@ impl Work {
             self.take_width();
             self.plan_ahead();
             self.pulls.watch_meaning();
+            self.pulls.see_ahead();
             self.read_pulls(LIST);
         }
     }
