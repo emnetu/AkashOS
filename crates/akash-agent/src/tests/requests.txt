@@ -149,7 +149,7 @@ what have i let slip => todo:overdue
 anything past due? => todo:overdue | Yes
 which deadlines did i miss => todo:overdue
 what's due tomorrow => todo:day=1
-due this week => todo:day=0..6 || todo:day=-9..6
+due this week => todo:day=0..5 || todo:day=-9..5
 tasks due in the next three days => todo:day=0..3 || todo:day=0..2 || todo:day=1..3
 finished tasks => todo:done
 what have i finished => todo:done
@@ -198,8 +198,8 @@ upcoming events => agenda:upcoming
 my agenda for today => agenda:day=0
 meetings today => agenda:day=0 | 2
 what's on tomorrow => agenda:day=1 || agenda:day=1 + todo:day=1 | 11:00
-what's on this week => agenda:day=0..6
-what's happening this week => agenda:day=0..6 || ~ agenda:day=0..6
+what's on this week => agenda:day=0..5
+what's happening this week => agenda:day=0..5 || ~ agenda:day=0..5
 appointments => agenda:upcoming
 what's next => agenda:next
 what's my next meeting => agenda:next
@@ -227,7 +227,7 @@ how long is the call with theo => agenda:#theo-call | 30 min
 when do we set up at the hall => agenda:#kura-setup | 09:00
 kura setup => agenda:#kura-setup || ~ agenda:#kura-setup
 when did we visit kura hall => agenda:#kura-visit | 38 days ago
-appointments this week => agenda:day=0..6
+appointments this week => agenda:day=0..5
 what time do i need to be at the airport => agenda:#flight-tokyo | 10:55
 What terminal does our Tokyo flight leave from? => agenda:#flight-tokyo | Terminal 2
 next week's calendar => agenda:day=6..12
@@ -660,7 +660,7 @@ ines's invoice, both the mail and the task => email:#ines-invoice + todo:#invoic
 the press email with the press kit => email:#press-embargo + file:#press-kit
 sleep and the note about 3am => metric:#sleep + note:#three-am || chart:#sleep + note:#three-am
 dad's mails and his birthday lunch => email:from=dad + agenda:#dad-birthday
-what's due this week and what's on => todo:day=0..6 + agenda:day=0..6
+what's due this week and what's on => todo:day=0..5 + agenda:day=0..5
 the dentist and the library books => agenda:#dentist + todo:#library-books || ~ agenda:#dentist + todo:#library-books
 show the pricing note next to revenue => note:#pricing + metric:#revenue || note:#pricing + chart:#revenue
 hinge drawing and the photo of it => file:#hinge-drawing + media:#moth-02
