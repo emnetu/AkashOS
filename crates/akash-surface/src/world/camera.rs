@@ -21,6 +21,11 @@ const REST: Duration = Duration::from_millis(105);
 const CROSSING: f64 = 0.54;
 /// A frame that took longer than this makes a flight later, not jumpier.
 const LONGEST_FRAME_MS: f64 = 34.0;
+/// While the view moves, the layer stays as large as it was last drawn, because drawing it for
+/// every frame would be slow. Once it's this many times too large or too small, it's drawn
+/// again. Otherwise stepping back from a letter to everything takes a thousand tiles and half
+/// a gigabyte.
+const TOO_LARGE: f64 = 3.0;
 /// A hand can come close enough to read a small letter, and step back to everything.
 const LIMITS: std::ops::RangeInclusive<f64> = FAR..=8.0;
 
@@ -59,6 +64,10 @@ struct Hand {
     chosen: Option<Seen>,
     /// What was in sight, and around it, when the layer was last drawn.
     drawn: Rect,
+    /// How large the layer was when it was last drawn.
+    sharp: f64,
+    /// In this frame it's drawn again although the view moves.
+    anew: bool,
 }
 
 /// The size of the browser's window and of the text in it. While that stays, only the line
@@ -106,6 +115,8 @@ impl View {
                 window: (0.0, 0.0, 0),
                 chosen: None,
                 drawn: Rect::default(),
+                sharp: start.zoom,
+                anew: false,
             }),
             ahead: RwSignal::new(start),
             drawn: RwSignal::new(start),
@@ -370,17 +381,24 @@ impl View {
 
     fn draw(&self) {
         let screen = self.screen();
-        self.hand.with_value(|hand| {
-            if let Some(layer) = &hand.layer {
-                let at = hand.camera.to_screen(Point::default(), screen);
-                let _ = layer.style().set_property(
-                    "transform",
-                    &format!(
-                        "translate3d({:.3}px,{:.3}px,0) scale({:.6})",
-                        at.x, at.y, hand.camera.zoom
-                    ),
-                );
+        self.hand.update_value(|hand| {
+            let zoom = hand.camera.zoom;
+            let anew = !(hand.sharp / TOO_LARGE..=hand.sharp * TOO_LARGE).contains(&zoom);
+            if anew {
+                hand.sharp = zoom;
             }
+            let Some(layer) = &hand.layer else { return };
+            if std::mem::replace(&mut hand.anew, anew) != anew {
+                let _ = layer.toggle_attribute_with_force("data-anew", anew);
+            }
+            let at = hand.camera.to_screen(Point::default(), screen);
+            let _ = layer.style().set_property(
+                "transform",
+                &format!(
+                    "translate3d({:.3}px,{:.3}px,0) scale({:.6})",
+                    at.x, at.y, zoom
+                ),
+            );
         });
     }
 
@@ -453,6 +471,7 @@ impl View {
     }
 
     fn rest(&self) {
+        self.hand.update_value(|hand| hand.sharp = hand.camera.zoom);
         self.look();
         if self.moving.get_untracked() {
             self.moving.set(false);

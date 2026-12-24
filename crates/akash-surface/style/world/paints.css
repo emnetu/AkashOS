@@ -44,6 +44,10 @@
   top: -56px;
 }
 
+.w-paints .plain {
+  background: var(--half);
+}
+
 .w-paints .fade {
   background: var(--shade);
 }
