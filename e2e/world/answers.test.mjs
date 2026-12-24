@@ -471,7 +471,7 @@ test("An opened appointment shows everything written in it, and its date in full
   await ask(page, "Open Moth launch at Kura Hall");
   const body = page.locator(answer).last();
   const id = await body.locator("[data-testid=item]").first().getAttribute("data-item-id");
-  const { title, body: event } = await told(page, `/api/item/${encodeURIComponent(id)}`);
+  const { title, body: event } = (await told(page, `/api/item/${encodeURIComponent(id)}`)).item;
   assert.equal(await body.locator("h1").innerText(), title);
   const plain = words => words.replaceAll("\u2019", "'").replaceAll("\u00a0", " ");
   const shown = plain(await body.innerText());
@@ -493,7 +493,7 @@ test("A week stands in the order of its hours, and the keys go along it", async 
   const rows = page.locator(`${answer} .day-of [data-testid=item]`);
   const events = [];
   for (const id of await rows.evaluateAll(all => all.map(one => one.dataset.itemId))) {
-    events.push(await told(page, `/api/item/${encodeURIComponent(id)}`));
+    events.push((await told(page, `/api/item/${encodeURIComponent(id)}`)).item);
   }
   assert.ok(events.length > 3);
   const starts = events.map(one => one.body.start_ms);
