@@ -28,7 +28,7 @@ pub struct Foreign(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequests {
     pub project_id: ProjectId,
-    /// Another one whenever something in here changed, apart from `as_of_ms` and `looking`.
+    /// A higher one whenever something in here changed, apart from `as_of_ms` and `looking`.
     pub version: u64,
     /// All of it in one line, for whoever looks from far away: "3 of 3 places are taken, and one
     /// needs you." AkashOS's own words, worked out without a model.

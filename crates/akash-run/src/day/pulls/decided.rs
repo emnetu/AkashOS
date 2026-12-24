@@ -29,8 +29,6 @@ const NOT_OPEN: &str = "This pull request isn't open any more.";
 const CHANGED: &str = "Something has changed since you read this.";
 const TAKEN: &str = "Its place is taken.";
 const NO_LIMITS: Error = Error::Invalid("This is the sample day, so its limits stay as they are.");
-const NO_FILES: Error =
-    Error::Invalid("This is the sample day. There are no files behind its pull requests.");
 
 /// What a yes can name.
 pub enum Kept {
@@ -71,6 +69,21 @@ impl Pulls {
         let place = self.kept.iter().position(|(it, _)| it == seen)?;
         Some(self.kept.remove(place).1)
     }
+
+    /// A higher one for every list that reads differently, also after a restart.
+    fn version(&mut self, list: &PullRequests, now_ms: i64) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        let written = serde_json::to_vec(list);
+        written.unwrap_or_default().hash(&mut hasher);
+        let reads = hasher.finish();
+        let now = u64::try_from(now_ms).unwrap_or_default();
+        let project = list.project_id.clone();
+        let (known, version) = self.versions.entry(project).or_insert((reads, now));
+        if *known != reads {
+            (*known, *version) = (reads, now.max(*version + 1));
+        }
+        *version
+    }
 }
 
 impl Day {
@@ -83,12 +96,13 @@ impl Day {
 
     /// Those of every project.
     pub fn all_pulls(&self) -> Vec<PullRequests> {
-        let now = self.0.now();
+        let now_ms = self.0.kernel.now_ms();
+        let mut now = self.0.now();
         let lists = now.projects().into_iter().map(|(project, _)| {
             let list = now.scene.pull_requests(&project);
             PullRequests {
-                version: version(&list),
-                as_of_ms: Some(self.0.kernel.now_ms()),
+                version: now.scene.pulls.version(&list, now_ms),
+                as_of_ms: Some(now_ms),
                 ..list
             }
         });
@@ -138,7 +152,7 @@ impl Day {
     }
 
     pub fn pull_files(&self, _: &ReadPullFiles) -> Result<PullFiles> {
-        Err(NO_FILES)
+        Err(Error::Missing(Self::NO_FILES))
     }
 }
 
@@ -374,12 +388,4 @@ fn in_words(n: u32) -> String {
     ];
     let word = (n as usize).checked_sub(1).and_then(|n| WORDS.get(n));
     word.map_or_else(|| n.to_string(), |word| (*word).into())
-}
-
-/// Another number for everything that reads differently, small enough for a script to hold.
-fn version(list: &PullRequests) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    let written = serde_json::to_vec(list);
-    written.unwrap_or_default().hash(&mut hasher);
-    hasher.finish() >> 11
 }

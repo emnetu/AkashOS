@@ -5,9 +5,9 @@ mod decided;
 mod told;
 mod view;
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashMap};
 
-use akash_proto::{RunId, RunStepKind};
+use akash_proto::{ProjectId, RunId, RunStepKind};
 
 use super::{
     events::{Step, What},
@@ -101,6 +101,8 @@ pub struct Pulls {
     waiting: Vec<Waiting>,
     /// What a yes can name, the newest last.
     kept: Vec<(String, Kept)>,
+    /// How each project's list read last, and its version.
+    versions: HashMap<ProjectId, (u64, u64)>,
 }
 
 impl Pulls {
