@@ -91,7 +91,8 @@ pub(super) fn confirmed(address: &Address, text: &str, said: &RunSaid) -> bool {
         && (address.pull.is_none() || (said.runs.len() == 1 && said.missed.is_empty()))
         && said.runs.iter().all(|run| {
             address.ids.contains(&run.run_id)
-                && sent(run, &said.message_id).is_some_and(|message| message.text == text)
+                && sent(run, &said.message_id)
+                    .is_some_and(|message| message.text == text && message.pull == address.pull)
                 && !said.missed.iter().any(|miss| miss.run_id == run.run_id)
         })
 }
@@ -240,6 +241,7 @@ mod tests {
             text: "Try this".into(),
             at_ms: 1,
             state: MessageState::Queued,
+            pull: Some(31),
         });
         let mut said = RunSaid {
             message_id,
@@ -248,6 +250,9 @@ mod tests {
         };
         assert!(confirmed(&address, "Try this", &said));
         assert!(!confirmed(&address, "Different", &said));
+        said.runs[0].messages[0].pull = Some(32);
+        assert!(!confirmed(&address, "Try this", &said));
+        said.runs[0].messages[0].pull = Some(31);
         said.runs[0].run_id = RunId("other".into());
         assert!(!confirmed(&address, "Try this", &said));
     }
@@ -277,6 +282,7 @@ mod tests {
             text: "Try this".into(),
             at_ms: 1,
             state: MessageState::Read { at_ms: 2 },
+            pull: None,
         });
         assert!(!receipt.hear(std::slice::from_ref(&run)));
         run.messages[0].message_id = id.clone();
