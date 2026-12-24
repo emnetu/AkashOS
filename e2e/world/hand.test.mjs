@@ -16,11 +16,24 @@ after(() => chrome?.close());
 const card = id => `[data-testid="place-card"][data-id="${id}"]`;
 const frame = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 
+const isNear = async page => await page.locator('[data-testid="world"][data-near]').count() > 0;
+
+async function press(page, key) {
+  await page.keyboard.press(key);
+  await still(page);
+}
+
+/// The same key leads there and back, so it may take a second one.
+async function toEverything(page) {
+  await press(page, "0");
+  if (await isNear(page)) await press(page, "0");
+  assert.ok(!await isNear(page), "Everything is in view");
+}
+
 async function overview(options) {
   const page = await open(chrome, options);
   await ready(page);
-  await page.keyboard.press("0");
-  await still(page);
+  await toEverything(page);
   return page;
 }
 
@@ -38,8 +51,9 @@ function isSamePlace(a, b, what) {
   }
 }
 
-/// How much can be seen of the longest line of text in the window that nothing cuts off above
-/// or below. What a frame hides of a line that is too long doesn't count.
+/// The line of text in the window that nothing cuts off above or below and of which one sees
+/// most, and how much of it that is. What a frame hides of a line that is too long doesn't
+/// count.
 function longestLine(page) {
   return page.evaluate(() => {
     const sky = document.querySelector(".w-sky").getBoundingClientRect();
@@ -48,9 +62,9 @@ function longestLine(page) {
     const words = document.createTreeWalker(scene, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     const shown = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
-    const opening = text => {
+    const opening = from => {
       let { left, top, right, bottom } = sky;
-      for (let one = text.parentElement; one !== scene; one = one.parentElement) {
+      for (let one = from; one !== scene; one = one.parentElement) {
         if (getComputedStyle(one).overflow === "visible") continue;
         const own = one.getBoundingClientRect();
         [left, top] = [Math.max(left, own.left), Math.max(top, own.top)];
@@ -58,20 +72,53 @@ function longestLine(page) {
       }
       return { left, top, right, bottom };
     };
-    let longest = 0;
-    while (words.nextNode()) {
-      const text = words.currentNode;
-      if (!text.data.trim() || !text.parentElement.checkVisibility(shown)) continue;
-      range.selectNodeContents(text);
-      const seen = opening(text);
-      for (const line of range.getClientRects()) {
+    const longest = { wide: 0, text: "" };
+    const look = (lines, from, text) => {
+      const seen = opening(from);
+      for (const line of lines) {
         const wide = Math.min(line.right, seen.right) - Math.max(line.left, seen.left);
         const isWhole = line.top >= seen.top - 1 && line.bottom <= seen.bottom + 1;
-        if (isWhole && line.height > 6) longest = Math.max(longest, wide);
+        if (isWhole && line.bottom - line.top > 6 && wide > longest.wide) Object.assign(longest, { wide, text });
       }
+    };
+    while (words.nextNode()) {
+      const text = words.currentNode;
+      const around = text.parentElement;
+      if (around.tagName === "TEXTAREA" || !text.data.trim() || !around.checkVisibility(shown)) continue;
+      range.selectNodeContents(text);
+      look(range.getClientRects(), around, text.data.trim());
+    }
+    // What is written in a field isn't in the page. A copy of it says where the lines are.
+    for (const field of scene.querySelectorAll("textarea")) {
+      if (!field.checkVisibility(shown)) continue;
+      const [box, style] = [field.getBoundingClientRect(), getComputedStyle(field)];
+      const copy = document.body.appendChild(document.createElement("div"));
+      for (const name of ["font", "letterSpacing", "padding", "tabSize", "overflowWrap"]) copy.style[name] = style[name];
+      const whiteSpace = field.wrap === "off" ? "pre" : "pre-wrap";
+      const place = { position: "fixed", left: 0, top: 0, visibility: "hidden", boxSizing: "border-box" };
+      Object.assign(copy.style, place, { width: `${field.clientWidth}px`, whiteSpace });
+      copy.textContent = field.value || field.placeholder;
+      const from = copy.getBoundingClientRect();
+      const drawn = box.width / field.offsetWidth;
+      const across = x => box.left + (x - from.left - field.scrollLeft) * drawn;
+      const down = y => box.top + (y - from.top - field.scrollTop) * drawn;
+      for (const { index, 0: line } of copy.textContent.matchAll(/\S.*/g)) {
+        range.setStart(copy.firstChild, index);
+        range.setEnd(copy.firstChild, index + line.trimEnd().length);
+        const lines = [...range.getClientRects()].map(({ left, top, right, bottom }) => (
+          { left: across(left), top: down(top), right: across(right), bottom: down(bottom) }
+        ));
+        look(lines, field, line);
+      }
+      copy.remove();
     }
     return longest;
   });
+}
+
+async function hasSomething(page, when) {
+  const { wide, text } = await longestLine(page);
+  assert.ok(wide >= 40, `Empty ${when}: ${Math.round(wide)} pixels of "${text.slice(0, 40)}"`);
 }
 
 test("Everything stays where a hand leaves it, until someone asks for all of it", async () => {
@@ -100,8 +147,7 @@ test("Everything stays where a hand leaves it, until someone asks for all of it"
     assert.ok(Math.hypot(left.left - all.left, left.top - all.top) > 80, `${way} moves it`);
     await page.waitForTimeout(1000);
     isSamePlace(left, await stands(page), `A second after ${way}`);
-    await page.keyboard.press("0");
-    await still(page);
+    await press(page, "0");
     isSamePlace(all, await stands(page), `Everything again after ${way}`);
   }
   clean(page);
@@ -113,45 +159,48 @@ test("Nobody can move away from everything there is", async () => {
   for (const [across, down] of [[0, 9000], [9000, 0], [0, -30000], [-30000, 0]]) {
     await page.mouse.wheel(across, down);
     await still(page);
-    assert.ok(await longestLine(page) >= 40, `Something is left after ${across}, ${down}`);
+    await hasSomething(page, `after ${across}, ${down}`);
   }
   await page.locator(`${card("harbor")} button`).first().focus();
-  await page.keyboard.press("Enter");
-  await still(page);
+  await press(page, "Enter");
   await page.locator('[data-testid="world"][data-near]').waitFor();
   await page.mouse.move(4, 300);
   for (const [across, down] of [[0, 9000], [9000, 0], [0, -30000], [-30000, 0]]) {
     await page.mouse.wheel(across, down);
     await still(page);
-    assert.ok(await longestLine(page) >= 40, `Something of the project is left after ${across}, ${down}`);
+    await hasSomething(page, `in the project after ${across}, ${down}`);
   }
   clean(page);
 });
 
-test("Going closer keeps what is under the pointer and never ends in an empty window", async () => {
-  const page = await overview();
-  for (let spot = 0; spot < 10; spot += 1) {
-    const at = [90 + (spot % 5) * 315, spot < 5 ? 210 : 660];
-    await page.keyboard.press("0");
-    await still(page);
-    await page.mouse.move(...at);
-    await page.keyboard.down("Control");
-    for (let turn = 1; turn <= 30; turn += 1) {
-      await page.mouse.wheel(0, -100);
+for (const [from, begin] of [["everything", toEverything], ["a project", page => press(page, "1")]]) {
+  test(`Going closer never ends in an empty window, from ${from}`, async () => {
+    const page = await overview();
+    for (let spot = 0; spot < 10; spot += 1) {
+      const at = [90 + (spot % 5) * 315, spot < 5 ? 210 : 660];
+      await begin(page);
+      const large = () => page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector(".w-world")).transform).a);
+      const first = await large();
+      await page.mouse.move(...at);
+      await page.keyboard.down("Control");
+      for (let turn = 1; turn <= 30; turn += 1) {
+        await page.mouse.wheel(0, -100);
+        await frame(page);
+        await hasSomething(page, `at ${at} after ${turn} turns`);
+      }
+      const closest = await large();
+      assert.ok(closest > first, `One gets closer at ${at}: ${closest}`);
+      await page.mouse.wheel(0, 100);
       await frame(page);
-      assert.ok(await longestLine(page) >= 40, `Empty at ${at} after ${turn} turns`);
+      assert.ok(await large() < closest, `The first turn back at ${at} is seen`);
+      for (let turn = 0; turn < 30; turn += 1) await page.mouse.wheel(0, 100);
+      await page.keyboard.up("Control");
+      await still(page);
+      assert.ok(!await isNear(page), "And back out again");
     }
-    const closest = await where(page);
-    await page.mouse.wheel(0, 100);
-    await frame(page);
-    assert.notEqual((await where(page)).view, closest.view, `The first turn back at ${at} is seen`);
-    for (let turn = 0; turn < 30; turn += 1) await page.mouse.wheel(0, 100);
-    await page.keyboard.up("Control");
-    await still(page);
-    assert.equal(await page.locator('[data-testid="world"][data-near]').count(), 0, "And back out again");
-  }
-  clean(page);
-});
+    clean(page);
+  });
+}
 
 test("A spot stays under the pointer to the pixel", async () => {
   const page = await overview();

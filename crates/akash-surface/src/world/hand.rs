@@ -3,9 +3,10 @@
 //! is something to see.
 
 use akash_space::{Camera, Point, Rect, Size};
+use js_sys::{Object, Reflect};
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
-use web_sys::{DomRect, Element, HtmlElement, Node, Range};
+use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
+use web_sys::{DomRect, Element, HtmlElement, HtmlTextAreaElement, Node, Range};
 
 use super::{
     layout::{FAR, NEAR},
@@ -14,12 +15,12 @@ use super::{
 
 /// From here a letter is twice as large as it is read.
 const CLOSEST: f64 = 2.0;
-/// As much of a text or a picture stays on the screen when a hand moves away from it: a whole
-/// line of it, also from as close as one gets.
-const KEEPS: Size = Size { w: 120.0, h: 48.0 };
 /// When a hand goes closer, something to read still reaches this far into the window, or it
 /// is right beside the pointer. At the very edge it wouldn't be found.
 const REACHES: f64 = 0.25;
+/// What is this near is beside the pointer. It is a few words of a line, also from as close
+/// as one gets.
+const BESIDE: Size = Size { w: 120.0, h: 48.0 };
 const MOST_ASKED: u32 = 4000;
 const ANYWHERE: Rect = Rect {
     x: -1e7,
@@ -28,9 +29,26 @@ const ANYWHERE: Rect = Rect {
     h: 2e7,
 };
 /// What draws something without any text in it.
-const PICTURES: [&str; 8] = [
-    "IMG", "svg", "CANVAS", "VIDEO", "IFRAME", "INPUT", "TEXTAREA", "SELECT",
-];
+const PICTURES: [&str; 5] = ["IMG", "svg", "CANVAS", "VIDEO", "IFRAME"];
+/// What shows a line of text that isn't in the page.
+const FIELDS: [&str; 2] = ["INPUT", "SELECT"];
+/// At its proper size a line is at least this large. A bracket on a line of its own is
+/// nothing to go by, and neither is what only a screen reader finds.
+const LINE: Size = Size { w: 40.0, h: 8.0 };
+/// And a picture. A sign or a small drawing beside a name isn't one.
+const PICTURE: Size = Size { w: 100.0, h: 60.0 };
+/// How wide a letter is at least, on average, for its size.
+const LETTER: f64 = 0.45;
+/// What is told only while somebody points at it. It's gone when the hand has moved on.
+const POINTED: &str = ".quiet :is(small, time), kbd";
+
+#[wasm_bindgen]
+extern "C" {
+    type Checked;
+    /// `web_sys` doesn't know this one yet.
+    #[wasm_bindgen(method, js_name = checkVisibility)]
+    fn check_visibility(this: &Checked, how: &Object) -> bool;
+}
 
 #[derive(Clone, Copy)]
 pub struct Hand {
@@ -59,13 +77,11 @@ impl Hand {
     /// The hand has gone this far, and what it moves with it.
     pub fn moves(self, dx: f64, dy: f64) {
         let Self { world, .. } = self;
-        let (screen, there) = (world.view.screen(), self.sees());
-        let along = |camera: Camera| {
-            camera
-                .dragged(dx, dy)
-                .with_one_in_sight(there, screen, KEEPS)
-        };
-        world.view.nudge(along);
+        let (screen, things, lines) = (world.view.screen(), world.there_is(), self.sees());
+        world.view.nudge(|camera| {
+            let to = camera.as_far_as(camera.dragged(dx, dy), things, screen);
+            camera.as_far_as(to, lines, screen)
+        });
         if !self.is_near() {
             world.far.left_by_hand(world);
         }
@@ -170,9 +186,14 @@ impl Hand {
         };
         let mut look = Look {
             range,
+            how: Object::new(),
             left: MOST_ASKED,
-            found: Vec::new(),
+            lines: Vec::new(),
+            pictures: Vec::new(),
         };
+        for part in ["opacityProperty", "visibilityProperty"] {
+            let _ = Reflect::set(&look.how, &part.into(), &true.into());
+        }
         look.through(ANYWHERE, &scene);
         let shown = self.world.view.shown();
         let in_world = |on_screen: Rect| {
@@ -183,22 +204,29 @@ impl Hand {
             let Point { x, y } = shown.to_world(corner, self.world.view.screen());
             Rect::new(x, y, on_screen.w / shown.zoom, on_screen.h / shown.zoom)
         };
-        let found = look.found.into_iter().map(in_world);
         // The sheet has its proper size from far away, and a project from close by.
         let proper = if near { 1.0 } else { FAR };
-        found.filter(|line| counts(line, proper)).collect()
+        let counts = |least: Size| {
+            move |part: &Rect| part.w * proper >= least.w && part.h * proper >= least.h
+        };
+        let lines = look.lines.into_iter().map(in_world);
+        let pictures = look.pictures.into_iter().map(in_world);
+        lines
+            .filter(counts(LINE))
+            .chain(pictures.filter(counts(PICTURE)))
+            .collect()
     }
 }
 
 /// The part of the window where something that can be read is found.
 fn inside(pointer: Point, screen: Size) -> Rect {
-    let along = |at: f64, length: f64, keeps: f64| {
-        let first = (at - keeps).max(keeps).min(length * REACHES);
-        let last = (at + keeps).min(length - keeps);
+    let along = |at: f64, length: f64, beside: f64| {
+        let first = (at - beside).max(beside).min(length * REACHES);
+        let last = (at + beside).min(length - beside);
         (first, last.max(length * (1.0 - REACHES)))
     };
-    let (left, right) = along(pointer.x, screen.w, KEEPS.w);
-    let (top, bottom) = along(pointer.y, screen.h, KEEPS.h);
+    let (left, right) = along(pointer.x, screen.w, BESIDE.w);
+    let (top, bottom) = along(pointer.y, screen.h, BESIDE.h);
     Rect::new(left, top, right - left, bottom - top)
 }
 
@@ -209,9 +237,12 @@ fn rect(of: &DomRect) -> Rect {
 /// Looks for every line of text and every picture that can be seen.
 struct Look {
     range: Range,
+    /// What it takes to be seen.
+    how: Object,
     /// How many more parts of the page it asks about, so a hand never waits for it.
     left: u32,
-    found: Vec<Rect>,
+    lines: Vec<Rect>,
+    pictures: Vec<Rect>,
 }
 
 impl Look {
@@ -234,7 +265,11 @@ impl Look {
         let says = text
             .text_content()
             .is_some_and(|text| !text.trim().is_empty());
-        if !says || self.range.select_node_contents(text).is_err() {
+        let is_seen = || {
+            text.parent_element()
+                .is_some_and(|around| self.is_seen(&around))
+        };
+        if !says || !is_seen() || self.range.select_node_contents(text).is_err() {
             return;
         }
         let Some(lines) = self.range.get_client_rects() else {
@@ -242,7 +277,7 @@ impl Look {
         };
         let lines = (0..lines.length()).filter_map(|at| lines.item(at));
         let seen = lines.filter_map(|line| opening.shared(&rect(&line)));
-        self.found.extend(seen);
+        self.lines.extend(seen);
     }
 
     fn element(&mut self, opening: Rect, element: &Element) {
@@ -252,13 +287,102 @@ impl Look {
         if shared.is_none() && bounds.w >= 1.0 && bounds.h >= 1.0 {
             return;
         }
-        if PICTURES.contains(&element.tag_name().as_str()) {
-            self.found.extend(shared);
+        if let Some(field) = element.dyn_ref::<HtmlTextAreaElement>() {
+            if let Some(opening) = shared.filter(|_| self.is_seen(element)) {
+                let lines = written_in(field, bounds).into_iter();
+                self.lines
+                    .extend(lines.filter_map(|line| opening.shared(&line)));
+            }
+            return;
+        }
+        let name = element.tag_name();
+        if PICTURES.contains(&name.as_str()) {
+            self.pictures
+                .extend(shared.filter(|_| self.is_seen(element)));
+            return;
+        }
+        if FIELDS.contains(&name.as_str()) {
+            self.lines.extend(shared.filter(|_| self.is_seen(element)));
             return;
         }
         let opening = shared.filter(|_| cuts_off(element)).unwrap_or(opening);
         self.through(opening, element);
     }
+
+    fn is_seen(&self, element: &Element) -> bool {
+        let is_pointed = || element.closest(POINTED).is_ok_and(|told| told.is_some());
+        let checked = element.unchecked_ref::<Checked>();
+        checked.check_visibility(&self.how) && !is_pointed()
+    }
+}
+
+/// One line somebody has written: the row it begins in, how many rows it takes, how many
+/// letters in it begins and how many it has.
+#[derive(Debug, PartialEq)]
+struct Written {
+    row: usize,
+    rows: usize,
+    from: usize,
+    letters: usize,
+}
+
+/// The lines in a text with something in them. A line longer than `across` goes on in the
+/// next row.
+fn written(text: &str, across: Option<usize>) -> Vec<Written> {
+    let mut row = 0;
+    let lines = text.lines().filter_map(|line| {
+        let from = line.chars().take_while(|sign| sign.is_whitespace()).count();
+        let letters = line.trim().chars().count();
+        let rows = across.map_or(1, |across| (from + letters).div_ceil(across.max(1)).max(1));
+        let begins = row;
+        row += rows;
+        (letters > 0).then_some(Written {
+            row: begins,
+            rows,
+            from: if rows > 1 { 0 } else { from },
+            letters: across.map_or(letters, |across| letters.min(across)),
+        })
+    });
+    lines.collect()
+}
+
+/// Where the lines in a field are. The page only says where the field is, and that can be
+/// much larger than what is written in it.
+fn written_in(field: &HtmlTextAreaElement, bounds: Rect) -> Vec<Rect> {
+    let style = window().get_computed_style(field).ok().flatten();
+    let size = |name: &str| {
+        let style = style.as_ref()?;
+        let value = style.get_property_value(name).ok()?;
+        value.strip_suffix("px")?.parse::<f64>().ok()
+    };
+    let (above, before) = (size("padding-top"), size("padding-left"));
+    let (Some(above), Some(before), Some(letter)) = (above, before, size("font-size")) else {
+        return vec![bounds];
+    };
+    let (high, letter) = (size("line-height").unwrap_or(letter * 1.2), letter * LETTER);
+    let drawn = bounds.w / f64::from(field.offset_width().max(1));
+    let room = f64::from(field.client_width()) - 2.0 * before;
+    let across = (field.wrap() != "off").then_some((room / letter).max(1.0) as usize);
+    let text = match field.value() {
+        text if text.is_empty() => field.placeholder(),
+        text => text,
+    };
+    let (gone, past) = (
+        f64::from(field.scroll_top()),
+        f64::from(field.scroll_left()),
+    );
+    let rect = |line: Written| {
+        let x = before + line.from as f64 * letter - past;
+        let y = above + line.row as f64 * high - gone;
+        let (w, h) = (line.letters as f64 * letter, line.rows as f64 * high);
+        Rect::new(
+            bounds.x + x * drawn,
+            bounds.y + y * drawn,
+            w * drawn,
+            h * drawn,
+        )
+    };
+    written(&text, across).into_iter().map(rect).collect()
 }
 
 /// Whether some of what is in it can't be seen: the rest of a text that scrolls, or of a
@@ -272,12 +396,6 @@ fn cuts_off(element: &Element) -> bool {
         overflow.is_none_or(|overflow| overflow == "visible")
     };
     w > 0 && h > 0 && is_more && !shows_all()
-}
-
-/// A bracket on a line of its own is nothing to go by, and neither is what only a screen
-/// reader finds.
-fn counts(line: &Rect, proper: f64) -> bool {
-    line.w * proper >= 40.0 && line.h * proper >= 8.0
 }
 
 /// What a place or a thing doesn't draw at this distance isn't asked for anything, because
@@ -295,5 +413,29 @@ fn is_shown(element: &Element) -> bool {
         near()
     } else {
         !is("w-short") || !near()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_says_something_only_where_somebody_has_written() {
+        let line = |row, rows, from, letters| Written {
+            row,
+            rows,
+            from,
+            letters,
+        };
+        let code = "import json\n\n\n    digest: str\n  \n";
+        assert_eq!(written(code, None), [line(0, 1, 0, 11), line(3, 1, 4, 11)]);
+        let note = "A first line that is too long.\n\nThe next.";
+        assert_eq!(
+            written(note, Some(12)),
+            [line(0, 3, 0, 12), line(4, 1, 0, 9)]
+        );
+        assert_eq!(written("  \n\n", Some(12)), []);
+        assert_eq!(written("", None), []);
     }
 }
