@@ -9,6 +9,7 @@ use super::{
     keys::{self, Keys},
     place::Name,
     state::World,
+    work,
 };
 use crate::canvas::cards::format::Clock;
 
@@ -38,6 +39,7 @@ pub fn Bottom() -> impl IntoView {
             <div class="w-foot-middle">
                 <ask::Field />
                 <deeds::Told />
+                <work::Comment />
             </div>
             <div class="w-foot-end">
                 <areas::FootRight />
