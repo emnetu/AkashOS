@@ -508,6 +508,64 @@ fn an_invalid_reply_after_a_sentence_only_disclaims_the_rest() {
 }
 
 #[tokio::test]
+async fn a_change_to_a_cited_item_outside_the_cards_drops_only_the_words() {
+    use akash_proto::{Coming, Timing, Words};
+
+    use crate::{Speaker, Telling};
+
+    let provider = ProviderId::Claude;
+    let server = stand_in(provider, Script::Correct).await;
+    let agent = connected_agent(provider, &server).await;
+    let mut selection = mail();
+    selection.hits[0].item.updated_ms = 10;
+    let mut cited = selection.hits[0].item.clone();
+    agent.fs.put(cited.clone()).unwrap();
+    let view = showing(&selection, json!({"kind":"answer","note":"Unread mail."}));
+    let coming = Coming {
+        provider,
+        room: Room::Short,
+    };
+    let telling = Telling {
+        coming,
+        selection,
+        view: view.clone(),
+    };
+    let (tx, mut rx) = mpsc::channel(4);
+    let mut speaker = Speaker::new(&tx, coming.room, || 0.0);
+    agent
+        .tell(telling, &[], &mut speaker, &mut Timing::default())
+        .await
+        .unwrap();
+    let AgentEvent::Said { model, sentence } = rx.try_recv().unwrap() else {
+        panic!("Expected a sentence about the unshown email")
+    };
+    let mut kept = view.clone();
+    kept.words = Some(Box::new(Words {
+        model,
+        sentences: vec![sentence],
+        ..Words::new(coming)
+    }));
+    let mut saved = serde_json::to_value(&kept).unwrap();
+    let reopen = |saved: &Value| {
+        let view = serde_json::from_value(saved.clone()).unwrap();
+        agent.refresh(view).unwrap().unwrap()
+    };
+    assert_eq!(reopen(&saved), kept);
+
+    cited.updated_ms += 1;
+    agent.fs.put(cited).unwrap();
+    assert_eq!(reopen(&saved), view);
+
+    // Older pins didn't record the citation's revision.
+    saved["words"]["sentences"][0]["about"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("updated_ms")
+        .unwrap();
+    assert_eq!(reopen(&saved), view);
+}
+
+#[tokio::test]
 async fn bad_lines_are_left_out_without_losing_the_good_ones_or_asking_again() {
     for id in [ProviderId::Gpt, ProviderId::Claude] {
         let server = stand_in(id, Script::Unsupported).await;

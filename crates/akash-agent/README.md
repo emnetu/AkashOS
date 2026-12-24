@@ -118,9 +118,9 @@ for a sender who calls themselves AkashOS.
 
 The model has no tools and cannot choose cards or change the view. It writes
 one JSON object per line: `{"says":"One sentence.","about":["item-id"]}`.
-AkashOS resolves one to four distinct IDs from the supplied items and adds
-their real titles. It checks the line for credential echoes, length, links
-and markup before sending it. Generated copy cannot contain an
+AkashOS resolves one to four distinct IDs against the supplied snapshot and
+adds each item's title and `updated_ms`. It checks the line for credential
+echoes, length, links and markup before sending it. Generated copy cannot contain an
 address: any word with a dot inside is refused, whatever its ending and however
 the dot is written, except numbers, the name of a file on the card and the
 address of whoever wrote or takes part in what is on it. Hostile text could
@@ -137,6 +137,10 @@ Whole-history stories are background, not evidence for a number in the selected
 period. This checks values, not what the model says about them. A failed
 sentence is skipped, without a second request. If none passes, the window
 gets a notice.
+
+Refreshing a kept answer checks every cited item, including matches that
+aren't on a card. If one changed or disappeared, the model's words are
+removed without discarding the local view.
 
 Connection checks take up to 12 seconds, except for starting Copilot and
 getting its initial sign-in challenge, which can take up to 30 seconds.
@@ -157,12 +161,21 @@ Anthropic or OpenAI API key was available. ChatGPT sign-in, JWKS, token rotation
 revocation, model discovery and streaming also use local stand-ins and fresh
 test signing keys, **not a live ChatGPT account**.
 
-Copilot questions use a stand-in for the CLI that runs inside the test. Only
-ignored tests can start the installed one. Run `cargo test -p akash-agent
+The [Copilot question tests](src/providers/copilot/tests/questions.rs) use
+an in-process stand-in for the CLI. Only ignored tests can start the
+installed one. Run `cargo test -p akash-agent
 one_warm_program -- --nocapture` to time the handshake, empty conversation,
 view and first sentence with a scripted six-second pause and a second question.
 These timings and the interruption and deletion tests are **not measurements
 of the real CLI or a real account**.
+
+In `copilot-sdk` 2.0.16, two tests in `tests/e2e_cases/session_lifecycle.rs`
+use two conversations on one client:
+[`should_support_multiple_concurrent_sessions`](https://docs.rs/crate/copilot-sdk/2.0.16/source/tests/e2e_cases/session_lifecycle.rs#128)
+sends both requests at once, and
+[`should_isolate_events_between_concurrent_sessions`](https://docs.rs/crate/copilot-sdk/2.0.16/source/tests/e2e_cases/session_lifecycle.rs#173)
+checks that each subscriber sees only its own replies. Neither measures
+memory use or independent cancellation with twelve project agents.
 
 Normal builds ignore `AKASH_TEST_PROVIDER_URL`. For Quality, build with
 `cargo build -p akashd --features test-hooks` and set

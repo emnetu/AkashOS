@@ -134,6 +134,7 @@ fn checked(line: &str, access: &Access, telling: &Telling, input: &Value) -> Opt
         .map(|item| Named {
             id: item.id.clone(),
             title: item.title.clone(),
+            updated_ms: item.updated_ms,
         })
         .collect();
     let sentence = Sentence { text: says, about };
