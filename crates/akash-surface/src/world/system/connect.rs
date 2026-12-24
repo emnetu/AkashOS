@@ -67,6 +67,15 @@ pub fn composer(world: World) -> Composer {
     }
 }
 
+pub(super) fn way(provider: ProviderId) -> Offer {
+    Offer {
+        label: format!("Connect {}", name(provider)),
+        effect: "Choose how to sign in.".into(),
+        way_back: true,
+        deed: Deed::Connect { provider },
+    }
+}
+
 fn disconnect(provider: ProviderId) -> Offer {
     Offer {
         label: format!("Disconnect {}", name(provider)),
@@ -83,14 +92,9 @@ pub(super) fn offers(words: &Words, providers: &[ProviderStatus]) -> Vec<Offer> 
     ORDER
         .into_iter()
         .filter_map(|provider| {
-            let label = format!("Connect {}", name(provider));
-            if words.fit(&label) || words.fit(&format!("Sign in to {}", name(provider))) {
-                return Some(Offer {
-                    label,
-                    effect: "Choose how to sign in.".into(),
-                    way_back: true,
-                    deed: Deed::Connect { provider },
-                });
+            let way = way(provider);
+            if words.fit(&way.label) || words.fit(&format!("Sign in to {}", name(provider))) {
+                return Some(way);
             }
             let offer = disconnect(provider);
             (words.fit(&offer.label) && model(providers, provider).is_some()).then_some(offer)

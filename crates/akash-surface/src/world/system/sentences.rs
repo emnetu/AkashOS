@@ -50,6 +50,16 @@ pub fn choices(name: SettingName) -> Vec<Setting> {
     }
 }
 
+/// Those of them that can be chosen now. Of who may answer, that is who is connected, and
+/// the way without a model. Who is chosen already is there too, connected or not.
+pub fn offered(now: &Setting, providers: &[ProviderStatus]) -> Vec<Setting> {
+    let is_there = |choice: &Setting| match choice {
+        Setting::Provider(Some(id)) => choice == now || connect::model(providers, *id).is_some(),
+        _ => true,
+    };
+    choices(now.name()).into_iter().filter(is_there).collect()
+}
+
 /// A number is turned up and down. Of everything else, all choices are there to press.
 pub fn is_number(name: SettingName) -> bool {
     matches!(name, SettingName::TextSize | SettingName::CodeSize)
@@ -66,7 +76,10 @@ pub fn range(name: SettingName) -> String {
 
 /// The next choice, or the one before. At its ends a setting stays what it is.
 pub fn step(from: &Setting, by: isize) -> Setting {
-    let choices = choices(from.name());
+    step_among(&choices(from.name()), from, by)
+}
+
+pub fn step_among(choices: &[Setting], from: &Setting, by: isize) -> Setting {
     let at = choices.iter().position(|choice| choice == from);
     let to = at.unwrap_or_default().saturating_add_signed(by);
     let to = choices.get(to).or(choices.last());
@@ -106,6 +119,8 @@ pub fn silent(id: Option<ProviderId>, providers: &[ProviderStatus]) -> Option<St
 
 #[cfg(test)]
 mod tests {
+    use akash_proto::{ConnectMethod, ProviderState};
+
     use super::*;
 
     #[test]
@@ -126,6 +141,40 @@ mod tests {
             );
             assert!(choices.iter().all(Setting::usable), "{name:?}");
         }
+    }
+
+    #[test]
+    fn only_who_is_connected_can_be_chosen_to_answer_besides_who_is_chosen_already() {
+        let status = |id, state| ProviderStatus {
+            id,
+            label: String::new(),
+            maker: String::new(),
+            methods: Vec::new(),
+            state,
+        };
+        let connected = ProviderState::Connected {
+            model: "Example".into(),
+            account: None,
+            method: ConnectMethod::SignIn,
+        };
+        let all = [
+            status(ProviderId::Copilot, connected),
+            status(ProviderId::Gpt, ProviderState::Disconnected),
+        ];
+        let [copilot, claude, nobody] =
+            [Some(ProviderId::Copilot), Some(ProviderId::Claude), None].map(Setting::Provider);
+        for (now, choices) in [
+            (&nobody, vec![copilot.clone(), nobody.clone()]),
+            (
+                &claude,
+                vec![claude.clone(), copilot.clone(), nobody.clone()],
+            ),
+        ] {
+            assert_eq!(offered(now, &all), choices, "{now:?}");
+        }
+        assert_eq!(offered(&nobody, &[]), std::slice::from_ref(&nobody));
+        let light = Setting::Appearance(Appearance::Light);
+        assert_eq!(offered(&light, &[]), choices(SettingName::Appearance));
     }
 
     #[test]

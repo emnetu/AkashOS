@@ -130,11 +130,6 @@
   flex: none;
 }
 
-.w .w-system-filters [aria-pressed="true"] {
-  background: var(--action-wash);
-  box-shadow: inset 0 0 0 1px var(--pressable);
-}
-
 /* A memory, its source and the choice below it stay together. */
 .w-thing[data-id="memories"] {
   .w-full {
@@ -164,12 +159,6 @@
 
   .w-system-filters .link {
     padding-inline: 0;
-  }
-
-  .w-system-filters > small:first-child {
-    padding-inline: var(--w-2);
-    color: var(--ink);
-    font-weight: var(--weight-action);
   }
 
   .notice .change {
@@ -217,9 +206,9 @@
   text-align: right;
 }
 
-/* What became of a change moves to a line of its own before it breaks in two. */
+/* What became of a change always begins below it, not beside the short ones only. */
 .w-system-change small {
-  display: inline-block;
+  display: block;
 }
 
 .w-system-change .primary {
@@ -289,7 +278,7 @@
 }
 
 /* The page's frame shows who has the caret already. */
-.w .w-system-running .w-system-lines:focus-visible {
+.w :is(.w-system-running, .w-system-changes) .w-system-lines:focus-visible {
   outline: none;
 }
 

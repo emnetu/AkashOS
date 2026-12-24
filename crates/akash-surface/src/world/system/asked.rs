@@ -8,7 +8,10 @@ use akash_proto::{
     Settings, WhyNot,
 };
 
-use super::sentences::{self, silent, step};
+use super::{
+    connect,
+    sentences::{self, step},
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Meant {
@@ -119,12 +122,13 @@ pub fn asked(text: &str, now: &Settings, in_code: bool, last: Option<SettingName
 /// The line that offers it.
 pub fn offer(meant: Meant, now: &Settings, providers: &[ProviderStatus]) -> Offer {
     let (label, effect, deed) = match meant {
+        // Once connected, they answer.
+        Meant::To(Setting::Provider(Some(id))) if connect::model(providers, id).is_none() => {
+            return connect::way(id);
+        }
         Meant::To(to) => {
             let was = now.get(to.name());
             let effect = match &to {
-                Setting::Provider(id) if silent(*id, providers).is_some() => {
-                    format!("Connect {} first", to.value())
-                }
                 _ if to != was => match to {
                     Setting::Provider(_) => format!("{} answers now", was.value()),
                     _ => format!("It's {} now", was.value()),
@@ -153,7 +157,7 @@ pub fn offer(meant: Meant, now: &Settings, providers: &[ProviderStatus]) -> Offe
         }
         Meant::Show(None) => (
             "Settings".into(),
-            "Everything you can change".into(),
+            "What you see, code, agents and memory".into(),
             Deed::ShowSettings { about: None },
         ),
         Meant::OutOfReach(what) => (
@@ -598,11 +602,7 @@ mod tests {
             ("code size 15", "Code size is 15", "It already is so"),
             ("text bigger", "Text size is 22", "That's the largest"),
             ("text size", "Text size is 22", "Anything from 12 to 22"),
-            (
-                "use claude",
-                "Claude answers what you ask",
-                "Connect Claude first",
-            ),
+            ("use claude", "Connect Claude", "Choose how to sign in."),
             (
                 "no model",
                 "AkashOS without a model answers what you ask",
@@ -613,7 +613,11 @@ mod tests {
                 "Change the volume",
                 "AkashOS can't. The computer around it looks after that",
             ),
-            ("settings", "Settings", "Everything you can change"),
+            (
+                "settings",
+                "Settings",
+                "What you see, code, agents and memory",
+            ),
         ] {
             assert_eq!(line(said), (label.into(), effect.into()), "{said:?}");
         }
