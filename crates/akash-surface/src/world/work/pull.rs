@@ -6,8 +6,11 @@
 
 use std::sync::Arc;
 
-use akash_proto::{ProjectRef, PullFiles, PullRequest, PullRequests, PullTurn, ReadPullFiles};
+use akash_proto::{
+    AllowGitHub, ProjectRef, PullFiles, PullRequest, PullRequests, PullTurn, ReadPullFiles,
+};
 use leptos::{prelude::*, task::spawn_local};
+use serde::Serialize;
 
 mod acts;
 mod by_file;
@@ -35,6 +38,7 @@ pub const ROWS: &str = "pulls";
 const LIST: &str = "/api/live/pulls";
 /// The same, and AkashOS asks GitHub in any case.
 const AGAIN: &str = "/api/live/pulls/again";
+const ALLOW: &str = "/api/live/pulls/allow";
 /// From this width on, the chosen one stands beside the rows. `work.css` knows it too.
 const BESIDE: f64 = 860.0;
 /// This many are read beforehand, unless they change more lines than that.
@@ -382,18 +386,28 @@ impl Work {
         self.read_pulls(AGAIN);
     }
 
+    /// The person's yes to AkashOS reading from GitHub.
+    pub fn allow_github(&self) {
+        if let Some(project_id) = self.project() {
+            let read = true;
+            self.ask_for_pulls(ALLOW, AllowGitHub { project_id, read });
+        }
+    }
+
     fn read_pulls(&self, path: &'static str) {
-        let Some(project_id) = self.project() else {
-            return;
-        };
+        if let Some(project_id) = self.project() {
+            self.ask_for_pulls(path, ProjectRef { project_id });
+        }
+    }
+
+    fn ask_for_pulls(&self, path: &'static str, question: impl Serialize + 'static) {
         let work = *self;
         let asked = self.pulls.asked;
         let turn = asked.get_value().wrapping_add(1);
         asked.set_value(turn);
         self.pulls.asking.set_value(true);
         spawn_local(async move {
-            let project = ProjectRef { project_id };
-            let answer = service::ask::<PullRequests>(path, &project, None).await;
+            let answer = service::ask::<PullRequests>(path, &question, None).await;
             // A later question has taken over.
             if asked.try_get_value() != Some(turn) {
                 return;
