@@ -158,6 +158,8 @@ impl Now {
                     self.does(at, who, ends);
                 }
             }
+            What::Pull { number, change } => self.moves_on(*number, change, who, at),
+            What::GoesOn { .. } => self.fills_places(at),
             _ => {}
         }
     }

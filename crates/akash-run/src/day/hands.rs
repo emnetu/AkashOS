@@ -32,7 +32,7 @@ const TWO_ANSWERS: &str = "This is the sample day, so only its own answers lead 
 
 impl Day {
     /// What the person does comes at once, and what follows from it later.
-    fn acts<T>(&self, act: impl FnOnce(&mut Now, Time) -> Result<T>) -> Result<T> {
+    pub(super) fn acts<T>(&self, act: impl FnOnce(&mut Now, Time) -> Result<T>) -> Result<T> {
         self.opens(0);
         let mut now = self.0.now();
         let at = now.story.clock.time(self.0.kernel.now_ms());
@@ -135,6 +135,7 @@ impl Day {
     pub(crate) fn say(&self, say: RunSay) -> Result<RunSaid> {
         let text = words(&say.text, WORDS).ok_or(WORDLESS)?;
         self.acts(|now, at| {
+            let back = say.pull.map(|number| now.goes_back(number)).transpose()?;
             let mut meant = now.scene.runs();
             let by_name = match &say.to {
                 RunAudience::Runs { runs } => {
@@ -184,6 +185,9 @@ impl Day {
                 let why = missed.pop().map(|missed| missed.why);
                 let why = why.unwrap_or("Nobody is there who could hear this.".into());
                 return Err(Error::Conflict(why));
+            }
+            if let Some(back) = back {
+                now.sends_back(at, back, &id, &heard);
             }
             Ok(now.said_to(id, &heard, missed))
         })
