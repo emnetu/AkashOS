@@ -7,7 +7,7 @@ mod picture;
 mod stream;
 
 use akash_proto::{
-    Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemId, Notice,
+    Acted, Ask, AskRequest, Boot, Connect, Glance, GlanceRequest, ItemAction, ItemId, Notice,
     NoticeReason, PastChange, PlaceId, Placement, PlacementContent, ProviderId, ProviderStatus,
     Settings, Spot, Stage, StreamEvent, StreamRequest, Viewpoint, World,
 };
@@ -232,7 +232,7 @@ pub async fn forget(id: &str) -> Result<(), String> {
     http::send(Request::delete(&path).build()).await.map(|_| ())
 }
 
-pub async fn act(id: ItemId, action: ItemAction) -> Result<Item, String> {
+pub async fn act(id: ItemId, action: ItemAction) -> Result<Acted, String> {
     if let Some(result) = fixture::with(|f| f.act(&id, action)) {
         return result;
     }

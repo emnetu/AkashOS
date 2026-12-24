@@ -438,7 +438,10 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
   await page.keyboard.press("ArrowDown");
   await now("false");
   const name = await boxes.first().getAttribute("aria-label");
+  const id = await boxes.first().evaluate(box => box.closest("[data-item-id]").dataset.itemId);
+  const kept = async () => (await told(page, `/api/item/${encodeURIComponent(id)}`)).item;
   for (const back of ["Space", "Control+z"]) {
+    const before = await kept();
     await page.keyboard.press("Space");
     await now("true");
     const after = await words();
@@ -447,6 +450,7 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
     assert.deepEqual(await places(), stood);
     await page.keyboard.press(back);
     await now("false");
+    if (back === "Control+z") assert.deepEqual(await kept(), before, "with its old date");
     assert.deepEqual(await words(), said);
     assert.deepEqual(await places(), stood);
   }

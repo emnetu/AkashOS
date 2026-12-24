@@ -87,11 +87,8 @@ impl Here {
 
     /// An item as it is now. It may have changed since the answer was made.
     pub fn now(&self, item: &Item) -> Item {
-        let changed = self.world.answers.latest.with(|latest| {
-            let latest = latest.get(&item.id)?;
-            (latest.updated_ms >= item.updated_ms).then(|| latest.clone())
-        });
-        changed.unwrap_or_else(|| item.clone())
+        let now = self.world.answers.now(item);
+        now.unwrap_or_else(|| item.clone())
     }
 
     pub fn follow(&self, way: Way) {
