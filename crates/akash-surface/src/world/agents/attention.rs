@@ -75,16 +75,22 @@ pub(super) fn Attention(place: Place, beside: Option<Signal<Vec<u64>>>) -> impl 
                 .collect::<Vec<_>>();
             // Keep the place of the question while the same two pictures are still there.
             if let Some((run, q)) = pictures::first(runs.iter().filter(|r| crew.in_place(r, place)))
-                && matches!(q.state, QuestionState::Answered { .. })
+                && q.state != QuestionState::Open
             {
                 let id = question_id(&run.run_id, q);
                 if let Some(at) = was.and_then(|old| old.iter().position(|line| line.id == id)) {
+                    let name = crew.name(run);
+                    let text = if matches!(q.state, QuestionState::Withdrawn { .. }) {
+                        format!("{name} has stopped.")
+                    } else {
+                        format!("{name} has your answer.")
+                    };
                     lines.retain(|line| line.id != id);
                     lines.insert(
                         at.min(lines.len()),
                         Line {
                             id,
-                            text: format!("{} has your answer.", crew.name(run)),
+                            text,
                             need: None,
                         },
                     );

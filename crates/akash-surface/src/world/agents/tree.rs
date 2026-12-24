@@ -312,11 +312,7 @@ fn standing(crew: Crew, run: &Run, near: bool) -> String {
     if let Some(line) = now(crew, run) {
         return line;
     }
-    if let Some(q) = run
-        .question
-        .as_ref()
-        .filter(|q| q.state == QuestionState::Open)
-    {
+    if let Some(q) = question::waiting(run) {
         return format!("“{}”", typeset(&q.sentence()));
     }
     if follow::settled(run) && run.state != RunState::Reported {
@@ -387,10 +383,7 @@ fn Member(
                 return Some(later.into());
             }
             if near.get()
-                && let Some(q) = run
-                    .question
-                    .as_ref()
-                    .filter(|q| q.state == QuestionState::Open)
+                && let Some(q) = question::waiting(run)
             {
                 return Some(format!("“{}”", typeset(&q.waiting.0)));
             }

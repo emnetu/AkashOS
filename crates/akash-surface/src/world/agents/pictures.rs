@@ -21,6 +21,7 @@ pub(super) fn pictured(run: &Run) -> Option<&RunQuestion> {
     let shown = match q.state {
         QuestionState::Open => run.state == RunState::NeedsYou,
         QuestionState::Answered { .. } => true,
+        QuestionState::Withdrawn { .. } => run.state == RunState::Stopped,
         _ => false,
     };
     (shown
@@ -299,7 +300,7 @@ fn button(
             data-choice=move || open().then_some(choice)
             data-picked=chosen
             aria-pressed=move || chosen().to_string()
-            title=effect
+            title=move || if open() { effect.clone() } else { None }
             disabled=move || !open() || busy()
             on:keydown=|event| if super::held_enter(&event) { event.prevent_default(); }
             on:click=press>
@@ -364,5 +365,14 @@ mod tests {
         next.question.as_mut().unwrap().outdated.push("view".into());
         assert!(!still(&next, &revision, 0, &id));
         assert_eq!(first([&next, &run].into_iter()).unwrap().0, &run);
+
+        run.state = RunState::Stopped;
+        run.question.as_mut().unwrap().state = QuestionState::Withdrawn {
+            at_ms: 12,
+            why: "You stopped the agent.".into(),
+            path: None,
+        };
+        assert_eq!(choices(&run).unwrap()[0].made_id, id);
+        assert!(!still(&run, &revision, 0, &id));
     }
 }
