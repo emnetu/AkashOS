@@ -33,6 +33,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
     let run = Run {
         run_id: RunId(name.to_lowercase()),
         name: name.into(),
+        part: None,
         project_id: None,
         project: "crossing".into(),
         task: format!("Paint the {name} boat."),
@@ -50,6 +51,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
         },
         state,
         cut_off: false,
+        refused: false,
         stuck: None,
         since_ms: last.at_ms,
         because: "It is so.".into(),
@@ -57,6 +59,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
         question: None,
         earlier: Vec::new(),
         saying: None,
+        summary: None,
         report: None,
         seen: false,
         last,

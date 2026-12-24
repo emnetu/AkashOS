@@ -230,12 +230,19 @@ fn changes(repository: &Repository) -> (String, Pace) {
 
 impl Services {
     pub fn agents(&self) -> Vec<Option<Standing>> {
+        if let Some(day) = self.runs.day() {
+            let places = day.world().places.into_iter();
+            return places.map(|place| Some(place.standing)).collect();
+        }
         let projects = self.live.catalog().projects.into_iter();
         let standing = |project: GrantedProject| self.runs.standing(&project.project_id);
         projects.map(standing).collect()
     }
 
     pub fn world(&self) -> Reply<World> {
+        if let Some(day) = self.runs.day() {
+            return Ok(day.world());
+        }
         let _alone = self.alone();
         let mut known: HashMap<PlaceId, Known> = self
             .fs
@@ -295,6 +302,10 @@ impl Services {
 
     pub fn place_at(&self, id: &PlaceId, spot: Spot) -> Reply<()> {
         within([spot.x, spot.y])?;
+        if let Some(day) = self.runs.day() {
+            let placed = day.place_at(id, spot).then_some(());
+            return placed.ok_or_else(Fault::missing);
+        }
         let _alone = self.alone();
         let mut place: Known = self
             .fs
@@ -308,7 +319,9 @@ impl Services {
     /// Takes a place whose folder isn't open out of the world. Its files are untouched.
     pub fn forget_place(&self, id: &PlaceId) -> Reply<()> {
         let _alone = self.alone();
-        if self.live.catalog().projects.iter().any(|p| p.place == *id) {
+        let open = self.live.catalog().projects;
+        // The day has no closed ones, and what is stored has nothing to do with it.
+        if self.runs.day().is_some() || open.iter().any(|p| p.place == *id) {
             return Err(Fault::new(
                 StatusCode::CONFLICT,
                 "This project is open, so its place stays.",
@@ -324,6 +337,10 @@ impl Services {
         within([view.x, view.y])?;
         if !(1e-4..=1e3).contains(&view.zoom) {
             return Err(nowhere());
+        }
+        if let Some(day) = self.runs.day() {
+            day.look_from(view);
+            return Ok(());
         }
         let bytes = serde_json::to_vec(&view).map_err(akash_fs::FsError::from)?;
         Ok(self.fs.set_record(WORLD, VIEW, &bytes)?)

@@ -1,3 +1,5 @@
+mod day;
+
 use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 use akash_proto::{
@@ -220,7 +222,7 @@ async fn three_agents_work_on_one_project_and_the_window_follows_them_all() {
     let here = standing(&app, &project).await;
     assert_eq!(
         here.line,
-        "1 practice run waits for your answer, 1 is finished and waits for your review."
+        "2 practice runs: 1 asks you something, 1 is finished and waits for your review."
     );
     let [question, review] = here.needs.as_slice() else {
         panic!("{here:?}")
