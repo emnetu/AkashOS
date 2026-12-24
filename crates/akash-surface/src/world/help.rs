@@ -37,7 +37,7 @@ pub fn turn(world: World) {
     let here = world.at.get_untracked().thing;
     match here.and_then(|key| world.thing(key)) {
         Some(thing) if thing.id.with_value(|id| id == PAGE) => world.close(thing),
-        _ => open(world),
+        _ => world.trail.during_draft(world, || open(world)),
     }
 }
 

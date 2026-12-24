@@ -87,6 +87,19 @@ impl Asking {
         field.is_some_and(|field| document().active_element().as_ref() == Some(field.as_ref()))
     }
 
+    /// A question already sent (including a miss) belongs to its answer.
+    pub(super) fn draft_field(&self) -> Option<web_sys::HtmlElement> {
+        if self.open.get_untracked()
+            && !self.soon.get_value()
+            && self.has_caret()
+            && self.text.get_untracked() != self.given.get_untracked()
+        {
+            self.field.get_untracked().map(Into::into)
+        } else {
+            None
+        }
+    }
+
     /// The projects somebody is asking for right now, if the words fit any.
     pub fn names(&self, world: World) -> Option<Vec<Key>> {
         if !self.open.get() {
@@ -221,7 +234,10 @@ impl Asking {
                 self.open.set(false);
             }
         }
-        world.trail.forget(Why::Asked);
+        // Keep the step back to the file or answer under an interrupted draft.
+        if !world.trail.paused() {
+            world.trail.forget(Why::Asked);
+        }
     }
 
     /// Somebody goes on although `Enter` still waits for what the service makes of the last
