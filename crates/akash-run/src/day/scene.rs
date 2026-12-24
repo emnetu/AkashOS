@@ -15,6 +15,7 @@ use actor::Actor;
 use super::{
     events::{Event, Step, What},
     pictures::{self, Version},
+    pulls::{Change, Pulls},
     story::Story,
 };
 use crate::question;
@@ -29,6 +30,7 @@ pub struct Scene {
     agents: Vec<Actor>,
     /// Every version, the oldest first.
     made: Vec<Made>,
+    pub pulls: Pulls,
     cursor: u64,
     /// The cursor when an agent was last removed.
     gone: u64,
@@ -42,6 +44,7 @@ impl Scene {
             story,
             agents: Vec::new(),
             made: Vec::new(),
+            pulls: Pulls::default(),
             cursor,
             gone: cursor,
         }
@@ -51,6 +54,15 @@ impl Scene {
         let at_ms = self.story.clock.real(event.at);
         if matches!(event.what, What::Begins) {
             return self.begins(&event.who, at_ms);
+        }
+        if let What::Pull { number, change } = &event.what {
+            if let Some(pull) = self.story.pull(*number) {
+                self.pulls.apply(pull, change, at_ms);
+            }
+            self.cursor += 1;
+            if !matches!(change, Change::SentBack { .. }) {
+                return;
+            }
         }
         let mut agents = self.agents.iter();
         let Some(place) = agents.position(|agent| agent.run.run_id == event.who) else {
@@ -66,6 +78,7 @@ impl Scene {
         let agent = &mut self.agents[place];
         agent.cursor = self.cursor;
         agent.apply(&event.what, at_ms, &self.story.clock);
+        self.pulls.may_come_back(&event.who, &event.what, at_ms);
     }
 
     /// These agents go, with everything they made.

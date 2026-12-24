@@ -5,6 +5,7 @@ pub mod steps;
 use akash_proto::{RunChange, RunId, RunReply, RunStepKind};
 
 use super::{
+    pulls::Change,
     story::{Story, Word},
     told::{Agent, Stands},
     when::{SECOND, Time},
@@ -87,6 +88,11 @@ pub enum What {
     Forgets {
         id: String,
     },
+    /// Something happens to a pull request that this agent made.
+    Pull {
+        number: u64,
+        change: Change,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -132,7 +138,7 @@ impl What {
             Self::Does(_) | Self::Shows(_) => 4,
             Self::Tells(_) => 5,
             Self::Asks | Self::Stuck { .. } | Self::Ends { .. } => 6,
-            // The files have no other kinds.
+            // Pull requests. The files have no other kinds.
             _ => 7,
         }
     }
@@ -252,6 +258,11 @@ impl Plan<'_> {
             && story.happens(&agent.id, at)
         {
             self.add(at, apart, &agent.id, What::Tells(agent.summary.clone()));
+        }
+        for (at, number, change) in story.pull_changes(&agent.id) {
+            if story.happens(&agent.id, at) {
+                self.add(at, apart, &agent.id, What::Pull { number, change });
+            }
         }
     }
 

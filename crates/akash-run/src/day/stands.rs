@@ -1,7 +1,7 @@
 //! How the projects of the day stand. The same code says it as for real runs; the day only
 //! knows better what helps.
 
-use akash_proto::{Deed, NeedFrom, Offer, ProjectId, RunAudience, Standing};
+use akash_proto::{Deed, NeedFrom, Offer, Pace, ProjectId, RunAudience, Standing};
 
 use super::{scene::Scene, told::Agent};
 use crate::standing;
@@ -10,7 +10,17 @@ impl Scene {
     pub fn standing(&self, project: &ProjectId) -> Option<Standing> {
         let mut runs = self.runs();
         runs.retain(|run| run.project_id.as_ref() == Some(project));
-        let mut standing = standing::standing(runs)?;
+        let pulls = self.pull_requests(project);
+        let Some(mut standing) = standing::standing(runs) else {
+            let mut needs = Vec::new();
+            pulls.add_needs(&mut needs);
+            return (!pulls.mine.is_empty()).then_some(Standing {
+                line: pulls.line,
+                since_ms: None,
+                pace: Pace::Quiet,
+                needs,
+            });
+        };
         for need in &mut standing.needs {
             let NeedFrom::Run { run } = &need.from else {
                 continue;
@@ -28,6 +38,7 @@ impl Scene {
                 need.offers.clear();
             }
         }
+        pulls.add_needs(&mut standing.needs);
         Some(standing)
     }
 

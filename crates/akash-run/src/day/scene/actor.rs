@@ -9,6 +9,7 @@ use crate::{
     day::{
         clock::Clock,
         events::{Step, What},
+        pulls::Change,
     },
     question::choice_of,
 };
@@ -148,6 +149,13 @@ impl Actor {
             }
             What::Seen => self.run.seen = true,
             What::Forgets { id } => self.messages.retain(|message| message.message_id.0 != *id),
+            What::Pull { number, change } => {
+                if let Change::SentBack { message, .. } = change {
+                    let mut messages = self.messages.iter_mut();
+                    let about = messages.find(|it| it.message_id.0 == *message);
+                    about.into_iter().for_each(|it| it.pull = Some(*number));
+                }
+            }
         }
     }
 

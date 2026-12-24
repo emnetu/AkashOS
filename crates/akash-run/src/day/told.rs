@@ -7,7 +7,7 @@ use akash_proto::RunId;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::{clock::Clock, when::Time};
+use super::{clock::Clock, pulls::Pull, when::Time};
 
 #[derive(Deserialize)]
 pub struct Told {
@@ -16,6 +16,7 @@ pub struct Told {
     pub pictures: Vec<Picture>,
     pub messages: Vec<Message>,
     pub moments: Vec<Return>,
+    pub pull_requests: Vec<Pull>,
 }
 
 /// A moment at which the person comes back, or only looks.
@@ -242,7 +243,7 @@ pub fn added(clock: &Clock) -> Added {
     read(include_str!("../../day/added.json"), clock)
 }
 
-fn read<T: DeserializeOwned>(file: &str, clock: &Clock) -> T {
+pub(super) fn read<T: DeserializeOwned>(file: &str, clock: &Clock) -> T {
     let read = serde_json::from_str(file).and_then(|mut file: Value| {
         clock.moves(&mut file);
         serde_json::from_value(file)
