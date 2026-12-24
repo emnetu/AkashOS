@@ -9,7 +9,7 @@ use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
 use web_sys::{DomRect, Element, HtmlElement, HtmlTextAreaElement, Node, Range};
 
 use super::{
-    layout::{FAR, NEAR},
+    layout::{FAR, NEAR, Room},
     state::World,
 };
 
@@ -77,10 +77,16 @@ impl Hand {
     /// The hand has gone this far, and what it moves with it.
     pub fn moves(self, dx: f64, dy: f64) {
         let Self { world, .. } = self;
-        let (screen, things, lines) = (world.view.screen(), world.there_is(), self.sees());
+        let (things, lines) = (world.there_is(), self.sees());
+        // What stays keeps clear of the edge of the window, as everything does.
+        let (screen, margin) = (world.view.screen(), world.room.with_untracked(Room::margin));
+        let clear = Size {
+            w: screen.w - 2.0 * margin.w,
+            h: screen.h - 2.0 * margin.h,
+        };
         world.view.nudge(|camera| {
-            let to = camera.as_far_as(camera.dragged(dx, dy), things, screen);
-            camera.as_far_as(to, lines, screen)
+            let to = camera.as_far_as(camera.dragged(dx, dy), things, clear);
+            camera.as_far_as(to, lines, clear)
         });
         if !self.is_near() {
             world.far.left_by_hand(world);
