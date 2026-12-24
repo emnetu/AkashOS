@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use akash_proto::{Item, ItemBody, ItemKind, Provenance, ViewSpec};
 
-use super::{numbers, pictures, proof, question::name, rows};
+use super::{events, numbers, pictures, proof, question::name, rows};
 use crate::canvas::{
     cards::{
         Around, TOLD,
@@ -208,11 +208,8 @@ pub fn facts(item: &Item, clock: Clock) -> Vec<(bool, String)> {
             )));
         }
         ItemBody::Event(event) => {
-            facts.push(plain(format!(
-                "{} to {}",
-                day(event.start_ms),
-                clock.exact(event.end_ms)
-            )));
+            facts.push(plain(events::date(event, clock)));
+
             facts.extend(event.place.as_deref().map(typeset).map(plain));
         }
         ItemBody::Note(_) => {
@@ -321,11 +318,11 @@ pub fn span(ms: u64) -> String {
     }
 }
 
-/// Short sentences stand large. A long one is set like text, so that it can be read.
+/// Answers beside each other speak in the same size. Only a very long sentence is set like
+/// text, so that it can be read.
 pub fn size(heading: &str) -> &'static str {
     match heading.chars().count() {
-        0..=64 => "title",
-        65..=130 => "large",
+        0..=130 => "large",
         _ => "sentence",
     }
 }

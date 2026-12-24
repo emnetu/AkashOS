@@ -16,14 +16,14 @@ use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
 use super::{
     answers, areas, flag,
-    focus::Why,
+    focus::{self, Why},
     icon::{Icon, Sign},
     keys::{self, Keys},
     memory,
     state::{Key, Place, World},
 };
 use found::{Found, PAGE};
-use meant::{Lines, Meant};
+use meant::{Lines, Meant, Understood};
 use sent::Sent;
 use words::Words;
 
@@ -48,7 +48,8 @@ pub struct Asking {
     last: StoredValue<String>,
     /// `Enter` came before there was anything to take.
     soon: StoredValue<bool>,
-    /// What was asked, until it stands in its answer.
+    /// The question that was put back into the field, to be asked differently.
+    given: RwSignal<String>,
     pub sent: Sent,
 }
 
@@ -66,12 +67,21 @@ impl Asking {
             sure: RwSignal::new(false),
             last: StoredValue::new(String::new()),
             soon: StoredValue::new(false),
+            given: RwSignal::new(String::new()),
             sent: Sent::new(),
         }
     }
 
+    /// Whether somebody is asking: they write, or they wait at the field with what they wrote.
+    /// Nothing else takes the caret then.
     pub fn is_open(&self) -> bool {
-        self.open.get_untracked()
+        let waits = || !self.text.with_untracked(String::is_empty) && self.has_caret();
+        self.open.get_untracked() || waits()
+    }
+
+    fn has_caret(&self) -> bool {
+        let field = self.field.get_untracked();
+        field.is_some_and(|field| document().active_element().as_ref() == Some(field.as_ref()))
     }
 
     /// The projects somebody is asking for right now, if the words fit any.
@@ -86,14 +96,29 @@ impl Asking {
     /// The caret is in the field when this returns, so the letter that led here goes into
     /// it.
     pub fn open(&self, world: World) {
-        // Whoever writes on begins something new.
-        if self.sent.waits.get_untracked() {
-            self.close();
-        }
-        if !self.is_open() {
-            world.trail.interrupt(world, Why::Asked);
+        self.sent.waits.set(false);
+        if !self.open.get_untracked() {
+            // The answer can have opened without getting the caret yet. Until it does,
+            // the last field (and before layout, the view) still belongs to the file
+            // or answer underneath. Esc goes into the new answer first.
+            if self.has_caret()
+                && let Some(key) = world.at.get_untracked().thing
+                && world.trail.is(Why::Opened(key))
+            {
+                world.trail.left(world, None);
+            } else {
+                world.trail.interrupt(world, Why::Asked);
+            }
             self.choose(0);
+            self.sent.missed.set(None);
             self.open.set(true);
+            let words = self.text.get_untracked();
+            // The question of an answer makes room before the letter comes.
+            self.put(&words);
+            // What was sent is a question and no draft until somebody changes it.
+            if self.sent.asked(&words) {
+                self.given.set(words);
+            }
         }
         world.trail.taken();
         if let Some(field) = self.field.get_untracked() {
@@ -106,58 +131,143 @@ impl Asking {
     /// The same from a key. Words that were left there are marked, so that writing takes
     /// their place.
     pub fn begin(&self, world: World) {
-        let goes_on = self.is_open();
+        let was_open = self.open.get_untracked();
         self.open(world);
-        if let Some(field) = self.field.get_untracked().filter(|_| !goes_on) {
+        if let Some(field) = self.field.get_untracked().filter(|_| !was_open) {
             field.select();
         }
     }
 
-    /// The same with what was last found and opened, so that the next row is one key away.
+    /// The same with the question that stands there, or else with what was last found and
+    /// opened, so that the next row is one key away.
     pub fn begin_again(&self, world: World) {
-        if !self.is_open() && self.text.with_untracked(String::is_empty) {
-            self.begin_with(world, &self.last.get_value());
-            if let Some(field) = self.field.get_untracked() {
-                field.select();
-            }
-        } else {
-            self.begin(world);
+        self.send_on(world);
+        if self.open.get_untracked() || !self.text.with_untracked(String::is_empty) {
+            return self.begin(world);
         }
+        if !self.change(world) {
+            self.begin_with(world, &self.last.get_value());
+        }
+        if let Some(field) = self.field.get_untracked() {
+            field.select();
+        }
+    }
+
+    /// Goes on with the words that stand there. Whether that is the question of an answer.
+    fn change(&self, world: World) -> bool {
+        let Some(words) = untrack(|| self.question(world)) else {
+            self.open(world);
+            return false;
+        };
+        self.begin_with(world, &words);
+        self.given.set(words);
+        true
     }
 
     /// The same with the beginning of a sentence, like "find ".
     pub fn begin_with(&self, world: World, text: &str) {
         self.open(world);
-        self.write(text.to_owned(), MemoryInput::Pasted);
+        self.write(world, text.to_owned(), MemoryInput::Pasted);
+        self.put(text);
+    }
+
+    fn put(&self, text: &str) {
         if let Some(field) = self.field.get_untracked() {
             field.set_value(text);
         }
     }
 
+    /// What stands in the field.
+    fn words(&self, world: World) -> String {
+        match self.text.get() {
+            text if text.is_empty() => self.question(world).unwrap_or_default(),
+            text => text,
+        }
+    }
+
     pub fn close(&self) {
         self.text.set(String::new());
+        self.given.set(String::new());
         self.source.set_value(MemoryInput::Typed);
         self.edit.set_value(memory::Edit::Unknown);
         self.open.set(false);
-        if self.sent.waits.get_untracked() {
-            self.sent.waits.set(false);
-            // Before the letter that may have led here goes into it.
-            if let Some(field) = self.field.get_untracked() {
-                field.set_value("");
+        self.sent.waits.set(false);
+        self.sent.missed.set(None);
+        self.sent.line.set_value(None);
+    }
+
+    /// Back to where the person was before they asked, or into what has opened since.
+    pub fn end(&self, world: World) {
+        self.close();
+        if !world.trail.back_to(world, Why::Asked)
+            && let Some(key) = world.at.get_untracked().thing
+            && let Some(thing) = world.thing(key)
+        {
+            focus::into(world, thing);
+        }
+    }
+
+    /// Someone went on with something else. The words wait until they come back, unless they
+    /// are a question that nobody has changed.
+    fn leave(&self, world: World) {
+        if self.open.get_untracked() {
+            if self.text.get_untracked() == self.given.get_untracked() {
+                self.close();
+            } else {
+                self.open.set(false);
+            }
+        }
+        world.trail.forget(Why::Asked);
+    }
+
+    /// Somebody goes on although `Enter` still waits for what the service makes of the last
+    /// letter. So what they asked goes out as this window alone understands it.
+    fn send_on(&self, world: World) {
+        if !self.soon.get_value() {
+            return;
+        }
+        self.soon.set_value(false);
+        let words = Words::new(&self.text.get_untracked());
+        let (first, rows) = untrack(|| {
+            let found = areas::found(world);
+            let rows = found.as_ref().is_some_and(|found| !found.rows.is_empty());
+            let lines = lines(world, found.as_ref(), Understood::default());
+            (lines.above.into_iter().next(), rows)
+        });
+        match first {
+            Some(offer) => self.take(world, offer),
+            None if rows => self.take_found(world, 0),
+            None => {
+                if let Some(question) = untrack(|| answers::offer(world, &words)) {
+                    self.take(world, question);
+                }
             }
         }
     }
 
-    /// Someone went on with something else. The words wait until they come back.
-    fn leave(&self, world: World) {
-        if self.is_open() {
-            self.open.set(false);
-            world.trail.forget(Why::Asked);
+    /// A key in the field after `Enter`, while nothing stands above it. A letter takes the
+    /// place of the words, like one that comes from outside. `Enter` sends them once more
+    /// where nothing answered, and any other key goes on with them.
+    fn goes_on(&self, world: World, event: &KeyboardEvent) {
+        match event.key().as_str() {
+            "Enter" => {
+                let again = !self.sent.waits.get_untracked() && !event.repeat();
+                if let Some(line) = self.sent.line.get_value().filter(|_| again) {
+                    self.take(world, line);
+                }
+            }
+            "Backspace" | "Delete" | "Home" | "End" | "ArrowLeft" | "ArrowRight" | "ArrowUp"
+            | "ArrowDown" => {
+                self.change(world);
+            }
+            _ if writes(event) => self.begin(world),
+            _ => {}
         }
     }
 
-    fn write(&self, text: String, source: MemoryInput) {
+    fn write(&self, world: World, text: String, source: MemoryInput) {
         self.choose(0);
+        self.sent.line.set_value(None);
         self.edit.set_value(memory::Edit::Unknown);
         self.source.set_value(if text.is_empty() {
             MemoryInput::Typed
@@ -165,6 +275,7 @@ impl Asking {
             source
         });
         self.text.set(text);
+        self.open(world);
     }
 
     fn transfer(&self) {
@@ -197,11 +308,13 @@ impl Asking {
             .filter(|field| field.value() == text)
             .map(|_| (text, self.source.get_value()));
         if matches!(offer.deed, Deed::Ask { .. } | Deed::AskProject { .. }) {
+            // The caret stays as well until the answer takes it. What is typed meanwhile must
+            // not end up in the text that somebody came from.
+            self.sent.line.set_value(Some(offer.clone()));
             self.send();
         } else {
-            self.close();
+            self.end(world);
         }
-        world.trail.back_to(world, Why::Asked);
         self.submitted.set_value(sent);
         world.run(offer.deed);
         self.submitted.set_value(None);
@@ -209,22 +322,28 @@ impl Asking {
 
     /// Opens everything that belongs to one of their things.
     fn take_related(&self, world: World, id: ItemId, title: &str) {
-        self.close();
-        world.trail.back_to(world, Why::Asked);
+        self.end(world);
         answers::related(world, id, title);
     }
 
     /// Opens a row that an area found, from where the person was before they asked.
     fn take_found(&self, world: World, row: usize) {
         self.last.set_value(self.text.get_untracked());
-        self.close();
-        world.trail.back_to(world, Why::Asked);
+        self.end(world);
         areas::open_found(world, row);
     }
 }
 
+/// Whether a key puts something into a text.
+fn writes(event: &KeyboardEvent) -> bool {
+    let key = event.key();
+    // Both together are the key that some keyboards need for a letter.
+    let command = event.ctrl_key() != event.alt_key() || event.meta_key();
+    matches!(key.as_str(), "Dead" | "Process") || key.chars().count() == 1 && !command
+}
+
 /// Every line that fits the words, but for the files that an area found.
-fn lines(world: World, found: Option<&Found>) -> Lines {
+fn lines(world: World, found: Option<&Found>, understood: Understood) -> Lines {
     let words = Words::new(&world.asking.text.get());
     let mut named = projects(world, &words);
     named.extend(areas::offers(world, &words));
@@ -232,7 +351,6 @@ fn lines(world: World, found: Option<&Found>) -> Lines {
     // Whoever says "find" isn't asking.
     let looks = found.is_some_and(|found| found.asks.is_some());
     let question = (!looks).then(|| answers::offer(world, &words)).flatten();
-    let understood = world.asking.meant.now(found);
     meant::ordered(&words, understood, named, question, found)
 }
 
@@ -319,7 +437,10 @@ pub fn Field() -> impl IntoView {
     });
     let lines = Memo::new(move |_| {
         if asking.open.get() {
-            found.with(|found| lines(world, found.as_ref()))
+            found.with(|found| {
+                let understood = asking.meant.now(found.as_ref());
+                lines(world, found.as_ref(), understood)
+            })
         } else {
             Lines::default()
         }
@@ -386,6 +507,12 @@ pub fn Field() -> impl IntoView {
         if event.is_composing() {
             return;
         }
+        if writes(&event) {
+            asking.send_on(world);
+        }
+        if !asking.open.get_untracked() {
+            return asking.goes_on(world, &event);
+        }
         let (count, at) = untrack(|| (count(), chosen.get()));
         let is = |name| keys::pressed(name, &event);
         let long = found.with_untracked(Option::is_some);
@@ -415,16 +542,26 @@ pub fn Field() -> impl IntoView {
         let next = event
             .related_target()
             .and_then(|next| next.dyn_into::<Element>().ok());
-        if next.is_some_and(|next| next.closest(".w-ask").ok().flatten().is_none()) {
+        let Some(next) = next else {
+            return;
+        };
+        let is_in = |part: &str| next.closest(part).ok().flatten().is_some();
+        if !is_in(".w-ask") {
             asking.leave(world);
+            // What can be pressed about it is still there to be pressed.
+            if !is_in(".w-said") {
+                asking.sent.missed.set(None);
+            }
         }
     };
     let asks = move || found.with(|found| found.as_ref()?.asks);
     let shows = move || count() > 0 || found.with(Option::is_some);
+    let words = Memo::new(move |_| asking.words(world));
     view! {
         <div
             class="w-ask"
-            data-open=move || asking.open.get() || asking.sent.waits.get()
+            data-open=move || asking.open.get()
+            data-holds=move || !words.with(String::is_empty)
             on:focusout=left
         >
             <div class="w-ask-more" hidden=move || !asking.open.get() || !shows()>
@@ -474,7 +611,12 @@ pub fn Field() -> impl IntoView {
                     }}
                 </div>
             </div>
-            <label class="w-ask-line" on:pointerdown=move |_| asking.open(world)>
+            <label
+                class="w-ask-line"
+                on:pointerdown=move |_| {
+                    asking.change(world);
+                }
+            >
                 <input
                     node_ref=asking.field
                     type="text"
@@ -489,15 +631,31 @@ pub fn Field() -> impl IntoView {
                         (count() > 0 && !waits.get()).then(|| format!("w-entry-{}", chosen.get()))
                     }
                     placeholder=move || {
-                        if asking.open.get() { "A project, or what to do" } else { "Type to ask" }
+                        if asking.open.get() {
+                            "A project, or what to do"
+                        } else {
+                            "Type to ask"
+                        }
                     }
                     autocomplete="off"
                     spellcheck="false"
                     maxlength=akash_cards::MAX_REQUEST
-                    prop:value=move || asking.text.get()
-                    on:focus=move |_| asking.open(world)
-                    on:paste=move |_| asking.transfer()
-                    on:drop=move |_| asking.transfer()
+                    prop:value=move || words.get()
+                    on:focus=move |_| {
+                        // Words that were just sent get it back with the window.
+                        if !asking.sent.rests() {
+                            asking.change(world);
+                        }
+                    }
+                    on:paste=move |_| {
+                        asking.send_on(world);
+                        asking.begin(world);
+                        asking.transfer();
+                    }
+                    on:drop=move |_| {
+                        asking.open(world);
+                        asking.transfer();
+                    }
                     on:beforeinput=move |event| {
                         let known = asking.text.get_untracked();
                         asking.edit.update_value(|edit| edit.before(&event, &known));
@@ -507,7 +665,7 @@ pub fn Field() -> impl IntoView {
                         let was = asking.source.get_value();
                         let old = asking.text.get_untracked();
                         let source = asking.edit.with_value(|edit| edit.after(&event, was, &old, &text));
-                        asking.write(text, source);
+                        asking.write(world, text, source);
                     }
                     on:keydown=press
                 />

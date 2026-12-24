@@ -22,8 +22,11 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
     let (body, inside) = (NodeRef::<html::Div>::new(), NodeRef::<html::Div>::new());
     let stand = move |height| {
         if thing.filled.get_untracked() {
+            let is_new = !thing.placed.get_untracked();
             world.stand(thing, height);
-            world.asking.answered(thing);
+            if is_new {
+                world.asking.answered(thing);
+            }
         }
     };
     if aside {
@@ -97,6 +100,7 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
             data-aside=aside
             data-placed=move || thing.placed.get()
             data-chosen=chosen
+            data-asks=move || world.asking.shows(world, thing)
             aria-label=move || thing.title.get()
             style=style
         >

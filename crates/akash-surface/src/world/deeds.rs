@@ -177,8 +177,8 @@ pub fn Offers(offers: Vec<Offer>) -> impl IntoView {
     }
 }
 
-/// What was just done. It stands beside the asking field and goes when something else is
-/// said.
+/// What was just done. It stands above the asking field and goes when something else is said.
+/// Whoever has just asked for something that isn't there reads about that first.
 #[component]
 pub fn Told() -> impl IntoView {
     let world = World::expect();
@@ -186,6 +186,7 @@ pub fn Told() -> impl IntoView {
         let press = move |_| {
             focus::go_on(world);
             world.said.set(None);
+            world.asking.goes_further();
             world.run(deed.clone());
         };
         view! {
@@ -217,7 +218,7 @@ pub fn Told() -> impl IntoView {
     };
     view! {
         <div class="w-said" role="status" data-testid="said">
-            {move || world.said.get().map(told)}
+            {move || world.asking.sent.missed.get().or_else(|| world.said.get()).map(told)}
         </div>
     }
 }

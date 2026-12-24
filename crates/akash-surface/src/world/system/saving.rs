@@ -300,7 +300,7 @@ impl Saving {
     /// What the service has since `change` took something back. Of the settings that is
     /// only the one it put back: any other may already be something else here.
     pub fn take_over(self, change: &PastChange, now: Option<HistoryVersion>) {
-        self.bin().follow(change, now.as_ref());
+        self.bin().follow(self.world, change, now.as_ref());
         if let HistoryTarget::Memory { .. } = &change.target {
             crate::world::memory::follow(self.world);
         }
