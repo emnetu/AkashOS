@@ -47,7 +47,7 @@ const AGENTS_DO: &str = "done doing finish finished finishing run running ran wo
     write written say said ask asked last";
 const AGENTS_NOW: &str =
     "doing running working wait waiting waits need needs busy idle ready blocked
-    stuck still";
+    stuck still status";
 const AGENTS_UNSEEN: &str =
     "cost costs much many best better good price expensive once limit allowed
     spend spent token tokens fast tests";
@@ -241,7 +241,8 @@ fn agents(said: &Said) -> Option<Question> {
         words: said.words[..tail.map_or(said.words.len(), |tail| at + tail)].to_vec(),
         day: said.day,
     };
-    if head.words.len() < 3 || !head.only(&[AGENT, AGENTS_DO, AGENTS_UNSEEN, MADE]) {
+    let status = head.has(AGENTS_NOW);
+    if head.words.len() < 3 && !status || !head.only(&[AGENT, AGENTS_DO, AGENTS_UNSEEN, MADE]) {
         return None;
     }
     if head.has(AGENTS_UNSEEN) {
@@ -249,7 +250,7 @@ fn agents(said: &Said) -> Option<Question> {
     }
     let was =
         head.has("did have has had was were happened finished failed changed news made built");
-    let now = head.day.is_none() && !was && head.has(AGENTS_NOW);
+    let now = head.day.is_none() && !was && status;
     Some(Question::Agents(
         (!now).then_some(head.day.unwrap_or(Day::Last)),
     ))
@@ -303,7 +304,16 @@ fn uses(request: &str, beside: Option<&Beside>) -> Option<Question> {
         "where do we call",
         "calls to",
     ];
-    const AFTER: &[&str] = &["used", "called", "referenced", "imported", "needed"];
+    const AFTER: &[&str] = &[
+        "used",
+        "called",
+        "referenced",
+        "imported",
+        "needed",
+        "defined",
+        "declared",
+        "implemented",
+    ];
     let request = request.trim().trim_end_matches(['?', '.', '!', ' ']);
     let lower = request.to_lowercase();
     let (at, phrase) = BEFORE

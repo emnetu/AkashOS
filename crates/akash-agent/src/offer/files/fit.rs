@@ -35,7 +35,7 @@ pub(super) fn written(word: &str) -> bool {
 }
 
 /// "CheckoutForm" is a checkout and a form.
-fn parts(name: &str) -> Vec<String> {
+pub(super) fn parts(name: &str) -> Vec<String> {
     let mut parts = vec![String::new()];
     let mut before = ' ';
     for c in name.chars() {
@@ -169,7 +169,9 @@ pub(super) fn fit(path: &str, words: &[Word]) -> Option<Fit> {
             let whole = rest.is_empty() || !word.text.contains('.') && rest.rfind('.') == Some(0);
             if rest.starts_with('/') {
                 fit.around += 1;
-            } else if !rest.contains('/') && (whole || word.open) {
+            } else if !rest.contains('/')
+                && (whole || word.open && !(word.text.contains('.') && rest.contains('.')))
+            {
                 heard.fill(true);
                 named = true;
                 fit.unsure += usize::from(!whole);
@@ -258,12 +260,15 @@ mod tests {
 
     #[test]
     fn a_file_is_found_by_its_name_or_by_words_of_it() {
+        let typed = words(&["settings.json".into()], true);
+        assert!(fit("settings.json.bak", &typed).is_none());
         for (said, wanted) in [
             ("readme", &["README.md", "docs/README.md"][..]),
             ("cargo toml", &["Cargo.toml"]),
             ("checkout.rs", &["src/checkout.rs", "tests/checkout.rs"]),
             ("checkout.r…", &["src/checkout.rs", "tests/checkout.rs"]),
             ("checkout.r", &[]),
+            ("checkout.rs.bak", &[]),
             ("checkout form", &["src/ui/CheckoutForm.tsx"]),
             ("checkoutform", &["src/ui/CheckoutForm.tsx"]),
             ("checkout summary", &["src/ui/checkout_summary.tsx"]),

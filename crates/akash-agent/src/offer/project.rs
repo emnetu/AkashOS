@@ -40,6 +40,9 @@ const FIRST: &str = "how what why where when which who whose is are was were doe
 /// Whether somebody wants to know something. "Can you order a pizza?" wants something done.
 fn asks(text: &str, words: &[String]) -> bool {
     let word = |at: usize| words.get(at).map_or("", String::as_str);
+    if word(0) == "do" && word(1) == "not" {
+        return false;
+    }
     if matches!(word(0), "can" | "could" | "would" | "will") && word(1) == "you" {
         let polite = if word(2) == "please" { 3 } else { 2 };
         return asks("", &words[polite.min(words.len())..]);
@@ -84,7 +87,11 @@ pub(crate) fn offers(
     told: &dyn Fn() -> Told,
     reader: Reader<'_>,
 ) -> Vec<Offer> {
-    asked(text, here, files, told, reader).unwrap_or_default()
+    let cached = std::cell::OnceCell::new();
+    let told = || cached.get_or_init(told).clone();
+    files::described(text, here, files, &told)
+        .or_else(|| asked(text, here, files, &told, reader))
+        .unwrap_or_default()
 }
 
 fn asked(
@@ -95,7 +102,7 @@ fn asked(
     reader: Reader<'_>,
 ) -> Option<Vec<Offer>> {
     let words = files::pieces(text);
-    if words.len() < 3 || !asks(text, &words) {
+    if words.len() < 3 || !asks(text, &words) || super::needs::about_runs(text, here) {
         return None;
     }
     let names = here.names();
@@ -155,7 +162,18 @@ fn asked(
     }
     let holds = |place: &&Place| {
         let files = place.project.as_ref().and_then(files);
-        files.is_some_and(|files| telling.iter().any(|word| files::holds(&files, word)))
+        files.is_some_and(|files| {
+            if written {
+                // A word like "login" in a different project doesn't
+                // outweigh the actual name of the file in the question.
+                telling
+                    .iter()
+                    .filter(|w| files::is_name(w))
+                    .all(|word| files::holds(&files, word))
+            } else {
+                telling.iter().any(|word| files::holds(&files, word))
+            }
+        })
     };
     let place = if named.is_some() {
         here.meant(named).into_iter().next()?
@@ -215,12 +233,17 @@ fn asked(
             .iter()
             .filter(|word| !where_(word) && !verbs.split_whitespace().any(|verb| verb == **word));
         let search = sought.min_by_key(rank).map(|word| {
+            let typed = text
+                .split_whitespace()
+                .map(|w| w.trim_matches(['"', '“', '”', '.', ',', '?', '!']))
+                .find(|w| w.eq_ignore_ascii_case(word))
+                .unwrap_or(word);
             offer(
-                format!("Find “{word}” in {}", called(place)),
+                format!("Find “{typed}” in {}", called(place)),
                 "Shows every line with this word, if there is one.",
                 Deed::Find {
                     project: Some(project),
-                    words: format!("find {word}"),
+                    words: format!("find {typed}"),
                 },
             )
         });

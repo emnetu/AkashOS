@@ -47,6 +47,10 @@ pick up where I left off => stopped last
 what was I doing this morning => stopped today
 
 ## agents
+running agents => agents now
+agent status => agents now
+blocked agents => agents now
+travel agents => nothing
 What did the agents do last night? => agents lastnight
 what are the agents doing => agents now
 what have the agents done today => agents today

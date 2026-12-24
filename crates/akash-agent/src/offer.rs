@@ -10,8 +10,10 @@
 
 mod files;
 mod kept;
+mod needs;
 mod project;
 mod said;
+mod search;
 mod task;
 
 use akash_proto::{
@@ -57,22 +59,36 @@ pub(crate) struct Past<'a> {
 
 /// What a request asks to be done. Empty when it doesn't.
 pub(crate) fn offers(text: &str, here: &Here, past: Past<'_>, files: Files<'_>) -> Vec<Offer> {
-    let file = || files::offers(text, here, files).unwrap_or_default();
-    // "Open theme.rs" is about no theme.
-    let written = files::written_in(text);
-    let mut found = if written { file() } else { vec![] };
-    if found.is_empty() {
-        found = settled(text, here, past);
-    }
-    if found.is_empty() && !written {
-        found = file();
-    }
+    // A written path beats a setting with the same name. Otherwise a
+    // complete command comes first, then a file, then a command in progress.
+    let file = || files::offers(text, here, files);
+    let mut found = if let Some(offers) = needs::offers(text, here) {
+        offers
+    } else if let Some(search) = search::search(text, here) {
+        search
+    } else if files::written_in(text) {
+        file().unwrap_or_else(|| settled(text, here, past, || None))
+    } else if here.place().is_some() {
+        settled(text, here, past, file)
+    } else {
+        let command = settled(text, here, past, || None);
+        if command.is_empty() {
+            file().unwrap_or_default()
+        } else {
+            command
+        }
+    };
     found.truncate(MOST_OFFERS);
     found
 }
 
 /// What AkashOS itself can do.
-fn settled(text: &str, here: &Here, past: Past<'_>) -> Vec<Offer> {
+fn settled(
+    text: &str,
+    here: &Here,
+    past: Past<'_>,
+    file: impl FnOnce() -> Option<Vec<Offer>>,
+) -> Vec<Offer> {
     let names = here.names();
     agent(text, here).unwrap_or_else(|| {
         let words = said::words(text);
@@ -93,8 +109,14 @@ fn settled(text: &str, here: &Here, past: Past<'_>) -> Vec<Offer> {
         let whole = read(&words);
         // The last word may still go on: "turn on da".
         let typing = text.ends_with(char::is_alphanumeric);
-        if !whole.is_empty() || !typing {
+        if !whole.is_empty() {
             return whole;
+        }
+        if let Some(file) = file() {
+            return file;
+        }
+        if !typing {
+            return vec![];
         }
         // "Make it dark p" is still about the same, until it can't be "please" any more.
         let Some((last, before)) = words.split_last() else {

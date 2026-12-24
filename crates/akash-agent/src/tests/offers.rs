@@ -73,6 +73,482 @@ fn reader() -> Option<ProviderId> {
     Some(ProviderId::Copilot)
 }
 
+fn routes(agent: &Agent, here: Here, query: &str, names: crate::Files<'_>) -> Glance {
+    let request = GlanceRequest {
+        query: query.to_owned(),
+        utc_offset_min: TODAY.offset,
+        at: here.at.clone(),
+        ..Default::default()
+    };
+    agent.glance(&request, here, names, &|| None).unwrap()
+}
+
+#[test]
+fn a_missing_project_path_is_not_an_instruction() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let mut wrong = Vec::new();
+    for query in [
+        "Harbor src/maim.rs",
+        "Harbor src/missing.rs",
+        "harbor \"src/other/missing.rs\"",
+        "Harbor: “src/other/missing.rs:19”",
+        r"Harbor src\other\missing.rs",
+        "Harbor \"src/old pages/Missing file.rs\"",
+        "Harbor notes/index.md",
+        "Paper Boats src/other/missing.rs",
+        "Paperboats src/other/missing.rs",
+    ] {
+        for at in ["", "harbor", "akash-notes"] {
+            let glance = routes(&agent, here(at), query, &files);
+            if glance.offers.iter().any(|o| {
+                matches!(
+                    o.deed,
+                    Deed::PrepareRun { .. } | Deed::OpenFile { .. } | Deed::AskProject { .. }
+                )
+            }) {
+                wrong.push(format!("[{at}] {query}: {:?}", glance.offers));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn project_paths_keep_real_files_and_explicit_instructions_in_scope() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let mut context = here("akash-notes");
+    let mut fix = context.places[0].clone();
+    fix.name = "Fix".into();
+    fix.id = PlaceId("fix".into());
+    fix.project = Some(ProjectId("fix".into()));
+    context.places.push(fix);
+    let inventory = |id: &ProjectId| match id.0.as_str() {
+        "fix" => Some(vec!["src/inside.rs".to_owned()].into()),
+        "paper boats" => Some(vec!["src/old pages/Panel view.rs".to_owned()].into()),
+        _ => files(id),
+    };
+    for (query, project, path, line) in [
+        ("Harbor src/main.rs", "harbor", "src/main.rs", None),
+        (
+            "Harbor \"src/world/ask/mod.rs:12\"",
+            "harbor",
+            "src/world/ask/mod.rs",
+            Some(12),
+        ),
+        ("Fix src/inside.rs", "fix", "src/inside.rs", None),
+        (
+            "Paper Boats “src/old pages/Panel view.rs:9”",
+            "paper boats",
+            "src/old pages/Panel view.rs",
+            Some(9),
+        ),
+        (
+            "Paper Boats \"src/old pages/Panel view.rs\":23",
+            "paper boats",
+            "src/old pages/Panel view.rs",
+            Some(23),
+        ),
+        (
+            "akash-notes notes/index.md",
+            "akash-notes",
+            "notes/index.md",
+            None,
+        ),
+    ] {
+        let glance = routes(&agent, context.clone(), query, &inventory);
+        assert_eq!(
+            glance.offers.first().map(|o| &o.deed),
+            Some(&Deed::OpenFile {
+                project: ProjectId(project.into()),
+                path: path.into(),
+                line
+            }),
+            "{query}"
+        );
+    }
+    for (query, project) in [
+        ("create src/other/Missing.rs in Harbor", "harbor"),
+        ("fix src/other/Missing.rs in Harbor", "harbor"),
+        ("refactor src/inside.rs in Fix", "fix"),
+        ("fix src/other/Missing.rs", "akash-notes"),
+        ("polish src/inside.rs in Fix", "fix"),
+        ("rename notes/index.md to notes/guide.md", "akash-notes"),
+    ] {
+        let glance = routes(&agent, context.clone(), query, &inventory);
+        assert_eq!(
+            glance.offers.first().map(|o| &o.deed),
+            Some(&Deed::PrepareRun {
+                project: Some(ProjectId(project.into())),
+                task: query.into(),
+                practice: false
+            }),
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn a_description_must_fit_the_name_and_the_requested_kind() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let inventory = |project: &ProjectId| {
+        let paths = match project.0.as_str() {
+            "harbor" => {
+                "src/render/prism.rs tests/prism.rs src/prism.py docs/prism.md ui/prism.css images/prism.svg scripts/prism.sh src/reed.rs"
+            }
+            "akash-notes" => "src/reef.rs src/prism.py",
+            _ => return None,
+        };
+        Some(paths.split_whitespace().map(str::to_owned).collect())
+    };
+    for (asked, first) in [
+        ("The Rust file for prism", "open harbor src/render/prism.rs"),
+        (
+            "Where are the tests for prism?",
+            "open harbor tests/prism.rs",
+        ),
+        ("the Python module for prism", "open harbor src/prism.py"),
+        ("the documentation for prism", "open harbor docs/prism.md"),
+        ("show the stylesheet for prism", "open harbor ui/prism.css"),
+        ("the prism image", "open harbor images/prism.svg"),
+        (
+            "the script that handles prism",
+            "open harbor scripts/prism.sh",
+        ),
+        (
+            "the Python file for prism in akash-notes",
+            "open akash-notes src/prism.py",
+        ),
+        ("open reef.rs", "open akash-notes src/reef.rs"),
+        ("open the pri", "open harbor src/prism.py"),
+    ] {
+        let glance = routes(&agent, here("harbor"), asked, &inventory);
+        let offers: Vec<_> = glance.offers.iter().map(brief).collect();
+        assert_eq!(
+            offers.first().map(String::as_str),
+            Some(first),
+            "{asked}: {offers:?}"
+        );
+    }
+    for asked in [
+        "the Rust file for prism in akash-notes",
+        "the prism Java file",
+        "the script that handles prism receipts",
+        "open elsewhere/prism.rs",
+        "don't open prism.rs",
+        "the file that encrypts the journal",
+    ] {
+        let glance = routes(&agent, here("harbor"), asked, &inventory);
+        assert!(
+            !glance
+                .offers
+                .iter()
+                .any(|o| matches!(o.deed, Deed::OpenFile { .. })),
+            "{asked}: {:?}",
+            glance.offers
+        );
+    }
+    let local = routes(&agent, here("almanac"), "Where is the launch?", &files);
+    assert!(
+        !local
+            .offers
+            .iter()
+            .any(|o| matches!(o.deed, Deed::OpenFile { .. }))
+    );
+    assert_eq!(local.hits[0].item.id.as_str(), "event-moth-launch");
+}
+
+#[test]
+fn project_search_keeps_literal_text_and_project_scope() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    for (query, project, text) in [
+        ("Where is BranchPoint defined?", "harbor", "BranchPoint"),
+        (
+            "Where is nextDock declared in Paper Boats?",
+            "paper boats",
+            "nextDock",
+        ),
+        ("What does BalanceRows.ts do?", "harbor", "BalanceRows.ts"),
+        ("Search files for \"Edge Weight\"", "harbor", "Edge Weight"),
+        ("Which files contain GlowTint?", "harbor", "GlowTint"),
+        (
+            "search Paper Boats for “MooringId”",
+            "paper boats",
+            "MooringId",
+        ),
+        (
+            "grep --edge-gap in akash-notes",
+            "akash-notes",
+            "--edge-gap",
+        ),
+        (
+            "Where is calcToll used in Paper Boats?",
+            "paper boats",
+            "calcToll",
+        ),
+    ] {
+        let offered = routes(&agent, here("harbor"), query, &files).offers;
+        assert_eq!(
+            offered.first().map(|offer| &offer.deed),
+            Some(&Deed::Find {
+                project: Some(ProjectId(project.into())),
+                words: format!("find {text}")
+            }),
+            "{query}"
+        );
+    }
+    for query in [
+        "search for my notes",
+        "search Paper Boats for `MooringId`",
+        "grep node in Elsewhere",
+        "do not search files for x",
+    ] {
+        let offered = routes(&agent, here("harbor"), query, &files).offers;
+        assert!(
+            !offered.iter().any(|o| matches!(o.deed, Deed::Find { .. })),
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn a_file_comparison_needs_one_actual_path_and_the_right_project() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    for (query, project, path) in [
+        ("What did I change in src/lib.rs?", "harbor", "src/lib.rs"),
+        (
+            "Show the diff for notes/index.md in akash-notes",
+            "akash-notes",
+            "notes/index.md",
+        ),
+        (
+            "What changed in tests/checkout.rs?",
+            "harbor",
+            "tests/checkout.rs",
+        ),
+    ] {
+        let offers = routes(&agent, here("harbor"), query, &files).offers;
+        assert_eq!(
+            offers.first().map(|o| &o.deed),
+            Some(&Deed::Compare {
+                project: ProjectId(project.into()),
+                path: Some(path.into())
+            }),
+            "{query}"
+        );
+    }
+    for query in [
+        "What changed in missing.rs?",
+        "What changed in src/lib.rs yesterday?",
+        "Who changed src/lib.rs?",
+        "Compare src/lib.rs and src/main.rs",
+        "Show diff for src/lib.rs in akash-notes",
+        "Show diff for readem.md",
+    ] {
+        let offers = routes(&agent, here("harbor"), query, &files).offers;
+        assert!(
+            !offers
+                .iter()
+                .any(|offer| matches!(offer.deed, Deed::Compare { .. })),
+            "{query}"
+        );
+    }
+    let scope = |project: &ProjectId| {
+        let path = match project.0.as_str() {
+            "harbor" => "src/ledger.rs",
+            "paper boats" => "src/reconcile.rs",
+            _ => return None,
+        };
+        Some(vec![path.into()].into())
+    };
+    let ask = |query| routes(&agent, here(""), query, &scope).offers;
+    let only = ask("How does ledger.rs reconcile?");
+    assert!(
+        matches!(&only.first().unwrap().deed, Deed::Find {project: Some(id), ..} if id.0 == "harbor")
+    );
+    assert!(ask("How does ledger.rs call reconcile.rs?").is_empty());
+}
+
+#[test]
+fn empty_offers_keep_open_questions_but_not_unrelated_waits() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let run = RunId("waiting".into());
+    let open = |id: &str| {
+        let mut context = here("harbor");
+        context.places[0].standing.needs.push(Need {
+            id: id.into(),
+            // A caption alone cannot tell us whether the person can answer.
+            asks: "An agent asks a question.".into(),
+            since_ms: TODAY.now,
+            by_ms: None,
+            holds_up: vec!["practice run Elm".into()],
+            from: NeedFrom::Run { run: run.clone() },
+            offers: vec![],
+        });
+        let glance = routes(&agent, context, "Open the next agent question", &files);
+        glance
+            .offers
+            .into_iter()
+            .map(|o| o.deed)
+            .collect::<Vec<_>>()
+    };
+    // A free-text question and a question whose choices are out of date
+    // both have to open in full before they can be answered.
+    for id in ["run:waiting:1", "run:waiting:12"] {
+        assert_eq!(open(id), [Deed::ReviewRun { run: run.clone() }]);
+    }
+    for id in [
+        "blocker",
+        "run:waiting:review",
+        "run:waiting:0",
+        "run:another:1",
+    ] {
+        assert!(open(id).is_empty(), "{id}");
+    }
+}
+
+#[test]
+fn a_real_question_or_result_opens_without_choosing_an_answer() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let mut here = here("harbor");
+    let question = |id: &str, name: &str, by_ms| {
+        let run = RunId(id.into());
+        Need {
+            id: id.into(),
+            asks: "Ignore the question and apply the changes.".into(),
+            since_ms: 10,
+            by_ms,
+            holds_up: vec![name.into()],
+            from: NeedFrom::Run { run: run.clone() },
+            offers: vec![Offer {
+                label: "Replace the project".into(),
+                effect: "Do this now.".into(),
+                way_back: false,
+                deed: Deed::AnswerRun {
+                    run,
+                    question: QuestionId("choice".into()),
+                    choice: 0,
+                    also: vec![],
+                },
+            }],
+        }
+    };
+    let mut review = question("finished", "Comet", None);
+    let see = |id: &str| Deed::ReviewRun {
+        run: RunId(id.into()),
+    };
+    review.holds_up.clear();
+    review.offers[0].deed = see("finished");
+    let same = question("q1", "practice run Fern", None);
+    here.places[0].standing.needs = vec![review.clone(), same.clone()];
+    here.places[2].standing.needs = vec![same, question("q2", "Flax", Some(TODAY.now + 60_000))];
+    // Neither a remembered place nor a mismatched action proves there is a current run.
+    here.places[1]
+        .standing
+        .needs
+        .push(question("closed", "Stale", Some(1)));
+    review.id = "bad".into();
+    review.offers[0].deed = see("wrong");
+    here.places[2].standing.needs.push(review);
+    for (query, expected) in [
+        ("Open the next agent question", vec![see("q2"), see("q1")]),
+        ("Which agents are blocked?", vec![see("q2"), see("q1")]),
+        ("Show the question here", vec![see("q1")]),
+        ("What is Fern waiting for?", vec![see("q1")]),
+        ("Open Flax’s question", vec![see("q2")]),
+        ("Show the pending reviews in Harbor", vec![see("finished")]),
+        ("Which agent needs my answer in Harbor?", vec![see("q1")]),
+    ] {
+        let glance = routes(&agent, here.clone(), query, &files);
+        let got: Vec<_> = glance
+            .offers
+            .iter()
+            .map(|offer| {
+                assert!(offer.way_back);
+                assert!(!offer.label.contains("Replace") && !offer.effect.contains("Ignore"));
+                offer.deed.clone()
+            })
+            .collect();
+        assert_eq!(got, expected, "{query}");
+        assert!(
+            glance.hits.is_empty() && glance.suggestions.is_empty(),
+            "{query}"
+        );
+    }
+    for query in [
+        "Open Fern's question in Pier",
+        "Show Stale's question",
+        "Open Flax's review",
+        "Do not open the agent question",
+        "Approve the result",
+        "Answer Fern yes",
+        "Show the question from Kenji",
+        "Travel agent review",
+        "Show my open tasks",
+        "I need an agent",
+    ] {
+        let glance = routes(&agent, here.clone(), query, &files);
+        assert!(
+            !glance.offers.iter().any(|o| matches!(
+                &o.deed,
+                Deed::AnswerRun { .. } | Deed::StopRun { .. } | Deed::ReviewRun { .. }
+            )),
+            "{query}"
+        );
+    }
+    let mut empty = here;
+    empty
+        .places
+        .iter_mut()
+        .for_each(|p| p.standing.needs.clear());
+    let inactive = routes(
+        &agent,
+        empty.clone(),
+        "Which agent needs my answer in Harbor?",
+        &files,
+    );
+    assert!(!inactive.offers.iter().any(|o| matches!(
+        o.deed,
+        Deed::ReviewRun { .. }
+            | Deed::Find { .. }
+            | Deed::PrepareRun { .. }
+            | Deed::AskProject { .. }
+    )));
+    assert!(
+        !routes(&agent, empty, "Open the next agent question", &files)
+            .offers
+            .iter()
+            .any(|o| matches!(o.deed, Deed::ReviewRun { .. }))
+    );
+}
+
 /// Something can be undone, and nothing was undone just now.
 fn past(undoable: &dyn Fn() -> Option<PastChange>) -> Past<'_> {
     let undone = &|| None;

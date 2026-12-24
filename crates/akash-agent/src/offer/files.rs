@@ -3,7 +3,10 @@
 //! "Open the checkout test" means a file only if there is one whose path explains every one of
 //! these words. So nothing here has to know what else people open.
 
+mod description;
 mod fit;
+
+pub(super) use description::described;
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -31,10 +34,14 @@ struct Asked {
     file: bool,
     folder: bool,
     verb: Option<Verb>,
+    kinds: Vec<description::Kind>,
+    compare: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Verb {
+    /// A name typed on its own inside a project.
+    Bare,
     /// Then a name is enough.
     Open,
     /// Then the name of a file is enough: "go to work" is no way into a folder.
@@ -50,9 +57,16 @@ struct Found<'a> {
     place: &'a Place,
     project: ProjectId,
     folder: bool,
+    test: bool,
+    kind_in_path: bool,
 }
 
 pub(super) fn offers(text: &str, here: &Here, files: Files<'_>) -> Option<Vec<Offer>> {
+    if written_in(text)
+        && let Some(diff) = comparison(text, here)
+    {
+        return matching(diff, false, here, files);
+    }
     whole(text, here, files).or_else(|| {
         // "Open lib.rs ag" is still about the same, until it can't be "again" any more.
         let (before, last) = text.rsplit_once(' ')?;
@@ -61,9 +75,52 @@ pub(super) fn offers(text: &str, here: &Here, files: Files<'_>) -> Option<Vec<Of
     })
 }
 
-fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>> {
+/// A saved file against the last commit. Dates, authors, branches and
+/// comparing two named files all ask for something else.
+fn comparison(text: &str, here: &Here) -> Option<Asked> {
+    let pieces = pieces(text);
+    let words = said::read(&pieces, &here.names());
+    let mut place = None;
+    let mut name = None;
+    let mut difference = false;
+    let mut what = false;
+    for word in words {
+        if let Some(at) = word.place {
+            if place.replace(at).is_some() {
+                return None;
+            }
+        } else if written(&word.text) && word.text.contains(['/', '.']) {
+            if name.replace(word.text).is_some() {
+                return None;
+            }
+        } else {
+            match word.text.as_str() {
+                "what" => what = true,
+                "diff" | "differences" | "changes" | "edits" => difference = true,
+                "changed" | "change" if what => difference = true,
+                "please" | "show" | "see" | "compare" | "the" | "file" | "for" | "in" | "to"
+                | "of" | "my" | "me" | "i" | "did" | "has" | "is" | "local" => {}
+                _ => return None,
+            }
+        }
+    }
+    let name = name?;
+    difference.then(|| Asked {
+        name: vec![name],
+        file: true,
+        place,
+        compare: true,
+        ..Asked::default()
+    })
+}
+
+fn whole(text: &str, here: &Here, files: Files<'_>) -> Option<Vec<Offer>> {
     let asked = asked(text, here)?;
     let open = text.ends_with(|c: char| c.is_alphanumeric() || ".-_".contains(c));
+    matching(asked, open, here, files)
+}
+
+fn matching<'a>(asked: Asked, open: bool, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>> {
     let near = if asked.place.is_some() || here.place().is_some() {
         here.meant(asked.place)
     } else {
@@ -72,6 +129,7 @@ fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>>
     if asked.place.is_some() && near.iter().all(|place| place.project.is_none()) {
         return Some(near.into_iter().map(go_to).collect());
     }
+    let written_name = asked.name.iter().any(|n| written(n));
     let look = |places: Vec<&'a Place>| {
         let mut found: Vec<Found> = vec![];
         for place in places {
@@ -83,6 +141,8 @@ fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>>
             };
             let fits = looked(&asked, open, &files).into_iter();
             found.extend(fits.map(|(fit, path, folder)| Found {
+                test: !folder && !written_name && description::Kind::Test.matches(&path),
+                kind_in_path: asked.kinds.iter().any(|kind| kind.folder_supports(&path)),
                 fit,
                 path,
                 place,
@@ -93,18 +153,33 @@ fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>>
         found
     };
     let mut found = look(near);
-    if found.is_empty() && asked.place.is_none() {
-        // It isn't here, so it can only be somewhere else.
+    if here.place().is_some()
+        && asked.place.is_none()
+        && (found.is_empty() || written_name && found.iter().all(|f| f.fit.unsure > 0))
+    {
+        // An exact filename elsewhere beats a completion or a spelling
+        // correction here. Never leave an explicitly named project.
         let others = here.places.iter();
-        found = look(
+        let elsewhere = look(
             others
                 .filter(|place| here.at.as_ref() != Some(&place.id))
                 .collect(),
         );
+        if found.is_empty() || elsewhere.iter().any(|f| f.fit.unsure == 0) {
+            found = elsewhere;
+        }
     }
     found.sort_by(|a, b| {
-        let folder = |it: &Found| (it.fit, it.folder);
-        let first = folder(a).cmp(&folder(b));
+        let rank = |it: &Found| {
+            (
+                it.fit,
+                !it.kind_in_path,
+                it.test && asked.verb == Some(Verb::Bare),
+                it.folder,
+                it.test,
+            )
+        };
+        let first = rank(a).cmp(&rank(b));
         first.then_with(|| order(&(a.fit, &a.path), &(b.fit, &b.path)))
     });
     let best = found.first()?.fit;
@@ -113,18 +188,19 @@ fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>>
     let (project, place, folder) = (first.project.clone(), first.place, first.folder);
     let all = found.iter().filter(|it| it.project == project).count();
     // Several files are called "mod.rs". The likeliest come first, and then a way to all.
-    let more = (all > MOST_OFFERS && !folder).then(|| {
-        let name = asked.name.join(" ");
-        let label = format!("Show all {all} files that fit “{name}”");
-        offer(
-            label,
-            called(place),
-            Deed::Find {
-                project: Some(project),
-                words: format!("file {name}"),
-            },
-        )
-    });
+    let more =
+        (all > MOST_OFFERS && !folder && !asked.compare && asked.kinds.is_empty()).then(|| {
+            let name = asked.name.join(" ");
+            let label = format!("Show all {all} files that fit “{name}”");
+            offer(
+                label,
+                called(place),
+                Deed::Find {
+                    project: Some(project),
+                    words: format!("file {name}"),
+                },
+            )
+        });
     let most = MOST_OFFERS - usize::from(more.is_some());
     let elsewhere = |place: &Place| here.at.as_ref() != Some(&place.id);
     found.truncate(most);
@@ -139,6 +215,16 @@ fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>>
         let name = apart(&it.path, others);
         let place = elsewhere(it.place).then(|| format!(" in {}", called(it.place)));
         let place = place.unwrap_or_default();
+        if asked.compare {
+            return offer(
+                format!("Compare changes in {name}{place}"),
+                "Compares the saved file with the last commit.",
+                Deed::Compare {
+                    project: it.project.clone(),
+                    path: Some(it.path.clone()),
+                },
+            );
+        }
         if it.folder {
             let words = format!("file {}/", it.path);
             let project = Some(it.project.clone());
@@ -151,14 +237,16 @@ fn whole<'a>(text: &str, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>>
         let line = asked
             .line
             .map_or(String::new(), |line| format!(" at line {line}"));
-        let above = if above.is_empty() {
-            "At the top of the project."
+        let effect = if it.fit.unsure > 0 {
+            format!("Closest name to “{}”.", asked.name.join(" "))
+        } else if above.is_empty() {
+            "At the top of the project.".into()
         } else {
-            above
+            above.to_owned()
         };
         offer(
             format!("Open {name}{line}{place}"),
-            above,
+            effect,
             Deed::OpenFile {
                 project: it.project.clone(),
                 path: it.path.clone(),
@@ -194,12 +282,36 @@ fn piece(text: &str) -> (String, Option<u32>) {
     } else {
         text
     };
+    let name = name.trim_end_matches(['"', '”', '\'', '’']);
     (name.replace('\\', "/").to_lowercase(), line)
+}
+
+/// Keep a quoted path with spaces together, including a line number
+/// immediately after the closing quote. Leave unfinished input usable.
+fn path_pieces(mut text: &str) -> impl Iterator<Item = (String, Option<u32>)> + '_ {
+    std::iter::from_fn(move || {
+        text = text.trim_start();
+        let first = text.chars().next()?;
+        let close = match first {
+            '"' | '\'' => Some(first),
+            '“' => Some('”'),
+            '‘' => Some('’'),
+            _ => None,
+        };
+        let after = close
+            .and_then(|end| text[first.len_utf8()..].split_once(end))
+            .filter(|(inside, _)| written(inside))
+            .map_or(text, |(_, rest)| rest);
+        let end = text.len() - after.len() + after.find(char::is_whitespace).unwrap_or(after.len());
+        let (word, rest) = text.split_at(end);
+        text = rest;
+        Some(piece(word))
+    })
 }
 
 /// Whether there is a name in it that was written like one.
 pub(super) fn written_in(text: &str) -> bool {
-    text.split_whitespace().any(|it| written(&piece(it).0))
+    path_pieces(text).any(|(name, _)| written(&name))
 }
 
 /// Whether this word was written like a name.
@@ -209,7 +321,7 @@ pub(crate) fn is_name(word: &str) -> bool {
 
 /// The words, where a name that was written like one stays whole.
 pub(super) fn pieces(text: &str) -> Vec<String> {
-    let pieces = text.split_whitespace().map(|it| piece(it).0);
+    let pieces = path_pieces(text).map(|(name, _)| name);
     let words = pieces.flat_map(|name| {
         if written(&name) {
             vec![name]
@@ -248,7 +360,7 @@ fn asked(text: &str, here: &Here) -> Option<Asked> {
         ..Asked::default()
     };
     let mut said = vec![];
-    for (name, line) in text.split_whitespace().map(piece) {
+    for (name, line) in path_pieces(text) {
         if written(&name) {
             asked.line = asked.line.or(line);
             said.push(name);
@@ -323,7 +435,7 @@ fn asked(text: &str, here: &Here) -> Option<Asked> {
     let within = asked.folder && said.iter().any(|word| word == "in" || word == "inside");
     let asks = asks && first != "where" && !(within && matches!(first, "what" | "which"));
     let meant = match asked.verb {
-        Some(Verb::Open | Verb::Go) => true,
+        Some(Verb::Open | Verb::Go | Verb::Bare) => true,
         // Two words that both belong to one file are hardly about anything else.
         Some(Verb::Show) => told || marked || asked.name.len() > 1,
         None => told || marked && asked.name.len() == 1,
@@ -339,12 +451,20 @@ fn looked(asked: &Asked, open: bool, files: &[String]) -> Vec<(Fit, String, bool
     let look = |words: &[Word]| {
         let mut found = vec![];
         if !asked.folder {
-            let fits = files
-                .iter()
-                .filter_map(|path| Some((fit(path, words)?, path.clone(), false)));
+            let fits = files.iter().filter_map(|path| {
+                let score = fit(path, words)?;
+                asked
+                    .kinds
+                    .iter()
+                    .all(|kind| kind.matches(path))
+                    .then(|| (score, path.clone(), false))
+            });
             found.extend(fits.filter(|(fit, ..)| enough(fit)));
         }
-        if !asked.file && (marked || asked.verb == Some(Verb::Open)) && asked.line.is_none() {
+        if !asked.file
+            && (marked || matches!(asked.verb, Some(Verb::Open | Verb::Bare)))
+            && asked.line.is_none()
+        {
             let mut folders = HashSet::new();
             let mut before = "";
             for path in files {
@@ -362,8 +482,27 @@ fn looked(asked: &Asked, open: bool, files: &[String]) -> Vec<(Fit, String, bool
         found
     };
     let found = look(&fit::words(&asked.name, open));
-    if !found.is_empty() || files.len() > MOST_WITH_SLIPS {
+    if asked.compare
+        || !found.is_empty()
+        || files.len() > MOST_WITH_SLIPS
+        || asked.name.iter().any(|word| word.contains('/'))
+    {
         return found;
     }
-    fit::corrected(&asked.name, files).map_or(found, |words| look(&words))
+    let Some(words) = fit::corrected(&asked.name, files) else {
+        return found;
+    };
+    let mut matches = look(&words);
+    // Correct a misspelt basename without turning a source file into a
+    // backup or another file whose name only includes the extension.
+    if let Some((_, extension)) = asked.name.iter().find_map(|name| name.rsplit_once('.')) {
+        matches.retain(|(_, path, _)| {
+            path.rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(extension))
+        });
+    }
+    for (fit, ..) in &mut matches {
+        fit.unsure += 1;
+    }
+    matches
 }
