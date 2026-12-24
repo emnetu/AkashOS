@@ -1,14 +1,12 @@
-//! Check quantities against the hydrated cards, not every search candidate.
+//! Check each sentence against just the items it names, not every search candidate.
 //! This checks support for a value, not the meaning of the surrounding prose.
 
 use std::collections::{HashMap, HashSet};
 
-use akash_cards::{Fault, check_view, library};
 use akash_figures::{Reading, Window};
-use akash_proto::{CardKind, DrillTarget, Importance, ItemBody, ItemKind, Metric, Unit, ViewSpec};
+use akash_proto::{Card, Importance, Item, ItemBody, ItemKind, Metric, Unit};
 use chrono::{DateTime, Datelike, Timelike};
 use serde_json::Value;
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::prompt;
 use crate::{gather::Selection, intent::Day};
@@ -109,7 +107,7 @@ impl Facts {
         self.0.extend(claims(text).filter_map(|(_, value)| value));
     }
 
-    fn shown(view: &ViewSpec, selection: &Selection, input: &Value) -> Self {
+    fn named(items: &[&Item], selection: &Selection, input: &Value, cards: &[Card]) -> Self {
         let mut facts = Self::default();
         if let Some(request) = input["request"].as_str() {
             facts.prose(request);
@@ -118,70 +116,63 @@ impl Facts {
         let mut counts = HashMap::new();
         let (mut unread, mut replies, mut important) = (0, 0, 0);
         let (mut done, mut overdue, mut due) = (0, 0, 0);
-        let mut total = 0;
-        for card in &view.cards {
-            if !card.items.is_empty() {
-                facts.number(card.items.len() as f64, "");
-            }
-            for item in &card.items {
-                if let Some(row) = input["items"]
-                    .as_array()
-                    .and_then(|items| items.iter().find(|row| row["id"] == item.id.as_str()))
+        for item in items {
+            if let Some(row) = input["items"]
+                .as_array()
+                .and_then(|items| items.iter().find(|row| row["id"] == item.id.as_str()))
+            {
+                let descriptions = row["facts"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|f| f.values());
+                for value in [&row["title"], &row["extract"]]
+                    .into_iter()
+                    .chain(descriptions)
                 {
-                    let descriptions = row["facts"]
-                        .as_object()
-                        .into_iter()
-                        .flat_map(|f| f.values());
-                    for value in [&row["title"], &row["extract"]]
-                        .into_iter()
-                        .chain(descriptions)
-                    {
-                        if let Some(text) = value.as_str() {
-                            facts.prose(text);
-                        }
+                    if let Some(text) = value.as_str() {
+                        facts.prose(text);
                     }
                 }
-                total += 1;
-                *counts.entry(item.kind()).or_insert(0) += 1;
-                facts.timestamp(day, item.created_ms);
-                facts.timestamp(day, item.updated_ms);
-                match &item.body {
-                    ItemBody::Email(m) => {
-                        unread += i32::from(m.unread);
-                        replies += i32::from(m.needs_reply);
-                        important += i32::from(m.importance == Importance::High);
-                        facts.timestamp(day, m.sent_ms);
-                    }
-                    ItemBody::Event(e) => {
-                        facts.timestamp(day, e.start_ms);
-                        facts.timestamp(day, e.end_ms);
-                    }
-                    ItemBody::Todo(t) => {
-                        done += i32::from(t.done);
-                        if let Some(ms) = t.due_ms {
-                            facts.timestamp(day, ms);
-                            overdue += i32::from(!t.done && day.distance(ms) < 0);
-                            due += i32::from(!t.done && day.distance(ms) == 0);
-                        }
-                    }
-                    ItemBody::Metric(m) => {
-                        facts.metric(m, day, Window::of(card, prompt::now(day)));
-                    }
-                    ItemBody::Media(m) => {
-                        facts.number(m.width.into(), "");
-                        facts.number(m.height.into(), "");
-                    }
-                    ItemBody::File(f) => {
-                        facts.number(f.size_bytes as f64, "");
-                        if let Some(pages) = f.pages {
-                            facts.number(pages.into(), "");
-                        }
-                    }
-                    ItemBody::Note(_) => {}
+            }
+            *counts.entry(item.kind()).or_insert(0) += 1;
+            facts.timestamp(day, item.created_ms);
+            facts.timestamp(day, item.updated_ms);
+            match &item.body {
+                ItemBody::Email(m) => {
+                    unread += i32::from(m.unread);
+                    replies += i32::from(m.needs_reply);
+                    important += i32::from(m.importance == Importance::High);
+                    facts.timestamp(day, m.sent_ms);
                 }
+                ItemBody::Event(e) => {
+                    facts.timestamp(day, e.start_ms);
+                    facts.timestamp(day, e.end_ms);
+                }
+                ItemBody::Todo(t) => {
+                    done += i32::from(t.done);
+                    if let Some(ms) = t.due_ms {
+                        facts.timestamp(day, ms);
+                        overdue += i32::from(!t.done && day.distance(ms) < 0);
+                        due += i32::from(!t.done && day.distance(ms) == 0);
+                    }
+                }
+                ItemBody::Metric(m) => {
+                    facts.metric(m, day, prompt::period(item, cards, selection));
+                }
+                ItemBody::Media(m) => {
+                    facts.number(m.width.into(), "");
+                    facts.number(m.height.into(), "");
+                }
+                ItemBody::File(f) => {
+                    facts.number(f.size_bytes as f64, "");
+                    if let Some(pages) = f.pages {
+                        facts.number(pages.into(), "");
+                    }
+                }
+                ItemBody::Note(_) => {}
             }
         }
-        facts.number(f64::from(total), "");
+        facts.number(items.len() as f64, "");
         if counts.contains_key(&ItemKind::Email) {
             for count in [unread, replies, important] {
                 facts.number(f64::from(count), "");
@@ -199,71 +190,17 @@ impl Facts {
     }
 }
 
-pub(super) fn check(
-    mut view: ViewSpec,
+pub(super) fn supported(
+    sentence: &str,
+    items: &[&Item],
     selection: &Selection,
     input: &Value,
-    last_attempt: bool,
-) -> Result<ViewSpec, Vec<Fault>> {
-    let facts = Facts::shown(&view, selection, input);
-    let mut faults = Vec::new();
-    let mut clean = |at: &str, text: &str| {
-        let mut kept = String::new();
-        for sentence in text.split_sentence_bounds() {
-            if let Some((raw, _)) = claims(sentence)
-                .find(|(_, value)| value.as_ref().is_none_or(|v| !facts.0.contains(v)))
-            {
-                faults.push(Fault {
-                    at: at.into(),
-                    problem: format!("Unsupported number or date: {raw}. Use only facts for shown items or omit this sentence."),
-                });
-            } else {
-                kept.push_str(sentence);
-            }
-        }
-        let kept = kept.trim();
-        (!kept.is_empty()).then(|| kept.to_owned())
-    };
-    view.title = clean("title", &view.title).unwrap_or_else(|| {
-        let kind = view
-            .cards
-            .iter()
-            .find(|card| !card.items.is_empty())
-            .map(|c| c.kind);
-        library()
-            .iter()
-            .find(|c| Some(c.kind) == kind)
-            .map_or("Items", |c| c.name)
-            .into()
-    });
-    view.summary = view.summary.and_then(|s| clean("summary", &s));
-    for (i, card) in view.cards.iter_mut().enumerate() {
-        card.title = card
-            .title
-            .take()
-            .and_then(|s| clean(&format!("cards[{i}].title"), &s));
-        card.note = card
-            .note
-            .take()
-            .and_then(|s| clean(&format!("cards[{i}].note"), &s));
-        if let Some(DrillTarget::Ask { request }) = &card.drill {
-            card.drill = clean(&format!("cards[{i}].drill.request"), request)
-                .map(|request| DrillTarget::Ask { request });
-        }
+    cards: &[Card],
+) -> bool {
+    let mut claims = claims(sentence).peekable();
+    if claims.peek().is_none() {
+        return true;
     }
-    view.followups = view
-        .followups
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, text)| clean(&format!("followups[{i}]"), &text))
-        .collect();
-    if !faults.is_empty() {
-        if !last_attempt {
-            return Err(faults);
-        }
-        view.cards
-            .retain(|c| c.kind != CardKind::Answer || c.note.is_some());
-        check_view(&view)?;
-    }
-    Ok(view)
+    let facts = Facts::named(items, selection, input, cards);
+    claims.all(|(_, value)| value.is_some_and(|v| facts.0.contains(&v)))
 }

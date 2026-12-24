@@ -26,6 +26,10 @@
 //! goes to it. So a thing can turn out lower than its `size`, and a column narrower or wider.
 //! Let the contents scroll, and never count on a width.
 //!
+//! What `rests` needs nobody any more. It stands as a small sheet at the foot of the last
+//! column until someone goes to it. A thing that now shows something else, in another width,
+//! says so with [`World::becomes`] and is placed again without moving what it stands beside.
+//!
 //! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
 //! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
 //! `Space`, even `Esc`. `data-keys="own"` around something keeps all of them, and only `F8`,

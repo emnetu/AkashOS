@@ -10,6 +10,8 @@ pub enum Question {
     Stopped(Day),
     /// "What did the agents do last night?" Without a day: "What are the agents doing?"
     Agents(Option<Day>),
+    /// "What needs me?" and, only for somebody and no thing, "Who is waiting for me?"
+    Needs { who: bool },
     /// "Why is my computer slow?"
     Computer,
     /// "Where is this name used?" Without a name it's the one at the caret.

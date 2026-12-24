@@ -229,7 +229,7 @@ fn changes(repository: &Repository) -> (String, Pace) {
 }
 
 impl Services {
-    fn agents(&self) -> Vec<Option<Standing>> {
+    pub fn agents(&self) -> Vec<Option<Standing>> {
         let projects = self.live.catalog().projects.into_iter();
         let standing = |project: GrantedProject| self.runs.standing(&project.project_id);
         projects.map(standing).collect()

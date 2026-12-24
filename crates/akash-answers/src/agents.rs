@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use akash_proto::{FieldName, MAX_ROWS, Mention, Part, Shows};
 
+pub(crate) use worked::Stands;
 pub use worked::Worked;
 
 use crate::{

@@ -141,6 +141,8 @@ pub enum RecordKind {
     Finding,
     /// Something they couldn't find out.
     Unanswered,
+    /// Something the person has: a message, a task, an appointment.
+    Item,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

@@ -49,7 +49,8 @@ fn columns(kind: Option<RecordKind>, fields: &[FieldName], records: &[Record]) -
         Some(RecordKind::Commit) => "Commit",
         Some(RecordKind::Run) => "Agent",
         Some(RecordKind::Load) => "Running",
-        Some(RecordKind::Reply | RecordKind::Finding | RecordKind::Unanswered) | None => "What",
+        Some(RecordKind::Reply | RecordKind::Finding | RecordKind::Unanswered) => "What",
+        Some(RecordKind::Item) | None => "What",
     });
     let column = |field: &FieldName| {
         let label = label(*field, kind);
@@ -74,7 +75,8 @@ fn noun(kind: Option<RecordKind>) -> &'static str {
         Some(RecordKind::Commit) => "commits",
         Some(RecordKind::Run) => "agents",
         Some(RecordKind::Finding) => "findings",
-        Some(RecordKind::Load | RecordKind::Reply | RecordKind::Unanswered) | None => "things",
+        Some(RecordKind::Load | RecordKind::Reply | RecordKind::Unanswered) => "things",
+        Some(RecordKind::Item) | None => "things",
     }
 }
 
@@ -88,7 +90,9 @@ fn label(field: FieldName, kind: Option<RecordKind>) -> &'static str {
         FieldName::When if kind == Some(RecordKind::Run) => "Since",
         FieldName::When => "When",
         FieldName::By => "By",
-        FieldName::Task => "Task",
+        // Only an agent has a task. A message has a subject.
+        FieldName::Task if kind == Some(RecordKind::Run) => "Task",
+        FieldName::Task => "About",
         FieldName::State | FieldName::Did => "Status",
         FieldName::Files => "Files",
         FieldName::Processor => "Processor",

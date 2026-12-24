@@ -51,6 +51,7 @@ fn answer() -> ViewSpec {
         cards: vec![],
         evidence: Some(Box::new(evidence)),
         followups: vec!["Where did I stop yesterday?".into()],
+        words: None,
         provenance: Provenance::Local,
         created_ms: 5_000,
     }

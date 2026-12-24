@@ -7,8 +7,8 @@
 use std::{collections::HashMap, time::Duration};
 
 use akash_proto::{
-    Checkpoint, CheckpointId, CheckpointTrouble, CheckpointWork, Covers, NotSaved, PreviewRestore,
-    ProjectId, ProjectRef, RestorePreview, RestoreScope,
+    Checkpoint, CheckpointId, CheckpointTrouble, CheckpointWork, Covers, KeepCheckpoint, NotSaved,
+    PreviewRestore, ProjectId, ProjectRef, RestorePreview, RestoreScope,
 };
 use leptos::{leptos_dom::helpers::TimeoutHandle, prelude::*, task::spawn_local};
 
@@ -21,6 +21,9 @@ use crate::{
 
 const LIST: &str = "/api/live/checkpoints";
 const PREVIEW: &str = "/api/live/checkpoints/preview";
+const KEEP: &str = "/api/live/checkpoints/keep";
+/// At a version that stays.
+pub const KEPT: &str = "Kept";
 /// Whoever is at a line this long wants to know what going back there would change.
 const PAUSE: Duration = Duration::from_millis(150);
 
@@ -29,8 +32,9 @@ fn fits(version: &Checkpoint, words: &str, clock: &Clock) -> bool {
     let at = version.at_ms;
     let (date, month) = clock.date(at);
     let line = [
+        version.note.as_str(),
         &effect::moment(clock, at),
-        &version.note,
+        if version.by_hand { KEPT } else { "" },
         clock.named(at),
         clock.weekday(at),
         &format!("{date} {month}"),
@@ -172,6 +176,32 @@ impl Versions {
                 find(&all).unwrap_or_default()
             }
         }
+    }
+
+    /// Keeps a version until someone lets it go, or lets it go once room is needed.
+    pub async fn stay(self, id: &CheckpointId, keep: bool) -> Result<(), Refused> {
+        let Some(project_id) = untrack(|| self.project()) else {
+            return Ok(());
+        };
+        let wish = KeepCheckpoint {
+            project_id,
+            checkpoint: id.clone(),
+            keep,
+        };
+        let answer = live::post::<()>(KEEP, &wish, None).await;
+        match &answer {
+            // Its line says so by itself, and a new list would take the caret from there.
+            Ok(()) => self.all.update_untracked(|all| {
+                let mut all = all.iter_mut().flatten();
+                if let Some(version) = all.find(|version| version.id == *id) {
+                    version.by_hand = keep;
+                }
+            }),
+            // It had to go, to make room.
+            Err(refused) if refused.status == Some(404) => self.look().await,
+            Err(_) => {}
+        }
+        answer
     }
 
     /// Whether there were commits since that version, as far as someone looked.
@@ -363,5 +393,11 @@ mod tests {
         for words in ["monday 14:00", "21 december", "monday terminal"] {
             assert!(fits(&monday, words, &clock), "{words}");
         }
+        let kept = Checkpoint {
+            by_hand: true,
+            ..version(5 * HOUR)
+        };
+        assert!(fits(&kept, "kept today", &clock));
+        assert!(!fits(&morning, "kept today", &clock));
     }
 }

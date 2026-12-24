@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use akash_space::{
     Camera, Direction, Distance, Flight, Point, Reach, Rect, Size, Slot, Table, Wanted, clear_spot,
-    columns, toward,
+    columns, settling, toward,
 };
 
 const SCREEN: Size = Size {
@@ -59,6 +59,127 @@ fn zooming_keeps_what_is_under_the_pointer() {
             "{factor}"
         );
     }
+}
+
+#[test]
+fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
+    let stays = Size { w: 120.0, h: 40.0 };
+    let things = [
+        Rect::new(400.0, 300.0, 300.0, 200.0),
+        Rect::new(900.0, 300.0, 300.0, 700.0),
+    ];
+    let left = |view: Camera| {
+        let part = |thing: &Rect| {
+            let from = view.to_screen(
+                Point {
+                    x: thing.x,
+                    y: thing.y,
+                },
+                SCREEN,
+            );
+            let to = view.to_screen(
+                Point {
+                    x: thing.right(),
+                    y: thing.bottom(),
+                },
+                SCREEN,
+            );
+            from.x <= SCREEN.w - stays.w + 1e-6
+                && to.x >= stays.w - 1e-6
+                && from.y <= SCREEN.h - stays.h + 1e-6
+                && to.y >= stays.h - 1e-6
+        };
+        things.iter().any(part)
+    };
+    let mut stopped = 0;
+    for across in 0..12 {
+        for down in 0..12 {
+            let pointer = Point {
+                x: f64::from(across) * 120.0 + 30.0,
+                y: f64::from(down) * 75.0 + 30.0,
+            };
+            let most = DAY.closest_about(pointer, things, SCREEN, stays);
+            assert!(most >= DAY.zoom);
+            let limits = 0.2..=most.min(8.0);
+            let near = DAY.zoomed_about(pointer, 1e6, &limits, SCREEN);
+            assert!(left(near) || most == DAY.zoom, "{pointer:?}");
+            let at = DAY.to_world(pointer, SCREEN);
+            let on = things
+                .iter()
+                .any(|thing| thing.holds(&Rect::new(at.x, at.y, 0.0, 0.0)));
+            assert!(!on || most.is_infinite(), "{pointer:?}");
+            stopped += u32::from(most < 8.0);
+        }
+    }
+    assert!(stopped > 40, "{stopped}");
+    assert_eq!(
+        DAY.closest_about(Point::default(), [], SCREEN, stays),
+        DAY.zoom
+    );
+}
+
+#[test]
+fn stepping_back_leads_the_way_one_came_and_always_home() {
+    let home = Camera { zoom: 0.25, ..DAY };
+    let pointer = Point { x: 1210.0, y: 88.0 };
+    let went_in = |zoom: f64| home.zoomed_about(pointer, zoom / home.zoom, &(0.2..=4.0), SCREEN);
+    let mut back = went_in(0.42);
+    while back.zoom > home.zoom {
+        back = back.stepping_back(home, pointer, 0.85, SCREEN);
+        let same = went_in(back.zoom);
+        assert!(close(back.x, same.x) && close(back.y, same.y), "{back:?}");
+    }
+    assert_eq!(back, home);
+
+    // From anywhere else it goes over evenly, and never faster than the hand.
+    let elsewhere = Camera {
+        x: 4000.0,
+        y: -900.0,
+        zoom: 0.42,
+    };
+    let mut view = elsewhere;
+    let mut steps = Vec::new();
+    while view.zoom > home.zoom {
+        let next = view.stepping_back(home, pointer, 0.95, SCREEN);
+        steps.push((next.x - view.x).abs());
+        view = next;
+    }
+    assert_eq!(view, home);
+    let all: f64 = steps.iter().sum();
+    assert!(steps.iter().all(|step| *step < all * 0.25), "{steps:?}");
+    assert_eq!(home.stepping_back(home, pointer, 0.5, SCREEN), home);
+}
+
+#[test]
+fn a_movement_sets_off_at_once_and_settles() {
+    assert_eq!((settling(0.0), settling(1.0)), (0.0, 1.0));
+    let at: Vec<f64> = (0..=20)
+        .map(|step| settling(f64::from(step) / 20.0))
+        .collect();
+    assert!(at.is_sorted(), "{at:?}");
+    assert!(at[2] > 0.3 && at[5] > 0.65, "{at:?}");
+}
+
+#[test]
+fn moving_away_from_everything_stops_at_the_last_thing() {
+    let stays = Size { w: 120.0, h: 72.0 };
+    let things = [
+        Rect::new(400.0, 300.0, 300.0, 200.0),
+        Rect::new(6000.0, 300.0, 300.0, 700.0),
+    ];
+    assert_eq!(DAY.with_one_in_sight(things, SCREEN, stays), DAY);
+    let away = DAY
+        .dragged(0.0, 4000.0)
+        .with_one_in_sight(things, SCREEN, stays);
+    assert_eq!(away.x, DAY.x, "It moves only where it has to");
+    let top = away.to_screen(Point { x: 400.0, y: 300.0 }, SCREEN).y;
+    assert!(close(top, SCREEN.h - stays.h), "{top}");
+    // Between the two, whichever is nearer.
+    for (x, near) in [(3000.0, things[0]), (4000.0, things[1])] {
+        let seen = Camera { x, ..DAY }.with_one_in_sight(things, SCREEN, stays);
+        assert!(seen.eye(SCREEN).touches(&near), "{seen:?}");
+    }
+    assert_eq!(DAY.with_one_in_sight([], SCREEN, stays), DAY);
 }
 
 #[test]

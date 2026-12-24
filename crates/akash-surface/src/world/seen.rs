@@ -140,6 +140,7 @@ impl World {
             code_size: f64::from(code),
         };
         if room != was {
+            self.far.align();
             self.lay_out(room);
             view.follow(self.again(&seen), seen);
         } else if let Some(level) = seen.level.filter(|_| view.is_flying()) {
