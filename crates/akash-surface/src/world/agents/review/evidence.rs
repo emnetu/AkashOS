@@ -201,12 +201,7 @@ pub(super) fn show(
             .collect_view()
     });
     let says = if run.report.is_some() || read.parts.iter().any(|part| part.sentence.is_some()) {
-        let who = crew.name(run);
-        if who == "Practice agent" {
-            "The practice agent says".into()
-        } else {
-            format!("{who} says")
-        }
+        format!("{} says", run.name)
     } else {
         "What changed in the copy".into()
     };
@@ -214,7 +209,7 @@ pub(super) fn show(
         <div class="w-agents-roll w-agents-stack" node_ref=sentences
             tabindex=if count == 0 { 0 } else { -1 } data-first=count == 0
             role="region" aria-label="The sentences" on:keydown=key>
-            {crew.task(run)}
+            {(akash_proto::in_short(&run.task).len() < run.task.trim_end_matches('.').len()).then(|| crew.task(run))}
             {answered(crew, run)}
             <p>{run.because.clone()}</p>
             {since} {later}
@@ -229,7 +224,6 @@ pub(super) fn show(
             })}
             {not_done}
             {run.report.as_ref().map(|report| view! { <p class="w-agents-said"><q dir="auto">{report.0.clone()}</q></p> })}
-            <p class="w-agents-quiet">"Nobody has tried it yet: agents can’t run anything."</p>
         </div>
     }.into_any();
 
