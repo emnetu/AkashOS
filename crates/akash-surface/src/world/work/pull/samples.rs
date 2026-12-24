@@ -1,9 +1,9 @@
 //! Made-up pull requests for the tests of this folder.
 
 use akash_proto::{
-    Foreign, GitHubUser, MergeWay, NamedRun, ProjectId, PullCheck, PullCheckState, PullForSame,
-    PullMerging, PullPlaces, PullRequest, PullRequests, PullReview, PullSize, PullStanding,
-    PullTurn, PullVerdict, RunId,
+    Foreign, GitHubUser, MergeWay, NamedRun, ProjectId, PullCheck, PullCheckState, PullClash,
+    PullConflict, PullForSame, PullMerged, PullMerging, PullPlaces, PullRequest, PullRequests,
+    PullReview, PullSize, PullStanding, PullTurn, PullVerdict, PullWaiting, RunId, Said,
 };
 
 /// Finished, and nothing speaks against it.
@@ -35,6 +35,7 @@ pub fn pull(number: u64) -> PullRequest {
             since_ms: None,
         },
         merging: PullMerging::Clean,
+        conflicts: Vec::new(),
         checks: checks(&[PullCheckState::Passed, PullCheckState::Passed]),
         reviews: Vec::new(),
         waits_for: Vec::new(),
@@ -65,6 +66,7 @@ pub fn checks(states: &[PullCheckState]) -> Vec<PullCheck> {
         state: *state,
         required: None,
         at_ms: None,
+        says: None,
         address: None,
     };
     states.iter().enumerate().map(one).collect()
@@ -112,5 +114,40 @@ pub fn list(numbers: &[u64]) -> PullRequests {
         mine: numbers.iter().map(|number| pull(*number)).collect(),
         to_review: Vec::new(),
         left_out: 0,
+        next: Vec::new(),
+    }
+}
+
+/// The same lines as in somebody else's that is merged.
+pub fn conflict(number: u64, places: Option<u32>) -> PullConflict {
+    PullConflict {
+        with: Some(PullMerged {
+            number,
+            title: Foreign("Each station has its own volume".into()),
+            by: user("ilya"),
+            at_ms: 0,
+            address: "https://github.com/harbour/boat/pull/3".into(),
+        }),
+        files: vec![PullClash {
+            path: Foreign("player/volume.ts".into()),
+            places,
+        }],
+    }
+}
+
+/// What an agent has finished and nobody on GitHub can see.
+pub fn next(run: &str) -> PullWaiting {
+    PullWaiting {
+        run: NamedRun {
+            run_id: RunId(run.into()),
+            name: "Woad".into(),
+            task: "The last station survives an update".into(),
+        },
+        title: Said("The last station survives an update".into()),
+        what: None,
+        pictures: Vec::new(),
+        line: "It goes in as soon as a place is free.".into(),
+        ready: true,
+        since_ms: Some(0),
     }
 }

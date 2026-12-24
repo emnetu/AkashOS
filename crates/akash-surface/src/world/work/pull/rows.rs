@@ -1,7 +1,15 @@
 //! The rows someone chooses from, and what they decided about each. Nothing moves while they
 //! are at it: what GitHub knows by now changes in its place, and a new one comes last.
 
-use akash_proto::{PullRequest, PullRequests};
+use akash_proto::{PullBack, PullRequest, PullRequests, PullTurn, PullWaiting, RunId};
+
+/// What someone can choose.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Which {
+    Pull(u64),
+    /// What this agent has that isn't on GitHub yet.
+    Next(RunId),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -20,31 +28,47 @@ pub struct Did {
     pub head: String,
     pub what: Done,
     pub at_ms: i64,
-    /// How to take it back, as it stood under the button.
-    pub back: Option<String>,
+    pub back: Option<PullBack>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Done {
     Merged,
     Closed,
+    /// Its agent reads what is missing.
     SentBack,
     Answered,
+    /// Open once more, after it was closed.
+    Reopened,
+    /// Merged, and a second one that undoes it is on its way.
+    TakenBack,
 }
 
 impl Did {
-    /// Whether this list still knows less than whoever decided. What was sent back is open to
-    /// a decision again with its next commit, and what was closed when it is open once more.
+    /// Whether this list still knows less than whoever decided.
     pub fn stands(&self, list: &PullRequests) -> bool {
-        let mut all = list.mine.iter().chain(&list.to_review);
-        let Some(pull) = all.find(|pull| pull.number == self.number) else {
+        let Some(pull) = find(list, self.number) else {
             return true;
         };
-        match self.what {
-            Done::SentBack | Done::Answered => pull.head == self.head,
-            Done::Merged | Done::Closed => list.as_of_ms.is_none_or(|ms| ms <= self.at_ms),
-        }
+        let Done::SentBack | Done::Answered = self.what else {
+            return list.as_of_ms.is_none_or(|ms| ms <= self.at_ms);
+        };
+        // With its next commit it is open to a decision again, and also when it comes back
+        // without one.
+        let standing = &pull.standing;
+        let is_later = standing.since_ms.is_some_and(|ms| ms > self.at_ms);
+        pull.head == self.head && !(is_later && standing.turn == PullTurn::Yours)
     }
+
+    /// There is nothing to decide about it now.
+    pub fn is_settled(&self) -> bool {
+        self.what != Done::Reopened
+    }
+}
+
+pub fn find(list: &PullRequests, number: u64) -> Option<&PullRequest> {
+    let mut all = list.mine.iter().chain(&list.to_review);
+    all.find(|pull| pull.number == number)
 }
 
 /// The rows after a newer list. What needs somebody most comes first, unless they are looking
@@ -79,23 +103,38 @@ pub fn after(was: &[Row], list: &PullRequests, is_looking: bool) -> Vec<Row> {
     rows
 }
 
-/// The chosen one, or else the first. One is always chosen, so that its half is never empty.
-pub fn chosen(rows: &[Row], picked: Option<u64>) -> Option<&Row> {
-    let is_picked = |row: &&Row| Some(row.pull.number) == picked;
-    rows.iter().find(is_picked).or_else(|| rows.first())
+/// Everything there is to choose, from the top.
+pub fn all(rows: &[Row], next: &[PullWaiting]) -> Vec<Which> {
+    let pulls = rows.iter().map(|row| Which::Pull(row.pull.number));
+    let next = next.iter().map(|next| Which::Next(next.run.run_id.clone()));
+    pulls.chain(next).collect()
 }
 
-/// The number of the row that many further down, or up.
-pub fn beside(rows: &[Row], picked: Option<u64>, by: isize) -> Option<u64> {
-    let now = chosen(rows, picked)?.pull.number;
-    let at = rows.iter().position(|row| row.pull.number == now)?;
-    let next = rows.get(at.checked_add_signed(by)?)?;
-    Some(next.pull.number)
+/// What was picked, as long as it is there, or else the first. One is always chosen, so that
+/// its half is never empty. What waited for a place is chosen also as what it has become.
+pub fn chosen(rows: &[Row], next: &[PullWaiting], picked: Option<&Which>) -> Option<Which> {
+    let all = all(rows, next);
+    let became = |run: &RunId| {
+        let is_its = |row: &&Row| row.pull.agent.as_ref().is_some_and(|own| own.run_id == *run);
+        let row = rows.iter().rfind(is_its)?;
+        Some(Which::Pull(row.pull.number))
+    };
+    match picked {
+        Some(picked) if all.contains(picked) => Some(picked.clone()),
+        Some(Which::Next(run)) => became(run).or_else(|| all.first().cloned()),
+        _ => all.first().cloned(),
+    }
+}
+
+/// The one that many further down, or up. The ends are ends.
+pub fn beside(all: &[Which], chosen: &Which, by: isize) -> Option<Which> {
+    let at = all.iter().position(|which| which == chosen)?;
+    all.get(at.checked_add_signed(by)?).cloned()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::samples::{list, pull};
+    use super::super::samples::{list, next, pull};
     use super::*;
 
     fn numbers(rows: &[Row]) -> Vec<(u64, bool)> {
@@ -142,8 +181,14 @@ mod tests {
         assert!(did(Done::Closed).stands(&list));
         list.as_of_ms = Some(6);
         assert!(!did(Done::Closed).stands(&list));
+        assert!(did(Done::SentBack).stands(&list));
+
+        let mut back = list.clone();
+        back.mine[0].standing.turn = PullTurn::Yours;
+        back.mine[0].standing.since_ms = Some(6);
+        assert!(!did(Done::SentBack).stands(&back));
         list.mine[0].head = "b2".into();
-        assert!(!did(Done::SentBack).stands(&list));
+        assert!(!did(Done::Answered).stands(&list));
         list.mine.clear();
         assert!(did(Done::Merged).stands(&list));
     }
@@ -153,16 +198,30 @@ mod tests {
         let mut list = list(&[31, 32]);
         list.to_review.push(pull(7));
         let rows = after(&[], &list, false);
-        assert_eq!(chosen(&rows, None).unwrap().pull.number, 31);
-        assert_eq!(chosen(&rows, Some(32)).unwrap().pull.number, 32);
-        assert_eq!(chosen(&rows, Some(99)).unwrap().pull.number, 31);
-        assert_eq!(chosen(&[], Some(31)), None);
-
-        assert_eq!(beside(&rows, None, 1), Some(32));
-        assert_eq!(beside(&rows, Some(32), 1), Some(7));
-        assert_eq!(beside(&rows, Some(7), 1), None);
-        assert_eq!(beside(&rows, None, -1), None);
         let own: Vec<bool> = rows.iter().map(|row| row.is_mine).collect();
         assert_eq!(own, [true, true, false]);
+
+        let (next, woad) = ([next("woad")], Which::Next(RunId("woad".into())));
+        let chosen = |picked: Option<&Which>| chosen(&rows, &next, picked);
+        assert_eq!(chosen(None), Some(Which::Pull(31)));
+        assert_eq!(chosen(Some(&Which::Pull(32))), Some(Which::Pull(32)));
+        assert_eq!(chosen(Some(&Which::Pull(99))), Some(Which::Pull(31)));
+        assert_eq!(chosen(Some(&woad)), Some(woad.clone()));
+
+        let all = all(&rows, &next);
+        assert_eq!(beside(&all, &Which::Pull(31), -1), None);
+        assert_eq!(beside(&all, &Which::Pull(31), 1), Some(Which::Pull(32)));
+        assert_eq!(beside(&all, &Which::Pull(7), 1), Some(woad.clone()));
+        assert_eq!(beside(&all, &woad, 1), None);
+    }
+
+    #[test]
+    fn whoever_looks_at_what_waits_sees_it_go_in() {
+        let woad = Which::Next(RunId("woad".into()));
+        let mut list = list(&[31, 1190]);
+        list.mine[1].agent = Some(next("woad").run);
+        let rows = after(&[], &list, false);
+        assert_eq!(chosen(&rows, &[], Some(&woad)), Some(Which::Pull(1190)));
+        assert_eq!(chosen(&[], &[], Some(&woad)), None);
     }
 }
