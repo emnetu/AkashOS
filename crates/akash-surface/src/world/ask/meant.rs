@@ -17,7 +17,9 @@
 //! Lines that an area offers by its own names are there at once. What the service understood
 //! comes a moment later and takes their place where both mean the same.
 
-use akash_proto::{Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, WhyNot};
+use akash_proto::{
+    Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, SettingName, WhyNot,
+};
 use leptos::{prelude::*, task::spawn_local};
 use web_sys::AbortController;
 
@@ -254,6 +256,17 @@ pub fn ordered(
         ..
     } = understood;
     understood.retain(|offer| !(can && refuses(offer)));
+    // The service offers everybody who could answer. The window knows who is connected, so its
+    // own line leads straight to the one that was named.
+    let names_one = |offer: &Offer| match offer.deed {
+        Deed::Connect { .. } => true,
+        Deed::Set { ref to, .. } => to.name() == SettingName::Provider,
+        _ => false,
+    };
+    if [&exact, &begun, &rest].into_iter().flatten().any(names_one) {
+        let about = Some(SettingName::Provider);
+        understood.retain(|offer| offer.deed != Deed::ShowSettings { about });
+    }
     // The alternative to reading a project is the ordinary Ask, with the window's
     // current connection. Other Ask lines describe records that always stay here.
     if let Some(ask) = &question
@@ -368,8 +381,8 @@ fn is_same(a: &Deed, b: &Deed) -> bool {
 #[cfg(test)]
 mod tests {
     use akash_proto::{
-        Email, Hit, Importance, Item, ItemBody, ItemId, Note, Person, PlaceId, ProjectId, Setting,
-        SettingName,
+        Email, Hit, Importance, Item, ItemBody, ItemId, Note, Person, PlaceId, ProjectId,
+        ProviderId, Setting,
     };
 
     use super::*;
@@ -573,6 +586,30 @@ mod tests {
             ),
             "AkashOS can't do that yet"
         );
+    }
+
+    #[test]
+    fn who_was_named_stands_before_the_page_with_all_who_could_answer() {
+        let choices = || {
+            let about = Some(SettingName::Provider);
+            heard(vec![offer(
+                "Choose who answers",
+                Deed::ShowSettings { about },
+            )])
+        };
+        let provider = ProviderId::Claude;
+        let to = Setting::Provider(Some(provider));
+        let was = Setting::Provider(None);
+        for line in [
+            offer("Connect Claude", Deed::Connect { provider }),
+            offer("Claude answers", Deed::Set { to, was }),
+        ] {
+            let label = line.label.clone();
+            let lines = ordered(&Words::new("use claude"), choices(), vec![line], None, None);
+            assert_eq!(labels(&lines.above), [label]);
+        }
+        let lines = ordered(&Words::new("who answers"), choices(), vec![], None, None);
+        assert_eq!(labels(&lines.above), ["Choose who answers"]);
     }
 
     fn found(folder: &str, title: &str) -> Found {
