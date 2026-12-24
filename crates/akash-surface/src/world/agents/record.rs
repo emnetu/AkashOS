@@ -82,8 +82,7 @@ fn question_step(steps: &[RunStep]) -> Option<u32> {
 }
 
 fn start(run: &Run, steps: &[RunStep]) -> Option<u32> {
-    if run.state == RunState::NeedsYou
-        && run.question.is_some()
+    if question::waiting(run).is_some()
         && let Some(seq) = question_step(steps)
     {
         return Some(seq);
@@ -168,7 +167,7 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
             let Some(run) = run else { return false };
             let Some(seq) = at.get() else {
                 // The stream already has the choices, even before the steps arrive.
-                return run.state == RunState::NeedsYou;
+                return question::waiting(run).is_some();
             };
             detail.with(|result| {
                 let Some(Ok(detail)) = result else {
@@ -221,9 +220,9 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
     let action = Memo::new(move |_| {
         current.with(|r| {
             let run = r.as_ref()?;
-            follow::can_toggle(run).then_some(match run.state {
-                RunState::Working | RunState::NeedsYou => "Stop",
-                _ => "Let it go on",
+            follow::can_toggle(run).then(|| match run.state {
+                RunState::Working | RunState::NeedsYou => format!("Stop {}", run.name),
+                _ => format!("Let {} go on", run.name),
             })
         })
     });
@@ -381,8 +380,7 @@ fn ResultOf(
             ))
         })
     });
-    let asking =
-        move || current.with(|r| r.as_ref().is_some_and(|r| r.state == RunState::NeedsYou));
+    let asking = move || current.with(|r| r.as_ref().and_then(question::waiting).is_some());
     let pictures = Memo::new(move |_| {
         let seq = selected.with(|s| Some(s.as_ref()?.seq))?;
         let id = id.get_value();
@@ -418,7 +416,13 @@ fn ResultOf(
         {move || question.get().map(|(sentence, suggestion, waiting, asked, pair)| {
             view! {
                 <h2 class="w-agents-sentence"><q class="w-agents-inline" dir="auto">{typeset(&sentence)}</q></h2>
-                {suggestion.map(|why| view! { <p><q class="w-agents-inline" dir="auto">{why.0}</q></p> })}
+                {suggestion.map(|why| view! {
+                    <p>{move || if asking() {
+                        view! { <q class="w-agents-inline" dir="auto">{why.0.clone()}</q> }.into_any()
+                    } else {
+                        current.with(|r| r.as_ref().map(|run| run.because.clone())).into_any()
+                    }}</p>
+                })}
                 {if let Some(pictures) = pair {
                     view! { <pictures::Pair run=id.get_value() pictures /> }.into_any()
                 } else {
@@ -428,7 +432,9 @@ fn ResultOf(
                         </button>
                     }.into_any()
                 }}
-                <p class="w-agents-quiet" hidden=move || !asking()><q class="w-agents-inline" dir="auto">{waiting.0}</q></p>
+                {move || asking().then(|| view! {
+                    <p class="w-agents-quiet"><q class="w-agents-inline" dir="auto">{waiting.0.clone()}</q></p>
+                })}
             }
         })}
         {move || selected.get().map(|step| {

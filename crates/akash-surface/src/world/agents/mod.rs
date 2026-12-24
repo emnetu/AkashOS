@@ -594,7 +594,17 @@ pub fn is_writing(world: World) -> bool {
 /// Call after a confirmed change outside History, such as saving a project file.
 /// `how` tells the person where that change can be taken back.
 pub fn undo_elsewhere(world: World, how: impl Into<String>) {
-    Crew::of(world).mail.elsewhere(world.key(), how.into());
+    Crew::of(world)
+        .mail
+        .elsewhere(world.key(), how.into(), None);
+}
+
+/// While this change's own Undo is on the shared line, Ctrl Z runs it.
+/// Once the line is gone, say how to take the change back instead.
+pub fn undo_on_the_line(world: World, by: Deed, how: impl Into<String>) {
+    Crew::of(world)
+        .mail
+        .elsewhere(world.key(), how.into(), Some(by));
 }
 
 pub fn say_to(world: World, run: RunId, pull: u64) -> ReadSignal<Option<akash_proto::RunSaid>> {

@@ -45,7 +45,7 @@ impl Open {
         self.run(who).state
     }
 
-    fn answers(&self, answer: RunReply) -> Result<Run> {
+    pub fn answers(&self, answer: RunReply) -> Result<Run> {
         self.day.answer(RunAnswer {
             run_id: id("larch"),
             question_id: self.run("larch").question.unwrap().question_id,
@@ -61,13 +61,13 @@ impl Open {
         })
     }
 
-    fn says(&self, to: RunAudience, text: &str) -> RunSaid {
+    pub fn says(&self, to: RunAudience, text: &str) -> RunSaid {
         let text = text.into();
         let pull = None;
         self.day.say(RunSay { to, text, pull }).unwrap()
     }
 
-    fn says_to(&self, who: &str, text: &str) -> String {
+    pub fn says_to(&self, who: &str, text: &str) -> String {
         let runs = vec![id(who)];
         self.says(RunAudience::Runs { runs }, text).message_id.0
     }
@@ -79,7 +79,7 @@ impl Open {
         message.unwrap().state
     }
 
-    fn needs(&self) -> Vec<String> {
+    pub fn needs(&self) -> Vec<String> {
         let standing = self.day.standing(&ProjectId("foldmouth".into()));
         let needs = standing.unwrap().needs.into_iter();
         needs.map(|need| need.id).collect()

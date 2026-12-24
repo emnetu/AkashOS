@@ -1,4 +1,4 @@
-use akash_proto::{Deed, QuestionState, Run, RunAnswer, RunQuestion, RunReply};
+use akash_proto::{Deed, QuestionState, Run, RunAnswer, RunQuestion, RunReply, RunState};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, KeyboardEvent};
@@ -30,6 +30,12 @@ impl Draft {
             _ => None,
         }
     }
+}
+
+pub(super) fn waiting(run: &Run) -> Option<&RunQuestion> {
+    run.question
+        .as_ref()
+        .filter(|q| run.state == RunState::NeedsYou && q.state == QuestionState::Open)
 }
 
 pub(super) fn valid(q: &RunQuestion, answer: &RunAnswer) -> bool {
