@@ -40,6 +40,10 @@ pub struct RunStuck {
     /// One sentence: "It has done the same step 14 times, with the same result each time." Or
     /// it has given no sign of life for ten minutes.
     pub why: String,
+    /// The line that comes back each time, as it stands in what these steps
+    /// [show](crate::RunStep::shows). As untrusted as they are.
+    #[serde(default)]
+    pub same: Option<String>,
 }
 
 /// `POST /api/run/say`: the person's words to one, some or all agents. Answers with
