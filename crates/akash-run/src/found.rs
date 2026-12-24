@@ -11,12 +11,12 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::{
-    Error, Result, Runs,
+    Error, Result,
     answers::Told,
     copy::{Copy, No, Tried, Trouble},
     office::{Draft, active},
     question::{TEXT, choice_of, short, show, told},
-    runs::checked,
+    runs::{Runs, checked},
     store::Record,
     tools::{Effect, Then, said},
 };

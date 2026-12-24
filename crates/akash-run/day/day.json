@@ -1,0 +1,2363 @@
+{
+  "about": [
+    "A day of one person who directs twelve agents in three projects. Everything is invented.",
+    "'now' is day 0 at 15:20. Every time is local and relative to that day, as in the sample world: { day, time }.",
+    "The program moves the day to the real clock: 15:20 becomes the minute in which the first window opens, and a time like 22:14 inside a sentence moves along. Words can't move. So no sentence says 'last night', 'today' or 'at two'.",
+    "Everything that happens has a time. Leave out what is later than some moment, and you have the state at that moment. 'moments' names four that are good to draw or test.",
+    "Agents, pull requests and messages say what they are now. 'states' says what they were before.",
+    "line: one line with the number that matters, at most 60 characters. summary: a few sentences. steps: everything, with the reasoning and the output. That's what to show from far away, closer, and very close. These texts are only true at 'now'.",
+    "Steps of the kind think, say and ask are the agent's own words. All other steps are what the computer saw.",
+    "'you' is the person. 'started_by' makes the tree. 'asked' is the task in the words of whoever gave it: five agents got theirs from you, seven from Alder or Bracken, and Dunlin a second one from you.",
+    "An agent's current step is the one with running: true. It isn't always the last one, because a picture can be made while it goes on.",
+    "Dunlin is the one to read completely: 20 steps from the task to the pull request, and each picture stands at the step in which it was made.",
+    "'pictures' is everything they made. A page (kind: page) has an address and is still running. 'before' inside a picture is its earlier version. 'replaces' names an earlier picture that now lies underneath.",
+    "In a pull request, 'before' and 'after' name pictures. If there are none, it says why. 'turn' says who has to do what next. 'you_may_merge' says whether you're allowed to at all, 'you_can' what you can do right now.",
+    "In a message, 'got' says for each one whether it's queued (and why), read, or answered. m18 went to the eight in Foldmouth, m19 to all twelve."
+  ],
+  "now": { "day": 0, "time": "15:20" },
+  "needs_you": [
+    {
+      "about": "larch",
+      "kind": "question",
+      "since": { "day": 0, "time": "14:35" },
+      "line": "Larch asks how dark the last night should be.",
+      "why_here": "Two others wait for the answer: Alder and Rook."
+    },
+    {
+      "about": "madder",
+      "kind": "stuck",
+      "since": { "day": 0, "time": "14:01" },
+      "line": "Madder has run the same check 14 times. The foghorn stays silent.",
+      "why_here": "It won't get further by itself, and Alder hasn't read its message."
+    },
+    {
+      "about": "1169",
+      "kind": "pull request",
+      "since": { "day": -1, "time": "22:14" },
+      "line": "Close 1169. Somebody else's fix went in at 22:14.",
+      "why_here": "That frees a place, and Woad's fix has been finished since 13:20."
+    },
+    {
+      "about": "31",
+      "kind": "pull request",
+      "since": { "day": 0, "time": "14:09" },
+      "line": "The boat leaves a wake: every check passed.",
+      "why_here": "Ready. It only needs your yes."
+    },
+    {
+      "about": "1183",
+      "kind": "pull request",
+      "since": { "day": 0, "time": "11:52" },
+      "line": "1183 has a conflict with a change that went in at 11:52.",
+      "why_here": "Send it back to Teasel or close it. Nobody waits for it."
+    }
+  ],
+  "not_you": [
+    {
+      "about": "32",
+      "line": "One check failed. Rook is repairing it."
+    },
+    {
+      "about": "1176",
+      "line": "A maintainer wants to look at it tomorrow."
+    }
+  ],
+  "projects": [
+    {
+      "id": "foldmouth",
+      "name": "Foldmouth",
+      "what": "A small game. You row through a harbour cut from paper and bring five letters to five doors while night falls.",
+      "owner": "you",
+      "started": { "day": -1, "time": "21:40" },
+      "line": "8 agents: 1 asks you something, 1 is stuck, 4 are working, 2 are done.",
+      "summary": "The harbour, the boat and the letters are there. How dark the last night gets is your decision, and two agents wait for it. The foghorn stays silent. The first evening you can play is still being put together.",
+      "counts": {
+        "asks": 1,
+        "stuck": 1,
+        "working": 4,
+        "done": 2
+      }
+    },
+    {
+      "id": "tinwave",
+      "name": "Tinwave",
+      "what": "An open source app for listening to internet radio. You help, others decide what goes in.",
+      "owner": "others",
+      "started": { "day": -41, "time": "19:20" },
+      "places": {
+        "limit": 3,
+        "rule": "Tinwave allows three open pull requests per person.",
+        "taken": 3
+      },
+      "line": "3 of 3 places are taken. Close 1169 and Woad's fix can go in.",
+      "summary": "One of your three isn't needed any more, because somebody else's fix went in at 22:14. One has had a conflict since 11:52. One waits for a review. Of five new issues, Teasel took one.",
+      "counts": {
+        "asks": 0,
+        "stuck": 1,
+        "working": 1,
+        "done": 1
+      }
+    },
+    {
+      "id": "jam-labels",
+      "name": "Jam labels",
+      "what": "Twelve labels for jars, for a market on Saturday.",
+      "owner": "you",
+      "started": { "day": 0, "time": "13:02" },
+      "line": "Done at 13:31. Twelve labels on one sheet, ready to print.",
+      "summary": "Quince, sloe, green tomato, and pear with ginger, each for three sizes of jar. It took 29 minutes.",
+      "counts": {
+        "asks": 0,
+        "stuck": 0,
+        "working": 0,
+        "done": 1
+      }
+    }
+  ],
+  "agents": [
+    {
+      "id": "alder",
+      "name": "Alder",
+      "job": "Puts it together",
+      "project": "foldmouth",
+      "started_by": "you",
+      "started": { "day": -1, "time": "21:40" },
+      "asked": [
+        {
+          "by": "you",
+          "at": { "day": -1, "time": "21:40" },
+          "text": "Build a first evening of Foldmouth that I can play. I row a small boat through a harbour cut from paper and bring five letters to five doors while night falls. Ten minutes, not longer. It has to look like paper, not like a cartoon. Start as many agents as you need, and show me pictures often."
+        }
+      ],
+      "state": "working",
+      "since": { "day": -1, "time": "21:40" },
+      "states": [
+        {
+          "at": { "day": -1, "time": "21:40" },
+          "state": "working"
+        }
+      ],
+      "line": "In one step for 89 minutes. 5 messages are waiting.",
+      "summary": "Joins what five agents made into one evening. Four of them changed the same file, and 2 of 6 places in it still don't fit. It has read nothing since 13:51.",
+      "messages_waiting": 5,
+      "steps": [
+        {
+          "at": { "day": -1, "time": "21:42" },
+          "kind": "think",
+          "line": "Five agents could make five kinds of paper.",
+          "text": "Ten minutes, one harbour, five letters. That isn't much code. The risk is that five agents make five different kinds of paper, and nobody notices until it's all in one picture. So before I start anyone, I'll write down what paper means here. Everybody gets the same page."
+        },
+        {
+          "at": { "day": -1, "time": "21:51" },
+          "kind": "change",
+          "line": "Wrote paper.md, five rules for paper",
+          "text": "1. Paper is matte. Nothing shines.\n2. One light, always from the left.\n3. Where two sheets meet there is one soft shadow.\n4. No lines around anything. An edge is where a sheet ends.\n5. Things move like paper: they slide, fold and tilt. They never stretch."
+        },
+        {
+          "at": { "day": -1, "time": "21:55" },
+          "kind": "start",
+          "line": "Started Bracken for the harbour",
+          "agent": "bracken"
+        },
+        {
+          "at": { "day": -1, "time": "21:56" },
+          "kind": "start",
+          "line": "Started Clove for the letters",
+          "agent": "clove"
+        },
+        {
+          "at": { "day": -1, "time": "21:57" },
+          "kind": "start",
+          "line": "Started Dunlin for the boat and the water",
+          "agent": "dunlin"
+        },
+        {
+          "at": { "day": -1, "time": "21:58" },
+          "kind": "start",
+          "line": "Started Larch for the light",
+          "agent": "larch"
+        },
+        {
+          "at": { "day": 0, "time": "00:58" },
+          "kind": "read",
+          "line": "Read Clove's message and looked at Bracken's first picture",
+          "picture": "harbour-first-cut"
+        },
+        {
+          "at": { "day": 0, "time": "00:59" },
+          "kind": "think",
+          "line": "The hills are right, the quay is too clean.",
+          "text": "The hills are paper at first sight. The quay isn't, its edge is as straight as if a machine had cut it. A torn edge would do. Clove's third letter names Ottilie. The player should only find that out at the fifth door, so I'll ask for another third letter."
+        },
+        {
+          "at": { "day": 0, "time": "03:10" },
+          "kind": "read",
+          "line": "Read three messages: letters, boat, dusk"
+        },
+        {
+          "at": { "day": 0, "time": "07:50" },
+          "kind": "think",
+          "line": "What's done, and what's missing.",
+          "text": "Done: the hill and the quay, fourteen houses, five letters, a boat that rows, dusk up to the third letter. Missing: the houses don't stand anywhere yet, nobody lives here, there's no full night and no sound. The houses come first, because light and people need something to fall on and stand in front of."
+        },
+        {
+          "at": { "day": 0, "time": "08:40" },
+          "kind": "start",
+          "line": "Started Madder for the sound",
+          "agent": "madder"
+        },
+        {
+          "at": { "day": 0, "time": "13:51" },
+          "kind": "run",
+          "line": "Joins the work of five agents",
+          "text": "scene/harbour.json was changed by Bracken, Rook, Dunlin and Larch\n23 places fit by themselves\n6 places don't\n  1 solved: the height of the quay\n  2 solved: where the water ends\n  3 solved: the order of the sheets\n  4 solved: the light from the left\n  5 open: house 9 stands where the lamp post stands\n  6 open: the last sheet of night covers the hill",
+          "running": true
+        }
+      ]
+    },
+    {
+      "id": "bracken",
+      "name": "Bracken",
+      "job": "The harbour",
+      "project": "foldmouth",
+      "started_by": "alder",
+      "started": { "day": -1, "time": "21:55" },
+      "asked": [
+        {
+          "by": "alder",
+          "at": { "day": -1, "time": "21:55" },
+          "text": "Cut the harbour: the hill, the quay, fourteen houses, the people. Keep to paper.md. If that's too much for one, start others."
+        }
+      ],
+      "state": "working",
+      "since": { "day": 0, "time": "08:55" },
+      "states": [
+        {
+          "at": { "day": -1, "time": "21:55" },
+          "state": "working"
+        },
+        {
+          "at": { "day": 0, "time": "01:44" },
+          "state": "done",
+          "why": "The hill and the quay stand."
+        },
+        {
+          "at": { "day": 0, "time": "08:55" },
+          "state": "working",
+          "why": "Alder wants the houses on the hill and people on the quay."
+        }
+      ],
+      "line": "Takes the shine out of the quay. 11 of 14 houses stand.",
+      "summary": "The hill and the quay are finished. Three houses are missing, because the hill needs a second step for them. Since your message it goes through its own sheets for anything that shines. It started Rook and Sorrel.",
+      "messages_waiting": 0,
+      "steps": [
+        {
+          "at": { "day": -1, "time": "21:57" },
+          "kind": "read",
+          "line": "Read paper.md"
+        },
+        {
+          "at": { "day": -1, "time": "22:11" },
+          "kind": "think",
+          "line": "Three crafts, so three agents.",
+          "text": "The hill and the quay are one picture, that's mine. Fourteen houses are fourteen small decisions, and people are a craft of their own. If I do all three, the houses will look like my hill. I'll keep the land and give the other two away. The people can wait until there's a quay to stand on."
+        },
+        {
+          "at": { "day": -1, "time": "22:14" },
+          "kind": "start",
+          "line": "Started Rook for the houses",
+          "agent": "rook"
+        },
+        {
+          "at": { "day": 0, "time": "00:52" },
+          "kind": "picture",
+          "line": "Made a picture: The harbour, first cut",
+          "picture": "harbour-first-cut"
+        },
+        {
+          "at": { "day": 0, "time": "01:03" },
+          "kind": "read",
+          "line": "Read Alder's message"
+        },
+        {
+          "at": { "day": 0, "time": "01:36" },
+          "kind": "change",
+          "line": "Tore the edge of the quay",
+          "text": "scene/quay.json: the straight edge now has 41 points and none of them is regular"
+        },
+        {
+          "at": { "day": 0, "time": "08:55" },
+          "kind": "read",
+          "line": "Read Alder's message"
+        },
+        {
+          "at": { "day": 0, "time": "09:05" },
+          "kind": "start",
+          "line": "Started Sorrel for the people",
+          "agent": "sorrel"
+        },
+        {
+          "at": { "day": 0, "time": "11:48" },
+          "kind": "change",
+          "line": "Put eleven houses on the hill",
+          "text": "scene/harbour.json\nHouses 4 and 9 would hide each other's door. House 12 would stand in the water.\nThe hill needs a second step for these three."
+        },
+        {
+          "at": { "day": 0, "time": "11:50" },
+          "kind": "picture",
+          "line": "Made a picture: Eleven houses on the hill",
+          "picture": "eleven-houses"
+        },
+        {
+          "at": { "day": 0, "time": "14:55" },
+          "kind": "read",
+          "line": "Read your message to everyone, and Rook's"
+        },
+        {
+          "at": { "day": 0, "time": "14:57" },
+          "kind": "think",
+          "line": "Wet paper is darker, not brighter.",
+          "text": "The quay has a strip that the water reaches, and I drew it as a light line. That's shine. When paper gets wet it turns darker, so the strip becomes a darker sheet. The windows have the same mistake: a white corner, as if they were glass."
+        },
+        {
+          "at": { "day": 0, "time": "15:02" },
+          "kind": "change",
+          "line": "Takes the shine out of the quay, the windows and the lamp posts",
+          "text": "scene/quay.json: done\nscene/windows.json: done\nscene/lamp-posts.json: open",
+          "running": true
+        }
+      ]
+    },
+    {
+      "id": "clove",
+      "name": "Clove",
+      "job": "The letters",
+      "project": "foldmouth",
+      "started_by": "alder",
+      "started": { "day": -1, "time": "21:56" },
+      "asked": [
+        {
+          "by": "alder",
+          "at": { "day": -1, "time": "21:56" },
+          "text": "Write the five letters. Nobody explains the story, the player puts it together from letter to letter. Sixty words each at most."
+        }
+      ],
+      "state": "done",
+      "since": { "day": 0, "time": "01:31" },
+      "states": [
+        {
+          "at": { "day": -1, "time": "21:56" },
+          "state": "working"
+        },
+        {
+          "at": { "day": -1, "time": "23:48" },
+          "state": "done",
+          "why": "Five letters are written."
+        },
+        {
+          "at": { "day": 0, "time": "01:04" },
+          "state": "working",
+          "why": "Alder wants another third letter."
+        },
+        {
+          "at": { "day": 0, "time": "01:31" },
+          "state": "done",
+          "why": "The third letter is new."
+        }
+      ],
+      "line": "Done since 01:31. Five letters, none longer than 52 words.",
+      "summary": "Five letters for five doors. Each is about something small: a key, a coat, the price of eels. Only the fifth says who left and who came back.",
+      "messages_waiting": 2,
+      "made": {
+        "kind": "letters",
+        "title": "The five letters",
+        "items": [
+          {
+            "to": "The round door",
+            "text": "Dear Mr Hask, the key you lent us turned up in the flour. It still fits. We tried it on the boathouse and locked it again at once, as you would have wanted. Shall I send it back, or will you come and see for yourself that nothing was moved? Yours, Berit"
+          },
+          {
+            "to": "The door in two halves",
+            "text": "The coat has been ready since spring. Nobody has asked for it, I know. The moths haven't either, I look every week. If the sleeves are too short by now, that can be changed. Sleeves can always be changed. I only need the arms that go in. E. T."
+          },
+          {
+            "to": "The door that is far too tall",
+            "text": "Eels are four a pound now, which is robbery, and I am the robber. Come on Friday anyway. I'll put out one plate too many, as always, and you will say nothing about it, as always. Bring the good bread. Jory"
+          },
+          {
+            "to": "The door that leans",
+            "text": "You ask what I saw that night. Nothing. There was no moon, and the ferry had covered its lamp. I heard one pair of shoes, running, and then no shoes. I have told you this eleven times, once a year. Please ask me something else next year. Wim"
+          },
+          {
+            "to": "The door with the missing step",
+            "text": "The step is still missing, I see. I nearly fell, so I knew I was right. Don't get up. I'm on the quay, on the crate, the boy let me have it. I'll wait until you have read this twice. Ottilie"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "at": { "day": -1, "time": "21:59" },
+          "kind": "think",
+          "line": "A letter is never about what it's about.",
+          "text": "If the letters tell the story, the player is only a postman. So every letter is about something small. The story is in what all of them avoid: eleven years ago somebody left on the last ferry. The whole harbour knows who, and nobody writes it down until the fifth letter."
+        },
+        {
+          "at": { "day": -1, "time": "23:44" },
+          "kind": "change",
+          "line": "Wrote five letters",
+          "text": "letters/1.md to letters/5.md",
+          "made": "letters"
+        },
+        {
+          "at": { "day": 0, "time": "01:04" },
+          "kind": "read",
+          "line": "Read Alder's answer"
+        },
+        {
+          "at": { "day": 0, "time": "01:29" },
+          "kind": "change",
+          "line": "Wrote the third letter again",
+          "text": "letters/3.md: it's about eels now, and about one plate too many",
+          "made": "letters"
+        }
+      ]
+    },
+    {
+      "id": "dunlin",
+      "name": "Dunlin",
+      "job": "The boat and the water",
+      "project": "foldmouth",
+      "started_by": "alder",
+      "started": { "day": -1, "time": "21:57" },
+      "asked": [
+        {
+          "by": "alder",
+          "at": { "day": -1, "time": "21:57" },
+          "text": "Make the boat row. Slow, heavy, always a little late, like a real one. The water is paper too."
+        },
+        {
+          "by": "you",
+          "at": { "day": 0, "time": "10:31" },
+          "text": "The boat is right. But the water behind it should close again, slowly, like a cut that heals."
+        }
+      ],
+      "state": "done",
+      "since": { "day": 0, "time": "14:20" },
+      "states": [
+        {
+          "at": { "day": -1, "time": "21:57" },
+          "state": "working"
+        },
+        {
+          "at": { "day": 0, "time": "02:15" },
+          "state": "done",
+          "why": "The boat rows."
+        },
+        {
+          "at": { "day": 0, "time": "10:35" },
+          "state": "working",
+          "why": "You want the water to close behind the boat."
+        },
+        {
+          "at": { "day": 0, "time": "14:20" },
+          "state": "done",
+          "why": "Pull request 31 is open and passed every check."
+        }
+      ],
+      "line": "Done. Pull request 31 is ready and waits for your yes.",
+      "summary": "The boat rows with two keys, one for each oar. Behind it the strips of water slide back together within four seconds.",
+      "messages_waiting": 1,
+      "steps": [
+        {
+          "at": { "day": -1, "time": "22:04" },
+          "kind": "think",
+          "line": "Water made of strips.",
+          "text": "Paper can't be wet, but it can slide. I'll cut the harbour into long strips that lie on each other like roof tiles and move a little. The boat pushes them apart. That's also why it feels heavy: the strips need time."
+        },
+        {
+          "at": { "day": -1, "time": "22:31" },
+          "kind": "think",
+          "line": "A boat isn't a car.",
+          "text": "With the arrow keys you steer, and that's what cars do. In a rowing boat you pull on one side, and the bow swings to the other. So each oar gets its own key: pull the left one and the boat turns right. For ten seconds that feels wrong. After that you're rowing."
+        },
+        {
+          "at": { "day": -1, "time": "23:06" },
+          "kind": "think",
+          "line": "Sixty-four strips, not eight.",
+          "text": "Eight strips are a staircase. With 32 I still see the steps. 128 are so thin that they turn into lines, and lines aren't paper. With 64 a strip is about as wide as the blade of an oar, so every stroke moves at least one."
+        },
+        {
+          "at": { "day": -1, "time": "23:52" },
+          "kind": "change",
+          "line": "Wrote the rowing",
+          "text": "boat/rowing.js: two oars, each has its own key\nboat/strips.js: 64 strips"
+        },
+        {
+          "at": { "day": 0, "time": "00:34" },
+          "kind": "run",
+          "line": "Rowed from the quay to the first door",
+          "text": "23 strokes, 48 seconds\nleft oar 12, right oar 11\n60 pictures a second"
+        },
+        {
+          "at": { "day": 0, "time": "00:41" },
+          "kind": "think",
+          "line": "Late isn't slow.",
+          "text": "The boat should always be a little late. My first try was only slow, and slow feels like a mistake. Now the oar moves in the moment you press, and the boat follows a third of a second later. Your hand gets its answer at once, and the weight stays in the boat."
+        },
+        {
+          "at": { "day": 0, "time": "02:12" },
+          "kind": "picture",
+          "line": "Made a picture: The boat, without a wake",
+          "picture": "boat-turning",
+          "earlier": true
+        },
+        {
+          "at": { "day": 0, "time": "10:35" },
+          "kind": "read",
+          "line": "Read your message"
+        },
+        {
+          "at": { "day": 0, "time": "10:41" },
+          "kind": "think",
+          "line": "A cut closes where it's oldest.",
+          "text": "You say: like a cut that heals. That doesn't happen everywhere at once. Far behind the boat the water is whole again while the cut right behind it is still open. That makes a shape like a blade, and it tells you where the boat came from."
+        },
+        {
+          "at": { "day": 0, "time": "10:50" },
+          "kind": "think",
+          "line": "Healing takes four seconds.",
+          "text": "If the strips close at once, it looks as if nobody was there. If they need ten seconds, the harbour fills up with open cuts. I tried 2, 4, 7 and 10 seconds and looked at each from above. Four is right for one boat."
+        },
+        {
+          "at": { "day": 0, "time": "11:26" },
+          "kind": "change",
+          "line": "The strips slide back together",
+          "text": "boat/strips.js: each strip remembers how far it was pushed, and when"
+        },
+        {
+          "at": { "day": 0, "time": "11:58" },
+          "kind": "run",
+          "line": "Rowed in circles for five minutes: 3 strips stayed open",
+          "text": "61 strips closed after 4 seconds\nstrips 30, 31 and 32 never closed"
+        },
+        {
+          "at": { "day": 0, "time": "12:16" },
+          "kind": "think",
+          "line": "Pushed twice, counted once.",
+          "text": "In a tight turn the boat meets the same strip a second time. I only started the four seconds at the first push. The second push opened the strip again, and no clock was running any more. Now every push starts them again. I rowed the same circles once more, and all 64 closed."
+        },
+        {
+          "at": { "day": 0, "time": "12:52" },
+          "kind": "think",
+          "line": "What lies under the water.",
+          "text": "What do you see between two strips? If it's light, it looks like foam, and foam is wet. It has to be the card underneath: almost black, with the shadow of the sheet above it on one side. Then it's a cut in paper."
+        },
+        {
+          "at": { "day": 0, "time": "13:41" },
+          "kind": "think",
+          "line": "A turn shows every mistake.",
+          "text": "Behind a boat that goes straight, every wake looks good. So the picture shows a turn, straight from above, at the same place as in the picture before. Lay one on the other, and only the water is different."
+        },
+        {
+          "at": { "day": 0, "time": "13:52" },
+          "kind": "picture",
+          "line": "Made a picture: The boat turning",
+          "picture": "boat-turning"
+        },
+        {
+          "at": { "day": 0, "time": "13:58" },
+          "kind": "picture",
+          "line": "Started a page: The boat, to row yourself",
+          "picture": "row-yourself"
+        },
+        {
+          "at": { "day": 0, "time": "14:05" },
+          "kind": "open",
+          "line": "Opened pull request 31",
+          "pull_request": 31
+        },
+        {
+          "at": { "day": 0, "time": "14:09" },
+          "kind": "run",
+          "line": "Ran the checks: 4 passed",
+          "text": "it starts: passed\nit can be played with the keyboard: passed\npictures under 2 MB: passed\n60 pictures a second: passed"
+        },
+        {
+          "at": { "day": 0, "time": "14:17" },
+          "kind": "think",
+          "line": "The splash belongs to two of us.",
+          "text": "When a blade goes into the water, a small piece of paper should jump up, and you should hear it. The paper is mine, the sound is Madder's, and both have to happen in the same moment. If we each guess when that is, it looks wrong. So I'm asking Alder who does it."
+        }
+      ]
+    },
+    {
+      "id": "larch",
+      "name": "Larch",
+      "job": "The light",
+      "project": "foldmouth",
+      "started_by": "alder",
+      "started": { "day": -1, "time": "21:58" },
+      "asked": [
+        {
+          "by": "alder",
+          "at": { "day": -1, "time": "21:58" },
+          "text": "Let night fall while the player rows: late afternoon at the first letter, full night at the fifth. The light comes from behind the paper."
+        }
+      ],
+      "state": "asks",
+      "since": { "day": 0, "time": "14:35" },
+      "states": [
+        {
+          "at": { "day": -1, "time": "21:58" },
+          "state": "working"
+        },
+        {
+          "at": { "day": 0, "time": "02:58" },
+          "state": "done",
+          "why": "Dusk works up to the third letter."
+        },
+        {
+          "at": { "day": 0, "time": "09:12" },
+          "state": "working",
+          "why": "Alder wants full night."
+        },
+        {
+          "at": { "day": 0, "time": "14:35" },
+          "state": "asks",
+          "why": "How dark should the last night be?"
+        }
+      ],
+      "line": "Asks how dark the last night should be. Waiting 45 minutes.",
+      "summary": "Night falls with every letter. For the last one there are two pictures and two different games: search for a lit window, or row home by moonlight. Alder and Rook wait for your answer.",
+      "messages_waiting": 0,
+      "question": {
+        "asked": { "day": 0, "time": "14:35" },
+        "doing": "I'm letting night fall for the fifth letter.",
+        "question": "How dark should it be at the last door?",
+        "choices": [
+          {
+            "answer": "Only the windows are lit",
+            "effect": "You find the door by its light. Rook makes a lamp for each of the fourteen doors.",
+            "picture": "night-windows"
+          },
+          {
+            "answer": "The moon is up and you see everything",
+            "effect": "Nothing new has to be made. Clove changes one sentence in the fourth letter, because it says there was no moon.",
+            "picture": "night-moon"
+          }
+        ],
+        "would_choose": 0,
+        "because": "The doors were made to be found in the dark.",
+        "holds_up": [
+          {
+            "agent": "alder",
+            "why": "can't finish the evening without the last night"
+          },
+          {
+            "agent": "rook",
+            "why": "doesn't know yet whether the doors need lamps"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "at": { "day": -1, "time": "22:09" },
+          "kind": "think",
+          "line": "Night is a sheet, not a filter.",
+          "text": "If I darken the whole picture, the paper turns grey and dies. In a paper theatre somebody slides a blue sheet behind the scene. I'll do the same: five blue sheets, one for each letter, each darker than the one before."
+        },
+        {
+          "at": { "day": 0, "time": "02:51" },
+          "kind": "change",
+          "line": "Dusk up to the third letter",
+          "text": "light/dusk.js: three sheets"
+        },
+        {
+          "at": { "day": 0, "time": "02:54" },
+          "kind": "picture",
+          "line": "Made a picture: Dusk at the third letter",
+          "picture": "dusk"
+        },
+        {
+          "at": { "day": 0, "time": "09:12" },
+          "kind": "read",
+          "line": "Read Alder's answer"
+        },
+        {
+          "at": { "day": 0, "time": "12:40" },
+          "kind": "change",
+          "line": "Added the fourth and the fifth sheet",
+          "text": "light/dusk.js: five sheets"
+        },
+        {
+          "at": { "day": 0, "time": "12:46" },
+          "kind": "picture",
+          "line": "Made a picture: Five evenings, one under the other",
+          "picture": "five-evenings"
+        },
+        {
+          "at": { "day": 0, "time": "12:55" },
+          "kind": "think",
+          "line": "On the fifth evening the doors are gone.",
+          "text": "One under the other you see it at once. The first four evenings get darker step by step. On the fifth the harbour is gone, and only the windows are left. Maybe that's a mistake, and a moon would help. Maybe it's the best moment of the game. I'll make a picture of each before I say anything."
+        },
+        {
+          "at": { "day": 0, "time": "14:31" },
+          "kind": "picture",
+          "line": "Made a picture: The last letter, windows only",
+          "picture": "night-windows"
+        },
+        {
+          "at": { "day": 0, "time": "14:33" },
+          "kind": "picture",
+          "line": "Made a picture: The last letter, by moonlight",
+          "picture": "night-moon"
+        },
+        {
+          "at": { "day": 0, "time": "14:34" },
+          "kind": "think",
+          "line": "Both are right, and they're two different games.",
+          "text": "With only the windows lit you search, and it helps to have looked at the doors in daylight. With the moon you see everything, and the last letter is a quiet way home. The task doesn't say which one is meant. Clove's fourth letter says there was no moon, so moonlight would need one new sentence there. I'd take the windows. But this decides what kind of game it is, so I'm asking."
+        },
+        {
+          "at": { "day": 0, "time": "14:35" },
+          "kind": "ask",
+          "line": "Asked you: How dark should it be at the last door?"
+        },
+        {
+          "at": { "day": 0, "time": "14:52" },
+          "kind": "read",
+          "line": "Read your message to everyone"
+        }
+      ]
+    },
+    {
+      "id": "rook",
+      "name": "Rook",
+      "job": "The houses",
+      "project": "foldmouth",
+      "started_by": "bracken",
+      "started": { "day": -1, "time": "22:14" },
+      "asked": [
+        {
+          "by": "bracken",
+          "at": { "day": -1, "time": "22:14" },
+          "text": "Cut fourteen houses, each with its own door. From the water a player has to recognise a door. No two roofs are the same."
+        },
+        {
+          "by": "bracken",
+          "at": { "day": 0, "time": "09:02" },
+          "text": "They're good. Fold them so that they stand, and send them as one pull request."
+        }
+      ],
+      "state": "working",
+      "since": { "day": 0, "time": "09:03" },
+      "states": [
+        {
+          "at": { "day": -1, "time": "22:14" },
+          "state": "working"
+        },
+        {
+          "at": { "day": 0, "time": "01:40" },
+          "state": "done",
+          "why": "Fourteen houses are cut, lying flat."
+        },
+        {
+          "at": { "day": 0, "time": "09:03" },
+          "state": "working",
+          "why": "Bracken wants them folded."
+        }
+      ],
+      "line": "Repairs pull request 32: house 9 is still 0.2 MB too big.",
+      "summary": "Fourteen houses, folded and up as pull request 32. Three of four checks passed. House 9 has 31 sheets where the others have about 12, so its picture got too big.",
+      "messages_waiting": 0,
+      "steps": [
+        {
+          "at": { "day": -1, "time": "22:16" },
+          "kind": "read",
+          "line": "Read paper.md"
+        },
+        {
+          "at": { "day": -1, "time": "22:31" },
+          "kind": "think",
+          "line": "At night colour is gone, so the doors differ in shape.",
+          "text": "From the boat a door is as tall as a fingernail. By the fifth letter it's dark, so colour won't help anyone. Shape will: one is round, one is in two halves, one is far too tall, one leans, one has a step missing. The other nine can be quiet, as long as no two are the same."
+        },
+        {
+          "at": { "day": 0, "time": "01:37" },
+          "kind": "picture",
+          "line": "Made a picture: Fourteen houses, flat",
+          "picture": "fourteen-houses"
+        },
+        {
+          "at": { "day": 0, "time": "09:03" },
+          "kind": "read",
+          "line": "Read Bracken's answer"
+        },
+        {
+          "at": { "day": 0, "time": "12:26" },
+          "kind": "change",
+          "line": "Folded fourteen houses",
+          "text": "houses/: 14 new files, each has a front, a side and a roof"
+        },
+        {
+          "at": { "day": 0, "time": "14:36" },
+          "kind": "open",
+          "line": "Opened pull request 32",
+          "pull_request": 32
+        },
+        {
+          "at": { "day": 0, "time": "14:39" },
+          "kind": "run",
+          "line": "Ran the checks: 3 passed, 1 failed",
+          "text": "it starts: passed\nit can be played with the keyboard: passed\npictures under 2 MB: failed\n  houses/house-09.png has 3.4 MB\n60 pictures a second: passed"
+        },
+        {
+          "at": { "day": 0, "time": "14:58" },
+          "kind": "read",
+          "line": "Read your message to everyone"
+        },
+        {
+          "at": { "day": 0, "time": "15:11" },
+          "kind": "change",
+          "line": "Makes house 9 smaller",
+          "text": "31 sheets, now joined to 14\nhouses/house-09.png: 3.4 MB before, 2.2 MB now",
+          "running": true
+        }
+      ]
+    },
+    {
+      "id": "sorrel",
+      "name": "Sorrel",
+      "job": "The people",
+      "project": "foldmouth",
+      "started_by": "bracken",
+      "started": { "day": 0, "time": "09:05" },
+      "asked": [
+        {
+          "by": "bracken",
+          "at": { "day": 0, "time": "09:05" },
+          "text": "Cut nine people for the quay, none taller than a door. They turn their heads when the boat comes close. Nothing else moves."
+        }
+      ],
+      "state": "working",
+      "since": { "day": 0, "time": "09:05" },
+      "states": [
+        {
+          "at": { "day": 0, "time": "09:05" },
+          "state": "working"
+        }
+      ],
+      "line": "Cuts the people again, without shine. 4 of 9 are done.",
+      "summary": "Nine people wait on the quay and only turn their heads. You said they look like plastic, and it found out why: a light line on every shoulder. They get lighter coats instead.",
+      "messages_waiting": 0,
+      "steps": [
+        {
+          "at": { "day": 0, "time": "09:07" },
+          "kind": "read",
+          "line": "Read paper.md and looked at the quay"
+        },
+        {
+          "at": { "day": 0, "time": "09:24" },
+          "kind": "think",
+          "line": "Nobody waves.",
+          "text": "People who wave look like a cartoon. These have been waiting for post for a long time, so they only look up. One of them is Ottilie. She looks up first, and nobody tells the player."
+        },
+        {
+          "at": { "day": 0, "time": "11:15" },
+          "kind": "change",
+          "line": "Cut nine people",
+          "text": "people/: 9 new files\nthe one with the dog, two under one umbrella, the boy on the crate,\nthe one with the net, the two who don't talk to each other, the one asleep, Ottilie"
+        },
+        {
+          "at": { "day": 0, "time": "13:48" },
+          "kind": "picture",
+          "line": "Made a picture: Nine people on the quay",
+          "picture": "nine-people"
+        },
+        {
+          "at": { "day": 0, "time": "14:53" },
+          "kind": "read",
+          "line": "Read your messages"
+        },
+        {
+          "at": { "day": 0, "time": "14:55" },
+          "kind": "think",
+          "line": "The highlight was there to save a bad contrast.",
+          "text": "Rule 1 says that nothing shines. I read it and still gave every figure a light line on the shoulder, because grey coats disappeared in front of a grey quay. That's why they look like plastic. The real mistake is the coats. With lighter paper they don't need a line."
+        },
+        {
+          "at": { "day": 0, "time": "15:04" },
+          "kind": "change",
+          "line": "Cuts the nine people again",
+          "text": "done: the one with the dog, two under one umbrella, the boy on the crate\nopen: five",
+          "running": true
+        },
+        {
+          "at": { "day": 0, "time": "15:16" },
+          "kind": "picture",
+          "line": "Made a picture: Four people, without shine",
+          "picture": "lighter-coats"
+        }
+      ]
+    },
+    {
+      "id": "madder",
+      "name": "Madder",
+      "job": "The sound",
+      "project": "foldmouth",
+      "started_by": "alder",
+      "started": { "day": 0, "time": "08:40" },
+      "asked": [
+        {
+          "by": "alder",
+          "at": { "day": 0, "time": "08:40" },
+          "text": "Give the harbour its sounds: oars, water, and a foghorn every ninety seconds. No music."
+        }
+      ],
+      "state": "stuck",
+      "since": { "day": 0, "time": "14:01" },
+      "states": [
+        {
+          "at": { "day": 0, "time": "08:40" },
+          "state": "working"
+        },
+        {
+          "at": { "day": 0, "time": "14:01" },
+          "state": "stuck",
+          "why": "The same check, always with the same result."
+        }
+      ],
+      "line": "Stuck: the same check 14 times in 76 minutes, always silent.",
+      "summary": "Oars and water can be heard. The foghorn can't, and Madder doesn't see why. The same line stands in all 14 results. It asked Alder for help at 14:41, and Alder hasn't read that yet.",
+      "messages_waiting": 0,
+      "stuck": {
+        "since": { "day": 0, "time": "14:01" },
+        "kind": "the same step again",
+        "tries": [
+          { "day": 0, "time": "14:01" },
+          { "day": 0, "time": "14:06" },
+          { "day": 0, "time": "14:12" },
+          { "day": 0, "time": "14:17" },
+          { "day": 0, "time": "14:23" },
+          { "day": 0, "time": "14:29" },
+          { "day": 0, "time": "14:35" },
+          { "day": 0, "time": "14:40" },
+          { "day": 0, "time": "14:46" },
+          { "day": 0, "time": "14:52" },
+          { "day": 0, "time": "14:58" },
+          { "day": 0, "time": "15:04" },
+          { "day": 0, "time": "15:11" },
+          { "day": 0, "time": "15:17" }
+        ],
+        "noticed_by": "AkashOS",
+        "noticed": { "day": 0, "time": "14:17" },
+        "same_line": "the browser refused to play: nobody has clicked yet",
+        "agent_says": "I can't find out why.",
+        "would_help": "Click once before you listen. A browser stays silent until somebody clicks.",
+        "would_help_from": "you"
+      },
+      "steps": [
+        {
+          "at": { "day": 0, "time": "08:46" },
+          "kind": "think",
+          "line": "The sounds can be paper too.",
+          "text": "If everything here is paper, tearing can be the oars and slow rustling the water. Only the foghorn is real, because it comes from outside the harbour."
+        },
+        {
+          "at": { "day": 0, "time": "10:20" },
+          "kind": "change",
+          "line": "The oars sound like tearing",
+          "text": "sound/oars.ogg"
+        },
+        {
+          "at": { "day": 0, "time": "11:34" },
+          "kind": "change",
+          "line": "The water rustles",
+          "text": "sound/water.ogg"
+        },
+        {
+          "at": { "day": 0, "time": "13:57" },
+          "kind": "change",
+          "line": "Added the foghorn",
+          "text": "sound/foghorn.ogg: 2.1 seconds, every 90 seconds"
+        },
+        {
+          "at": { "day": 0, "time": "14:01" },
+          "kind": "run",
+          "line": "Checked whether the foghorn can be heard: no",
+          "text": "try 1\nopen the game, wait 90 seconds, listen\nthe browser refused to play: nobody has clicked yet\nheard: nothing"
+        },
+        {
+          "at": { "day": 0, "time": "14:17" },
+          "kind": "run",
+          "line": "Checked again: no",
+          "text": "try 4\nopen the game, wait 100 seconds, listen\nthe browser refused to play: nobody has clicked yet\nheard: nothing"
+        },
+        {
+          "at": { "day": 0, "time": "14:38" },
+          "kind": "think",
+          "line": "The file is fine.",
+          "text": "I measured the file: 2.1 seconds, and loud enough. The game calls it at the right moment, I can see that. Then there's silence. Maybe the harbour is still loading at that point. I'll wait longer next time."
+        },
+        {
+          "at": { "day": 0, "time": "14:54" },
+          "kind": "read",
+          "line": "Read your message to everyone"
+        },
+        {
+          "at": { "day": 0, "time": "15:17" },
+          "kind": "run",
+          "line": "Checked for the 14th time: no",
+          "text": "try 14\nopen the game, wait 150 seconds, listen\nthe browser refused to play: nobody has clicked yet\nheard: nothing"
+        }
+      ]
+    },
+    {
+      "id": "teasel",
+      "name": "Teasel",
+      "job": "New issues",
+      "project": "tinwave",
+      "started_by": "you",
+      "started": { "day": -12, "time": "09:30" },
+      "asked": [
+        {
+          "by": "you",
+          "at": { "day": -12, "time": "09:30" },
+          "text": "You hear about every new issue in Tinwave. Take it if it's small and clear, if nobody else is on it, and if a listener would notice. Then start at once. If not, tell me why in one sentence. Never open a pull request when all three places are taken."
+        }
+      ],
+      "state": "working",
+      "since": { "day": 0, "time": "14:46" },
+      "states": [
+        {
+          "at": { "day": -1, "time": "11:20" },
+          "state": "working",
+          "why": "Took issue 1179."
+        },
+        {
+          "at": { "day": -1, "time": "17:05" },
+          "state": "done",
+          "why": "Listens for new issues."
+        },
+        {
+          "at": { "day": 0, "time": "08:14" },
+          "state": "working",
+          "why": "Looks at issue 1198."
+        },
+        {
+          "at": { "day": 0, "time": "08:17" },
+          "state": "done",
+          "why": "Listens for new issues."
+        },
+        {
+          "at": { "day": 0, "time": "10:02" },
+          "state": "working",
+          "why": "Looks at issue 1200."
+        },
+        {
+          "at": { "day": 0, "time": "10:06" },
+          "state": "done",
+          "why": "Listens for new issues."
+        },
+        {
+          "at": { "day": 0, "time": "11:37" },
+          "state": "working",
+          "why": "Looks at issue 1201."
+        },
+        {
+          "at": { "day": 0, "time": "11:58" },
+          "state": "done",
+          "why": "Listens for new issues."
+        },
+        {
+          "at": { "day": 0, "time": "13:05" },
+          "state": "working",
+          "why": "Looks at issue 1203."
+        },
+        {
+          "at": { "day": 0, "time": "13:06" },
+          "state": "done",
+          "why": "Listens for new issues."
+        },
+        {
+          "at": { "day": 0, "time": "14:46" },
+          "state": "working",
+          "why": "Took issue 1204."
+        }
+      ],
+      "line": "Works on issue 1204, the sleep timer. Took 1 of 5.",
+      "summary": "It hears about each new issue and decides within minutes. Four were not worth it, each for its own reason. The fifth is small, so it started five minutes after hearing of it.",
+      "messages_waiting": 0,
+      "steps": [
+        {
+          "at": { "day": -1, "time": "11:24" },
+          "kind": "search",
+          "line": "Looked for where the volume is kept",
+          "text": "player/volume.ts, line 22: one volume for everything"
+        },
+        {
+          "at": { "day": -1, "time": "16:48" },
+          "kind": "change",
+          "line": "The volume stays where you left it",
+          "text": "player/volume.ts: 9 lines added, 3 removed"
+        },
+        {
+          "at": { "day": -1, "time": "17:05" },
+          "kind": "open",
+          "line": "Opened pull request 1183",
+          "pull_request": 1183
+        },
+        {
+          "at": { "day": 0, "time": "08:17" },
+          "kind": "say",
+          "line": "Left issue 1198",
+          "text": "Someone else has been on it since 07:50.",
+          "issue": 1198
+        },
+        {
+          "at": { "day": 0, "time": "10:06" },
+          "kind": "say",
+          "line": "Left issue 1200",
+          "text": "That's a new feature, and the maintainers haven't said whether they want it.",
+          "issue": 1200
+        },
+        {
+          "at": { "day": 0, "time": "11:58" },
+          "kind": "say",
+          "line": "Left issue 1201",
+          "text": "I tried three times and couldn't make it happen. It needs the headphones.",
+          "issue": 1201
+        },
+        {
+          "at": { "day": 0, "time": "13:06" },
+          "kind": "say",
+          "line": "Left issue 1203",
+          "text": "It doesn't say what doesn't work. I asked.",
+          "issue": 1203
+        },
+        {
+          "at": { "day": 0, "time": "14:51" },
+          "kind": "say",
+          "line": "Took issue 1204",
+          "text": "Small, clear, nobody is on it, and everyone who falls asleep to the radio hears it.",
+          "issue": 1204
+        },
+        {
+          "at": { "day": 0, "time": "14:53" },
+          "kind": "search",
+          "line": "Looked for where the timer stops the sound",
+          "text": "player/sleep.ts, line 48: stop() at once, without a fade"
+        },
+        {
+          "at": { "day": 0, "time": "14:58" },
+          "kind": "think",
+          "line": "Ten seconds, and no new setting.",
+          "text": "The timer stops in the middle of a word. A fade would solve it. I could make its length a setting, but the maintainers said no to the last four new settings. So it's ten seconds for everyone, and I'll say why in the pull request. All places are taken, so it has to wait behind Woad's."
+        },
+        {
+          "at": { "day": 0, "time": "15:09" },
+          "kind": "change",
+          "line": "The timer fades out over ten seconds",
+          "text": "player/sleep.ts: 14 lines added, 2 removed"
+        },
+        {
+          "at": { "day": 0, "time": "15:12" },
+          "kind": "picture",
+          "line": "Started a page: Tinwave with the sleep timer",
+          "picture": "sleep-timer"
+        },
+        {
+          "at": { "day": 0, "time": "15:16" },
+          "kind": "run",
+          "line": "Runs the checks",
+          "text": "38 of 61 so far, all passed",
+          "running": true
+        }
+      ]
+    },
+    {
+      "id": "umber",
+      "name": "Umber",
+      "job": "What you see",
+      "project": "tinwave",
+      "started_by": "you",
+      "started": { "day": -6, "time": "10:12" },
+      "asked": [
+        {
+          "by": "you",
+          "at": { "day": -6, "time": "10:12" },
+          "text": "Fix issue 1140: long station names are cut off."
+        },
+        {
+          "by": "you",
+          "at": { "day": -3, "time": "15:20" },
+          "text": "Fix issue 1162: nobody can see the stop button in the dark theme."
+        }
+      ],
+      "state": "done",
+      "since": { "day": -3, "time": "16:52" },
+      "states": [
+        {
+          "at": { "day": -6, "time": "10:12" },
+          "state": "working"
+        },
+        {
+          "at": { "day": -6, "time": "12:48" },
+          "state": "done",
+          "why": "Pull request 1169 is open."
+        },
+        {
+          "at": { "day": -3, "time": "15:20" },
+          "state": "working"
+        },
+        {
+          "at": { "day": -3, "time": "16:52" },
+          "state": "done",
+          "why": "Pull request 1176 is open and passed every check."
+        }
+      ],
+      "line": "Done. 1176 waits for a review, 1169 isn't needed any more.",
+      "summary": "Two fixes, two pull requests. A maintainer wants to look at the stop button tomorrow. The long names were solved by somebody else at 22:14, and Umber asked you whether to close its own.",
+      "messages_waiting": 1,
+      "steps": [
+        {
+          "at": { "day": -6, "time": "12:31" },
+          "kind": "change",
+          "line": "Long station names go on in a second line",
+          "text": "ui/station-row.css: 6 lines added, 1 removed"
+        },
+        {
+          "at": { "day": -6, "time": "12:48" },
+          "kind": "open",
+          "line": "Opened pull request 1169",
+          "pull_request": 1169
+        },
+        {
+          "at": { "day": -3, "time": "15:31" },
+          "kind": "think",
+          "line": "Grey on grey.",
+          "text": "In the dark theme the stop button has the same grey as the bar behind it. A lighter grey would do, but then it looks as if you couldn't press it. The play button has a light ring, so stop gets the same ring."
+        },
+        {
+          "at": { "day": -3, "time": "16:22" },
+          "kind": "picture",
+          "line": "Made a picture: The stop button, before and after",
+          "picture": "stop-button"
+        },
+        {
+          "at": { "day": -3, "time": "16:40" },
+          "kind": "open",
+          "line": "Opened pull request 1176",
+          "pull_request": 1176
+        },
+        {
+          "at": { "day": -3, "time": "16:52" },
+          "kind": "run",
+          "line": "Ran the checks: 61 passed"
+        }
+      ]
+    },
+    {
+      "id": "woad",
+      "name": "Woad",
+      "job": "The last station",
+      "project": "tinwave",
+      "started_by": "you",
+      "started": { "day": 0, "time": "10:40" },
+      "asked": [
+        {
+          "by": "you",
+          "at": { "day": 0, "time": "10:40" },
+          "text": "Fix issue 1195: after an update Tinwave has forgotten the last station."
+        }
+      ],
+      "state": "stuck",
+      "since": { "day": 0, "time": "13:20" },
+      "states": [
+        {
+          "at": { "day": 0, "time": "10:40" },
+          "state": "working"
+        },
+        {
+          "at": { "day": 0, "time": "13:20" },
+          "state": "stuck",
+          "why": "Finished, but all three places are taken."
+        }
+      ],
+      "line": "Stuck: finished 2 hours ago, but there's no free place.",
+      "summary": "The fix is ready and passed every check. It can't be opened, because Tinwave allows three pull requests per person and three are open. If you close 1169, it goes in.",
+      "messages_waiting": 0,
+      "stuck": {
+        "since": { "day": 0, "time": "13:20" },
+        "kind": "no free place",
+        "noticed_by": "Woad",
+        "noticed": { "day": 0, "time": "13:20" },
+        "agent_says": "Finished, but all three places are taken.",
+        "would_help": "Close 1169.",
+        "would_help_from": "you"
+      },
+      "steps": [
+        {
+          "at": { "day": 0, "time": "10:44" },
+          "kind": "search",
+          "line": "Looked for where the last station is kept",
+          "text": "cache/last.json, and an update empties cache/"
+        },
+        {
+          "at": { "day": 0, "time": "10:52" },
+          "kind": "think",
+          "line": "It lies in the wrong place, that's all.",
+          "text": "A cache is there to be emptied, so every update takes the last station with it. It belongs with the settings. I'll read the old place once more on the first start, so that nobody has to look for their station again."
+        },
+        {
+          "at": { "day": 0, "time": "12:05" },
+          "kind": "change",
+          "line": "The last station is kept with the settings",
+          "text": "settings/last-station.ts is new\nplayer/start.ts: 7 lines added, 4 removed"
+        },
+        {
+          "at": { "day": 0, "time": "12:58" },
+          "kind": "run",
+          "line": "Ran the checks: 61 passed"
+        },
+        {
+          "at": { "day": 0, "time": "13:19" },
+          "kind": "run",
+          "line": "Wanted to open a pull request: 3 of 3 places are taken",
+          "text": "open: 1169, 1176, 1183"
+        }
+      ]
+    },
+    {
+      "id": "yarrow",
+      "name": "Yarrow",
+      "job": "The labels",
+      "project": "jam-labels",
+      "started_by": "you",
+      "started": { "day": 0, "time": "13:02" },
+      "asked": [
+        {
+          "by": "you",
+          "at": { "day": 0, "time": "13:02" },
+          "text": "Twelve labels for the market on Saturday: four jams, three sizes of jar. They should look written by hand, but I want to read them from two steps away. One A4 sheet, ready to print."
+        }
+      ],
+      "state": "done",
+      "since": { "day": 0, "time": "13:31" },
+      "states": [
+        {
+          "at": { "day": 0, "time": "13:02" },
+          "state": "working"
+        },
+        {
+          "at": { "day": 0, "time": "13:31" },
+          "state": "done",
+          "why": "One sheet with twelve labels."
+        }
+      ],
+      "line": "Done at 13:31. One sheet, twelve labels, ready to print.",
+      "summary": "Quince, sloe, green tomato, and pear with ginger. The fruit is big and written by hand, everything else is small print.",
+      "messages_waiting": 0,
+      "steps": [
+        {
+          "at": { "day": 0, "time": "13:04" },
+          "kind": "think",
+          "line": "One big word, and the rest small.",
+          "text": "From two steps away you read one word. So the fruit is big and written by hand, and the month and the weight are small print. Each jam gets its own colour. The three jars only differ in size."
+        },
+        {
+          "at": { "day": 0, "time": "13:21" },
+          "kind": "change",
+          "line": "Drew four fruits and wrote four words",
+          "text": "labels.svg"
+        },
+        {
+          "at": { "day": 0, "time": "13:29" },
+          "kind": "picture",
+          "line": "Made a picture: Twelve jam labels",
+          "picture": "twelve-labels"
+        },
+        {
+          "at": { "day": 0, "time": "13:30" },
+          "kind": "run",
+          "line": "Measured the sheet",
+          "text": "210 x 297 mm\n5 mm free on every side\nsmallest text: 7 pt"
+        }
+      ]
+    }
+  ],
+  "pull_requests": [
+    {
+      "number": 31,
+      "project": "foldmouth",
+      "by": "dunlin",
+      "title": "The boat leaves a wake",
+      "state": "ready",
+      "since": { "day": 0, "time": "14:09" },
+      "opened": { "day": 0, "time": "14:05" },
+      "states": [
+        {
+          "at": { "day": 0, "time": "14:05" },
+          "state": "checking"
+        },
+        {
+          "at": { "day": 0, "time": "14:09" },
+          "state": "ready"
+        }
+      ],
+      "line": "Ready. 4 of 4 checks passed, no conflict.",
+      "what": "The strips of water slide back together behind the boat, within four seconds.",
+      "checks": {
+        "passed": 4,
+        "failed": 0
+      },
+      "size": {
+        "files": 3,
+        "added": 118,
+        "removed": 9
+      },
+      "picture": "boat-turning",
+      "before": "boat-turning-before",
+      "after": "boat-turning",
+      "turn": {
+        "who": "you",
+        "to": "Say yes, or send it back."
+      },
+      "you_may_merge": true,
+      "you_can": ["merge", "send back", "close"]
+    },
+    {
+      "number": 32,
+      "project": "foldmouth",
+      "by": "rook",
+      "title": "Fourteen houses, folded",
+      "state": "checks failed",
+      "since": { "day": 0, "time": "14:39" },
+      "opened": { "day": 0, "time": "14:36" },
+      "states": [
+        {
+          "at": { "day": 0, "time": "14:36" },
+          "state": "checking"
+        },
+        {
+          "at": { "day": 0, "time": "14:39" },
+          "state": "checks failed"
+        }
+      ],
+      "line": "1 of 4 checks failed. Rook is repairing it.",
+      "what": "Fourteen houses that stand, each with its own door and its own roof.",
+      "checks": {
+        "passed": 3,
+        "failed": 1,
+        "name": "pictures under 2 MB",
+        "says": "houses/house-09.png has 3.4 MB"
+      },
+      "size": {
+        "files": 17,
+        "added": 1204,
+        "removed": 0
+      },
+      "picture": "fourteen-houses",
+      "after": "fourteen-houses",
+      "no_before": "There were no houses before.",
+      "turn": {
+        "who": "rook",
+        "to": "Make house 9 smaller."
+      },
+      "you_may_merge": true,
+      "not_yet": "One check failed.",
+      "you_can": ["send back", "close"]
+    },
+    {
+      "number": 1169,
+      "project": "tinwave",
+      "by": "umber",
+      "title": "Long station names go on in a second line",
+      "state": "solved elsewhere",
+      "since": { "day": -1, "time": "22:14" },
+      "issue": 1140,
+      "opened": { "day": -6, "time": "12:48" },
+      "states": [
+        {
+          "at": { "day": -6, "time": "12:48" },
+          "state": "waiting for a review"
+        },
+        {
+          "at": { "day": -1, "time": "22:14" },
+          "state": "solved elsewhere"
+        }
+      ],
+      "line": "Not needed any more. Somebody else's fix went in at 22:14.",
+      "what": "A long station name goes on in a second line instead of being cut off.",
+      "checks": {
+        "passed": 61,
+        "failed": 0
+      },
+      "size": {
+        "files": 1,
+        "added": 6,
+        "removed": 1
+      },
+      "solved_by": {
+        "number": 1181,
+        "title": "Wrap long names in every list",
+        "by": "Bastian",
+        "merged": { "day": -1, "time": "22:14" },
+        "agent_says": "It does the same as mine, and in two more lists."
+      },
+      "no_picture": "Somebody else's fix is already in, so there's nothing left to compare.",
+      "turn": {
+        "who": "you",
+        "to": "Close it."
+      },
+      "you_may_merge": false,
+      "who_may_merge": "The maintainers of Tinwave.",
+      "you_can": ["close"],
+      "closing": "Frees one of three places. Woad's fix goes in next."
+    },
+    {
+      "number": 1176,
+      "project": "tinwave",
+      "by": "umber",
+      "title": "A ring for the stop button in the dark theme",
+      "state": "waiting for a review",
+      "since": { "day": -3, "time": "16:40" },
+      "issue": 1162,
+      "opened": { "day": -3, "time": "16:40" },
+      "states": [
+        {
+          "at": { "day": -3, "time": "16:40" },
+          "state": "waiting for a review"
+        }
+      ],
+      "line": "Waits for a review. Odile wants to look at it tomorrow.",
+      "what": "The stop button gets the same ring as the play button, so you can see it in the dark.",
+      "checks": {
+        "passed": 61,
+        "failed": 0
+      },
+      "size": {
+        "files": 2,
+        "added": 11,
+        "removed": 2
+      },
+      "picture": "stop-button",
+      "before": "stop-button-before",
+      "after": "stop-button",
+      "turn": {
+        "who": "Odile",
+        "role": "maintainer",
+        "to": "Look at it on a small screen, tomorrow."
+      },
+      "you_may_merge": false,
+      "who_may_merge": "The maintainers of Tinwave.",
+      "last_word": {
+        "by": "Odile",
+        "role": "maintainer",
+        "at": { "day": 0, "time": "09:20" },
+        "text": "Nice, that was overdue. I want to see it on a small screen first, tomorrow."
+      },
+      "you_can": ["answer", "close"]
+    },
+    {
+      "number": 1183,
+      "project": "tinwave",
+      "by": "teasel",
+      "title": "The volume stays where you left it",
+      "state": "conflict",
+      "since": { "day": 0, "time": "11:52" },
+      "issue": 1179,
+      "opened": { "day": -1, "time": "17:05" },
+      "states": [
+        {
+          "at": { "day": -1, "time": "17:05" },
+          "state": "waiting for a review"
+        },
+        {
+          "at": { "day": 0, "time": "11:52" },
+          "state": "conflict"
+        }
+      ],
+      "line": "Conflict since 11:52, in 2 places of one file.",
+      "what": "After a restart Tinwave is as loud as you left it.",
+      "checks": {
+        "passed": 61,
+        "failed": 0,
+        "before_the_conflict": true
+      },
+      "size": {
+        "files": 1,
+        "added": 9,
+        "removed": 3
+      },
+      "conflict": {
+        "file": "player/volume.ts",
+        "places": 2,
+        "with": {
+          "number": 1188,
+          "title": "Each station has its own volume",
+          "by": "Ilya",
+          "merged": { "day": 0, "time": "11:52" }
+        },
+        "agent_says": "1188 keeps a volume for each station, mine keeps one for all. Both at once doesn't work."
+      },
+      "send_back_with": "1188 wins. Keep only what it doesn't do.",
+      "no_picture": "You can hear this change, but not see it.",
+      "turn": {
+        "who": "you",
+        "to": "Send it back to Teasel, or close it."
+      },
+      "you_may_merge": false,
+      "who_may_merge": "The maintainers of Tinwave.",
+      "you_can": ["send back", "close"]
+    }
+  ],
+  "pictures": [
+    {
+      "id": "stop-button",
+      "kind": "picture",
+      "title": "The stop button, before and after",
+      "by": "umber",
+      "project": "tinwave",
+      "at": { "day": -3, "time": "16:22" },
+      "file": "stop-button.webp",
+      "width": 1600,
+      "height": 1000,
+      "belongs_to": {
+        "pull_request": 1176
+      },
+      "why": "The stop button has the same ring as the play button now, so you can see it in the dark theme.",
+      "shows": "The bottom bar of a radio app in its dark theme, seen straight on, very large. Left: the name of a station and a small level of the sound. Right: two round buttons, play and stop. Nearly black background, warm grey letters. The stop button has a thin light ring and a light square in the middle.",
+      "before": {
+        "id": "stop-button-before",
+        "file": "stop-button-before.webp",
+        "at": { "day": -3, "time": "16:22" },
+        "shows": "The same bar. The stop button is there, but its square is almost the same grey as the bar, and the ring is missing. You see an empty space next to play."
+      },
+      "at_a_glance": "Before: where's stop? After: there."
+    },
+    {
+      "id": "harbour-first-cut",
+      "kind": "picture",
+      "title": "The harbour, first cut",
+      "by": "bracken",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "00:52" },
+      "file": "harbour-first-cut.webp",
+      "width": 1920,
+      "height": 1080,
+      "why": "The first look at hill, quay and water, before any house stands.",
+      "shows": "A harbour in late afternoon light, cut from paper and seen from the water. Five hills behind each other, each its own sheet, from pale sand at the back to deep green at the front. A long quay with an edge that is too straight. Water in long blue strips. Every sheet throws one soft shadow to the right. No houses, no people. Matte paper with visible fibres.",
+      "at_a_glance": "This is paper. The quay is too clean."
+    },
+    {
+      "id": "fourteen-houses",
+      "kind": "picture",
+      "title": "Fourteen houses, flat",
+      "by": "rook",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "01:37" },
+      "file": "fourteen-houses.webp",
+      "width": 1600,
+      "height": 1600,
+      "belongs_to": {
+        "pull_request": 32
+      },
+      "why": "All houses side by side before they're folded, to see whether any two look alike.",
+      "shows": "A cutting sheet from above: fourteen paper houses, unfolded, in rows on dark grey card. White, ochre, brick red and slate blue. Fold lines are pressed in, not drawn. Every door is different: one round, one in two halves, one far too tall, one leaning, one with a missing step. No two roofs are the same.",
+      "at_a_glance": "Fourteen, and all different."
+    },
+    {
+      "id": "dusk",
+      "kind": "picture",
+      "title": "Dusk at the third letter",
+      "by": "larch",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "02:54" },
+      "file": "dusk.webp",
+      "width": 1920,
+      "height": 1080,
+      "why": "Three blue sheets behind the scene. The paper keeps its colour.",
+      "shows": "The same harbour at dusk, with its torn quay and still without houses. The sky is a greyish blue, and above the hills there's a pale strip of mauve, as if the light had been cut out there. The hills go from lilac at the back to a dark blue green at the front, the water lies in blue strips. Nothing is black, and you can still see the fibres.",
+      "at_a_glance": "Evening, and still paper."
+    },
+    {
+      "id": "eleven-houses",
+      "kind": "picture",
+      "title": "Eleven houses on the hill",
+      "by": "bracken",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "11:50" },
+      "file": "eleven-houses.webp",
+      "width": 1920,
+      "height": 1080,
+      "why": "Eleven stand. For the other three the hill needs a second step.",
+      "shows": "The harbour in daylight with a pale round sun. Eleven folded houses stand on the hill in three rows, in white, ochre, brick red and slate blue. Each has a different roof and a different door: round, in two halves, far too tall, leaning, with a missing step. In front of them the torn quay, and nobody on it yet.",
+      "at_a_glance": "People could live here."
+    },
+    {
+      "id": "five-evenings",
+      "kind": "picture",
+      "title": "Five evenings, one under the other",
+      "by": "larch",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "12:46" },
+      "file": "five-evenings.webp",
+      "width": 1200,
+      "height": 3375,
+      "why": "One evening for each letter, to see whether night falls evenly.",
+      "shows": "The same view of the harbour five times, one under the other. At the top it's late afternoon, and each evening below is darker than the one above it. In the third the windows are lit. In the fifth, hill, houses and quay are almost one deep blue, and only the windows are left. It's nearly three times as tall as it's wide.",
+      "at_a_glance": "Four even steps, and then a big one."
+    },
+    {
+      "id": "twelve-labels",
+      "kind": "picture",
+      "title": "Twelve jam labels",
+      "by": "yarrow",
+      "project": "jam-labels",
+      "at": { "day": 0, "time": "13:29" },
+      "file": "twelve-labels.webp",
+      "width": 1240,
+      "height": 1754,
+      "why": "The finished sheet, the way it comes out of the printer.",
+      "shows": "An A4 sheet with twelve labels in four rows of three: large, medium, small. Each row is one jam with its own colour: quince yellow, sloe blue-black, green tomato, pear with ginger in pale brown. One big handwritten word on each, a small drawn fruit, the month and the weight in small print. Off-white paper, thin marks for cutting.",
+      "at_a_glance": "Readable from far away. Ready."
+    },
+    {
+      "id": "nine-people",
+      "kind": "picture",
+      "title": "Nine people on the quay",
+      "by": "sorrel",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "13:48" },
+      "file": "nine-people.webp",
+      "width": 1920,
+      "height": 1080,
+      "why": "The people for the first time, in their places on the quay.",
+      "shows": "Nine small paper people on the grey quay, waiting: one with a dog, two under one umbrella, a boy on a crate, one with a net, two who look away from each other, one asleep, and a woman who looks straight at you. This picture is wrong on purpose: every shoulder and head has a hard white highlight, and the coats have a soft gradient, so that they look like shiny plastic toys in a world of paper.",
+      "at_a_glance": "Good people, wrong material. They shine."
+    },
+    {
+      "id": "boat-turning",
+      "kind": "picture",
+      "title": "The boat turning",
+      "by": "dunlin",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "13:52" },
+      "file": "boat-turning.webp",
+      "width": 1600,
+      "height": 1600,
+      "belongs_to": {
+        "pull_request": 31
+      },
+      "why": "The water closes behind the boat, four seconds after it has passed.",
+      "shows": "Straight from above: a small folded boat, brick red, turns left in a harbour made of long blue paper strips. The strips are pushed apart behind it in a curve. Close to the boat the gap is wide and dark, further back it closes, and at the end the strips lie side by side again. Two oars, one lifted.",
+      "before": {
+        "id": "boat-turning-before",
+        "file": "boat-turning-before.webp",
+        "at": { "day": 0, "time": "02:12" },
+        "shows": "The same boat in the same turn. The strips behind it lie as if nobody had been there."
+      },
+      "at_a_glance": "You see where it came from."
+    },
+    {
+      "id": "row-yourself",
+      "kind": "page",
+      "title": "The boat, to row yourself",
+      "by": "dunlin",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "13:58" },
+      "file": "row-yourself.webp",
+      "width": 1600,
+      "height": 1000,
+      "address": "127.0.0.1:4173",
+      "running": true,
+      "why": "Two keys, one for each oar. Try the turn in front of the quay.",
+      "shows": "A page you can use. The boat from above on the paper water, in the middle of a turn, with its dark wake closing behind it. At the bottom two keys: A for the left oar, L for the right one.",
+      "at_a_glance": "A boat and two keys."
+    },
+    {
+      "id": "night-windows",
+      "kind": "picture",
+      "title": "The last letter, windows only",
+      "by": "larch",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "14:31" },
+      "file": "night-windows.webp",
+      "width": 1920,
+      "height": 1080,
+      "belongs_to": {
+        "question": "larch"
+      },
+      "why": "One of two answers to: how dark should it be at the last door?",
+      "shows": "The same harbour at night, seen from the boat. Almost everything is one deep blue. Eleven houses can only be guessed from their lit windows, warm yellow, as if a lamp stood behind the paper. One window is lit further down than the others, next to a door with a missing step. No moon.",
+      "at_a_glance": "You have to look for the door."
+    },
+    {
+      "id": "night-moon",
+      "kind": "picture",
+      "title": "The last letter, by moonlight",
+      "by": "larch",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "14:33" },
+      "file": "night-moon.webp",
+      "width": 1920,
+      "height": 1080,
+      "belongs_to": {
+        "question": "larch"
+      },
+      "why": "The other answer to: how dark should it be at the last door?",
+      "shows": "The same view as the picture with the windows only, from the same place. A round paper moon hangs above the hill, cut out and lit from behind. Hills, quay, houses and doors are all visible in cool blue greys, with long soft shadows. The windows are lit too, but they hardly stand out.",
+      "at_a_glance": "You see everything. Calm."
+    },
+    {
+      "id": "sleep-timer",
+      "kind": "page",
+      "title": "Tinwave with the sleep timer",
+      "by": "teasel",
+      "project": "tinwave",
+      "at": { "day": 0, "time": "15:12" },
+      "file": "sleep-timer.webp",
+      "width": 1600,
+      "height": 1000,
+      "address": "127.0.0.1:5180",
+      "running": true,
+      "why": "The timer fades out over ten seconds now. Set to one minute, so that you can hear it.",
+      "shows": "A page you can use: the radio app in its dark theme. On the left six stations, one of them is playing. On the right the sleep timer in very large digits, 0:07, and below it one line: Fades out over ten seconds. The timer is set to one minute.",
+      "at_a_glance": "Seven seconds left, and it's getting quieter."
+    },
+    {
+      "id": "lighter-coats",
+      "kind": "picture",
+      "title": "Four people, without shine",
+      "by": "sorrel",
+      "project": "foldmouth",
+      "at": { "day": 0, "time": "15:16" },
+      "file": "lighter-coats.webp",
+      "width": 1920,
+      "height": 1080,
+      "replaces": "nine-people",
+      "why": "Lighter coats instead of a light line on the shoulder. Five are still missing.",
+      "shows": "Four of the nine people on the grey quay, now matte: one in a cream coat with a dog, two under a red umbrella in light blue and rose, and a boy in yellow on a crate. No highlight anywhere, only soft shadows. The right half of the quay is empty, because the other five aren't cut yet.",
+      "at_a_glance": "Paper again, and half the quay is empty."
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "umber",
+      "to": "you",
+      "at": { "day": -1, "time": "22:20" },
+      "text": "Somebody else's fix for 1140 went in at 22:14, so 1169 isn't needed any more. Shall I close it?",
+      "got": [
+        {
+          "who": "you",
+          "state": "queued"
+        }
+      ]
+    },
+    {
+      "id": "m2",
+      "from": "clove",
+      "to": "alder",
+      "at": { "day": -1, "time": "23:48" },
+      "text": "Five letters are written. The third names Ottilie. Is that too early?",
+      "got": [
+        {
+          "who": "alder",
+          "state": "answered",
+          "read": { "day": 0, "time": "00:58" },
+          "answered": { "day": 0, "time": "01:02" },
+          "answer": "Yes. Write about something smaller. The fifth letter has to be the first that names her."
+        }
+      ]
+    },
+    {
+      "id": "m3",
+      "from": "alder",
+      "to": "bracken",
+      "at": { "day": 0, "time": "01:02" },
+      "text": "The hills are right. The quay is too clean, tear its edge.",
+      "got": [
+        {
+          "who": "bracken",
+          "state": "answered",
+          "read": { "day": 0, "time": "01:03" },
+          "answered": { "day": 0, "time": "01:44" },
+          "answer": "Torn. The hill and the quay stand."
+        }
+      ]
+    },
+    {
+      "id": "m4",
+      "from": "clove",
+      "to": "alder",
+      "at": { "day": 0, "time": "01:31" },
+      "text": "The third letter is new. It's about eels now.",
+      "got": [
+        {
+          "who": "alder",
+          "state": "answered",
+          "read": { "day": 0, "time": "03:10" },
+          "answered": { "day": 0, "time": "03:12" },
+          "answer": "Good. All five are in."
+        }
+      ]
+    },
+    {
+      "id": "m5",
+      "from": "rook",
+      "to": "bracken",
+      "at": { "day": 0, "time": "01:40" },
+      "text": "Fourteen houses are cut, lying flat.",
+      "got": [
+        {
+          "who": "bracken",
+          "state": "answered",
+          "read": { "day": 0, "time": "01:41" },
+          "answered": { "day": 0, "time": "09:02" },
+          "answer": "They're good. Fold them so that they stand, and send them as one pull request."
+        }
+      ]
+    },
+    {
+      "id": "m6",
+      "from": "dunlin",
+      "to": "alder",
+      "at": { "day": 0, "time": "02:15" },
+      "text": "The boat rows. Two oars, two keys, and it's always a little late.",
+      "got": [
+        {
+          "who": "alder",
+          "state": "read",
+          "read": { "day": 0, "time": "03:10" }
+        }
+      ]
+    },
+    {
+      "id": "m7",
+      "from": "larch",
+      "to": "alder",
+      "at": { "day": 0, "time": "02:58" },
+      "text": "Dusk works up to the third letter. Shall I go on to full night?",
+      "got": [
+        {
+          "who": "alder",
+          "state": "answered",
+          "read": { "day": 0, "time": "03:10" },
+          "answered": { "day": 0, "time": "09:10" },
+          "answer": "Yes, please. Full night at the fifth."
+        }
+      ]
+    },
+    {
+      "id": "m8",
+      "from": "alder",
+      "to": "bracken",
+      "at": { "day": 0, "time": "08:52" },
+      "text": "Put the houses on the hill now, and people on the quay.",
+      "got": [
+        {
+          "who": "bracken",
+          "state": "answered",
+          "read": { "day": 0, "time": "08:55" },
+          "answered": { "day": 0, "time": "09:06" },
+          "answer": "Rook folds the houses. A new one, Sorrel, does the people."
+        }
+      ]
+    },
+    {
+      "id": "m9",
+      "from": "you",
+      "to": "dunlin",
+      "at": { "day": 0, "time": "10:31" },
+      "text": "The boat is right. But the water behind it should close again, slowly, like a cut that heals.",
+      "got": [
+        {
+          "who": "dunlin",
+          "state": "answered",
+          "read": { "day": 0, "time": "10:35" },
+          "answered": { "day": 0, "time": "10:36" },
+          "answer": "Yes. I'll let the strips slide back together behind it."
+        }
+      ]
+    },
+    {
+      "id": "m19",
+      "from": "you",
+      "to": "everyone",
+      "at": { "day": 0, "time": "13:04" },
+      "text": "I'm away for about an hour and a half. Decide small things yourselves, and make a picture of anything I should see.",
+      "got": [
+        {
+          "who": "larch",
+          "state": "answered",
+          "read": { "day": 0, "time": "13:05" },
+          "answered": { "day": 0, "time": "13:08" },
+          "answer": "The small things, yes. How dark the last night gets isn't small. I'll make two pictures and ask you."
+        },
+        {
+          "who": "yarrow",
+          "state": "answered",
+          "read": { "day": 0, "time": "13:05" },
+          "answered": { "day": 0, "time": "13:06" },
+          "answer": "Good. Then I'll choose the four colours myself."
+        },
+        {
+          "who": "teasel",
+          "state": "read",
+          "read": { "day": 0, "time": "13:05" }
+        },
+        {
+          "who": "dunlin",
+          "state": "answered",
+          "read": { "day": 0, "time": "13:06" },
+          "answered": { "day": 0, "time": "13:07" },
+          "answer": "You'll get the wake from above, and a page where you can row it yourself."
+        },
+        {
+          "who": "sorrel",
+          "state": "read",
+          "read": { "day": 0, "time": "13:06" }
+        },
+        {
+          "who": "bracken",
+          "state": "read",
+          "read": { "day": 0, "time": "13:07" }
+        },
+        {
+          "who": "woad",
+          "state": "read",
+          "read": { "day": 0, "time": "13:08" }
+        },
+        {
+          "who": "alder",
+          "state": "answered",
+          "read": { "day": 0, "time": "13:09" },
+          "answered": { "day": 0, "time": "13:11" },
+          "answer": "Good. I'll begin to join everything before you're back."
+        },
+        {
+          "who": "rook",
+          "state": "read",
+          "read": { "day": 0, "time": "13:10" }
+        },
+        {
+          "who": "madder",
+          "state": "read",
+          "read": { "day": 0, "time": "13:12" }
+        },
+        {
+          "who": "clove",
+          "state": "queued",
+          "why": "Done. It reads this when it starts again."
+        },
+        {
+          "who": "umber",
+          "state": "queued",
+          "why": "Done. It reads this when it starts again."
+        }
+      ]
+    },
+    {
+      "id": "m10",
+      "from": "woad",
+      "to": "you",
+      "at": { "day": 0, "time": "13:20" },
+      "text": "The last station survives an update now. I can't open the pull request, all three places are taken.",
+      "got": [
+        {
+          "who": "you",
+          "state": "read",
+          "read": { "day": 0, "time": "14:46" }
+        }
+      ]
+    },
+    {
+      "id": "m11",
+      "from": "yarrow",
+      "to": "you",
+      "at": { "day": 0, "time": "13:31" },
+      "text": "Twelve labels on one sheet. The smallest text is 7 pt, that's the weight on the small jar.",
+      "got": [
+        {
+          "who": "you",
+          "state": "read",
+          "read": { "day": 0, "time": "14:46" }
+        }
+      ]
+    },
+    {
+      "id": "m12",
+      "from": "bracken",
+      "to": "alder",
+      "at": { "day": 0, "time": "14:12" },
+      "text": "Eleven of fourteen houses stand. For the other three the hill needs a second step. I'm cutting it.",
+      "got": [
+        {
+          "who": "alder",
+          "state": "queued",
+          "why": "In one step since 13:51. It reads between two steps."
+        }
+      ]
+    },
+    {
+      "id": "m13",
+      "from": "dunlin",
+      "to": "alder",
+      "at": { "day": 0, "time": "14:20" },
+      "text": "31 is open and passed every check. Do I do the splash of the oars, or does Madder?",
+      "got": [
+        {
+          "who": "alder",
+          "state": "queued",
+          "why": "In one step since 13:51. It reads between two steps."
+        }
+      ]
+    },
+    {
+      "id": "m14",
+      "from": "rook",
+      "to": "bracken",
+      "at": { "day": 0, "time": "14:40" },
+      "text": "32 is open. One check failed, house 9 is too big. I'm repairing it.",
+      "got": [
+        {
+          "who": "bracken",
+          "state": "read",
+          "read": { "day": 0, "time": "14:55" }
+        }
+      ]
+    },
+    {
+      "id": "m15",
+      "from": "madder",
+      "to": "alder",
+      "at": { "day": 0, "time": "14:41" },
+      "text": "The foghorn stays silent in my check and I can't find out why. Do you hear it?",
+      "got": [
+        {
+          "who": "alder",
+          "state": "queued",
+          "why": "In one step since 13:51. It reads between two steps."
+        }
+      ]
+    },
+    {
+      "id": "m16",
+      "from": "you",
+      "to": "alder",
+      "at": { "day": 0, "time": "14:47" },
+      "text": "Can I play it tonight?",
+      "got": [
+        {
+          "who": "alder",
+          "state": "queued",
+          "why": "In one step since 13:51. It reads between two steps."
+        }
+      ]
+    },
+    {
+      "id": "m17",
+      "from": "you",
+      "to": "sorrel",
+      "at": { "day": 0, "time": "14:50" },
+      "text": "The people look like plastic toys. Paper doesn't shine.",
+      "got": [
+        {
+          "who": "sorrel",
+          "state": "answered",
+          "read": { "day": 0, "time": "14:53" },
+          "answered": { "day": 0, "time": "14:57" },
+          "answer": "You're right. I gave them a light line on the shoulder so that you'd see them in front of the quay. They get lighter coats instead."
+        }
+      ]
+    },
+    {
+      "id": "m18",
+      "from": "you",
+      "to": "everyone in Foldmouth",
+      "at": { "day": 0, "time": "14:52" },
+      "text": "No shine anywhere, please. It's paper: matte, with a soft shadow where two sheets meet.",
+      "got": [
+        {
+          "who": "larch",
+          "state": "answered",
+          "read": { "day": 0, "time": "14:52" },
+          "answered": { "day": 0, "time": "14:53" },
+          "answer": "Mine has none. The light comes from behind."
+        },
+        {
+          "who": "sorrel",
+          "state": "read",
+          "read": { "day": 0, "time": "14:53" }
+        },
+        {
+          "who": "madder",
+          "state": "read",
+          "read": { "day": 0, "time": "14:54" }
+        },
+        {
+          "who": "bracken",
+          "state": "answered",
+          "read": { "day": 0, "time": "14:55" },
+          "answered": { "day": 0, "time": "14:58" },
+          "answer": "Found some on the wet strip of the quay and on the windows. I'm taking it out."
+        },
+        {
+          "who": "rook",
+          "state": "answered",
+          "read": { "day": 0, "time": "14:58" },
+          "answered": { "day": 0, "time": "14:59" },
+          "answer": "The houses have none."
+        },
+        {
+          "who": "alder",
+          "state": "queued",
+          "why": "In one step since 13:51. It reads between two steps."
+        },
+        {
+          "who": "clove",
+          "state": "queued",
+          "why": "Done. It reads this when it starts again."
+        },
+        {
+          "who": "dunlin",
+          "state": "queued",
+          "why": "Done. It reads this when it starts again."
+        }
+      ]
+    }
+  ],
+  "issues": [
+    {
+      "number": 1198,
+      "project": "tinwave",
+      "title": "Crash when a station has no name",
+      "told": { "day": 0, "time": "08:14" },
+      "decided": { "day": 0, "time": "08:17" },
+      "taken": false,
+      "why": "Someone else has been on it since 07:50."
+    },
+    {
+      "number": 1200,
+      "project": "tinwave",
+      "title": "Please show lyrics",
+      "told": { "day": 0, "time": "10:02" },
+      "decided": { "day": 0, "time": "10:06" },
+      "taken": false,
+      "why": "That's a new feature, and the maintainers haven't said whether they want it."
+    },
+    {
+      "number": 1201,
+      "project": "tinwave",
+      "title": "Sound comes late with wireless headphones",
+      "told": { "day": 0, "time": "11:37" },
+      "decided": { "day": 0, "time": "11:58" },
+      "taken": false,
+      "why": "I tried three times and couldn't make it happen. It needs the headphones."
+    },
+    {
+      "number": 1203,
+      "project": "tinwave",
+      "title": "doesnt work",
+      "told": { "day": 0, "time": "13:05" },
+      "decided": { "day": 0, "time": "13:06" },
+      "taken": false,
+      "why": "It doesn't say what doesn't work. I asked."
+    },
+    {
+      "number": 1204,
+      "project": "tinwave",
+      "title": "Sleep timer cuts the news off in the middle of a word",
+      "told": { "day": 0, "time": "14:46" },
+      "decided": { "day": 0, "time": "14:51" },
+      "taken": true,
+      "why": "Small, clear, nobody is on it, and everyone who falls asleep to the radio hears it."
+    }
+  ],
+  "moments": [
+    {
+      "id": "morning",
+      "at": { "day": 0, "time": "08:10" },
+      "title": "The morning after",
+      "away_since": { "day": -1, "time": "21:58" },
+      "good_for": "A quiet return. Seven are done, nobody asks anything, and one pull request can be closed.",
+      "lines": {
+        "foldmouth": "The first round is done. 4 new pictures. Alder is planning the next one.",
+        "tinwave": "3 of 3 places are taken. 1169 isn't needed any more."
+      },
+      "counts": {
+        "asks": 0,
+        "stuck": 0,
+        "working": 1,
+        "done": 7,
+        "not_started": 4
+      },
+      "new_pictures": ["harbour-first-cut", "fourteen-houses", "boat-turning-before", "dusk"],
+      "new_pages": [],
+      "needs_you": ["1169"]
+    },
+    {
+      "id": "back",
+      "at": { "day": 0, "time": "14:45" },
+      "title": "Back after a hundred minutes",
+      "away_since": { "day": 0, "time": "13:05" },
+      "good_for": "A busy return, and the wall: five new pictures and one page since 13:05, and one of the pictures is visibly wrong.",
+      "lines": {
+        "foldmouth": "1 asks you something, 1 is stuck, 4 are working, 2 are done. 4 new pictures, 1 new page.",
+        "tinwave": "3 of 3 places are taken. Woad is finished and waits for one.",
+        "jam-labels": "Done at 13:31. 1 new picture."
+      },
+      "counts": {
+        "asks": 1,
+        "stuck": 2,
+        "working": 4,
+        "done": 5,
+        "not_started": 0
+      },
+      "new_pictures": ["twelve-labels", "nine-people", "boat-turning", "night-windows", "night-moon"],
+      "new_pages": ["row-yourself"],
+      "needs_you": ["larch", "madder", "1169", "31", "1183"]
+    },
+    {
+      "id": "once",
+      "at": { "day": 0, "time": "14:52" },
+      "title": "One sentence for everyone",
+      "good_for": "Saying something once: eight agents get the same sentence. Sorrel has its own message on top, and Alder already has four waiting.",
+      "lines": {
+        "foldmouth": "1 asks you something, 1 is stuck, 4 are working, 2 are done.",
+        "tinwave": "3 of 3 places are taken. Woad is finished and waits for one.",
+        "jam-labels": "Done at 13:31."
+      },
+      "counts": {
+        "asks": 1,
+        "stuck": 2,
+        "working": 5,
+        "done": 4,
+        "not_started": 0
+      },
+      "needs_you": ["larch", "madder", "1169", "31", "1183"]
+    },
+    {
+      "id": "now",
+      "at": { "day": 0, "time": "15:20" },
+      "title": "Half an hour later",
+      "good_for": "Everything at once: the tree, the question, both kinds of stuck, five pull requests, and who has read your sentence.",
+      "lines": {
+        "foldmouth": "8 agents: 1 asks you something, 1 is stuck, 4 are working, 2 are done.",
+        "tinwave": "3 of 3 places are taken. Close 1169 and Woad's fix can go in.",
+        "jam-labels": "Done at 13:31. Twelve labels on one sheet, ready to print."
+      },
+      "counts": {
+        "asks": 1,
+        "stuck": 2,
+        "working": 5,
+        "done": 4,
+        "not_started": 0
+      },
+      "needs_you": ["larch", "madder", "1169", "31", "1183"]
+    }
+  ]
+}

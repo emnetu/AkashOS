@@ -137,8 +137,8 @@ pub enum RunState {
     NeedsYou,
     /// Finished, and waiting for a review.
     Ready,
-    /// Finished, and the agent that started it has its report. The person decides about the
-    /// result of the one at the top.
+    /// Finished, with nothing left to decide here: the agent that started it has its report, or
+    /// its result went another way, such as a pull request.
     Reported,
     Applied,
     /// By the person, because the service restarted, or because the person wanted nothing of
@@ -176,6 +176,8 @@ pub struct Run {
     pub state: RunState,
     /// A restart of AkashOS stopped it, not the person. It can go on where it was.
     pub cut_off: bool,
+    /// The person wanted nothing of its result. Its copy is still here, and words send it back.
+    pub refused: bool,
     /// Only while it is at work.
     pub stuck: Option<RunStuck>,
     pub since_ms: i64,
@@ -249,6 +251,7 @@ pub enum RunStepKind {
     Started,
     /// What it thought, as far as its program shows that.
     Thought,
+    /// To the agent in `run`, or to the person.
     Said,
     Looked,
     Read,

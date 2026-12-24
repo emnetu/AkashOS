@@ -117,7 +117,7 @@ impl Draft {
         }
         self.record.state = state;
         self.record.because = because.into();
-        self.record.cut_off = false;
+        (self.record.cut_off, self.record.refused) = (false, false);
     }
 
     /// A new question, or the same one again after the agent had another look.
@@ -355,6 +355,13 @@ impl Office {
         records.filter(|record| wanted(record)).cloned().collect()
     }
 
+    /// As the window sees them.
+    pub fn views(&self, wanted: impl Fn(&Record) -> bool) -> Vec<Run> {
+        let shown = self.shown();
+        let runs = shown.runs.values().filter(|live| wanted(&live.record));
+        runs.map(|live| self.view(live)).collect()
+    }
+
     pub fn record(&self, run: &RunId) -> Result<Record> {
         let shown = self.shown();
         let live = shown.runs.get(run).ok_or(GONE)?;
@@ -404,6 +411,7 @@ impl Office {
             by: record.by.clone(),
             state: record.state,
             cut_off: record.cut_off,
+            refused: record.closed(),
             stuck: None,
             since_ms: record.since_ms,
             because: record.because.clone(),
