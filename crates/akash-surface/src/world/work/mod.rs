@@ -203,7 +203,13 @@ pub fn pulls(world: World, place: Place) -> ReadSignal<Option<PullRequests>> {
 
 /// Goes to one of them. `Esc` leads back to where that was asked for.
 pub fn open_pull(world: World, place: Place, number: u64) {
-    Area::of(world).work(place).open_pull(number);
+    try_open_pull(world, place, number);
+}
+
+/// A successful visit records exactly one step for Esc. On refusal the
+/// caller keeps its position, even when the list arrives later.
+pub fn try_open_pull(world: World, place: Place, number: u64) -> bool {
+    Area::of(world).work(place).open_pull(number)
 }
 
 /// The ways to every file, in the line with the project's name. Below an open file they
@@ -313,19 +319,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
                 return None;
             };
             if let Some(number) = number {
-                // The list normally selects its first row when a selection is gone.
-                // A link to one specific pull must never lead to another instead.
-                let present = work.pulls.now.with_untracked(|list| {
-                    list.as_ref()
-                        .is_some_and(|list| pull::rows::find(list, number).is_some())
-                });
-                if present {
-                    work.open_pull(number);
-                } else {
-                    world.trouble(format!(
-                        "Pull request {number} isn't in this project's list."
-                    ));
-                }
+                work.open_pull(number);
             } else {
                 world.draw_place(work.place);
                 work.step();
