@@ -190,9 +190,11 @@ impl Find {
             let head = asked.trim_start().get(..kind.len());
             head.is_some_and(|head| head.eq_ignore_ascii_case(kind))
         };
-        let asks = if begins(FILE) {
+        let file = begins(FILE);
+        let find = begins(FIND) || query::literal_text(&asked);
+        let asks = if file {
             Some("Find a file")
-        } else if begins(FIND) {
+        } else if find {
             Some("Find in files")
         } else if query::is_place(&asked) {
             Some("Go to a line")
@@ -201,7 +203,7 @@ impl Find {
         };
         let sure = asks.is_some();
         let search = match &query {
-            Query::Words(words) if begins(FILE) || begins(FIND) => Some(words.text.clone()),
+            Query::Words(words) if file || find => Some(words.text.clone()),
             _ => None,
         };
         let looking = || Shown {
