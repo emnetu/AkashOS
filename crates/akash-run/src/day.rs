@@ -3,9 +3,11 @@
 
 #![allow(dead_code)]
 
+mod after;
 mod clock;
 mod doors;
 mod events;
+mod hands;
 mod pictures;
 mod player;
 mod scene;
