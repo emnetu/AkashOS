@@ -6,7 +6,7 @@
 
 use std::cmp::Reverse;
 
-use akash_proto::{Pace, PlaceId, ProjectId, Standing};
+use akash_proto::{Pace, PlaceId, ProjectId, SampleDay, Standing};
 use akash_space::{Camera, Direction, Point, Rect, Size, Slot, Table, Wanted, clear_spot, toward};
 use leptos::prelude::*;
 
@@ -73,8 +73,10 @@ pub struct World {
     pub in_terminal: RwSignal<bool>,
     /// The places are there.
     pub ready: RwSignal<bool>,
-    /// Places and things come from the sample, and the window says so.
+    /// The static #next/fixture has its own places and things.
     pub sample: bool,
+    /// A dedicated sample day still uses the service's projects, needs and stream.
+    pub sample_day: RwSignal<Option<SampleDay>>,
     owner: StoredValue<Owner>,
     keys: StoredValue<Key>,
 }
@@ -282,6 +284,7 @@ impl World {
             in_terminal: RwSignal::new(false),
             ready: RwSignal::new(false),
             sample,
+            sample_day: RwSignal::new(None),
             owner: StoredValue::new(Owner::current().expect("the world is made by its root")),
             keys: StoredValue::new(0),
         }

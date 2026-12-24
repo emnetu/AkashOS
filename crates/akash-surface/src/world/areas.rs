@@ -255,8 +255,16 @@ pub fn press(world: World, key: &Pressed) -> bool {
 
 /// The keys of the areas, as the page about keys shows them: what to press, and what it
 /// does.
-pub fn keys() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    work::KEYS.iter().chain(agents::KEYS).chain(system::KEYS)
+pub fn keys(sample_day: bool) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    work::KEYS
+        .iter()
+        .filter(move |_| !sample_day)
+        .chain(
+            agents::KEYS
+                .iter()
+                .filter(move |(key, _)| !sample_day || *key != "Ctrl Shift Enter"),
+        )
+        .chain(system::KEYS)
 }
 
 /// What can be done where someone is and fits the words. Without words, everything.

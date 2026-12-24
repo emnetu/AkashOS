@@ -1,0 +1,241 @@
+// This window has a service project and a real stream, but its day and offers are controlled.
+import assert from "node:assert/strict";
+import { after, afterEach, before, test } from "node:test";
+import { agent, memory } from "./memory.mjs";
+import { browser, clean, leave, noted, open, ready, still, where } from "./window.mjs";
+
+let chrome;
+before(async () => { chrome = await browser(); });
+afterEach(test => leave(chrome, test));
+after(() => chrome?.close());
+
+async function done(page) {
+  clean(page);
+  await page.context().close();
+}
+
+const project = "orchard";
+const refused = "You can’t start an agent in the sample day.";
+const offer = (label, deed) => ({ label, deed, effect: "", way_back: true });
+const start = offer("Prepare the task", { do: "prepare_run", project, task: "Update the index", practice: true });
+const question = {
+  id: "order", asks: "Keep the old order?", since_ms: 1, by_ms: null,
+  from: { from: "akash_os" }, holds_up: [], offers: [offer("Show keys", { do: "help" })],
+};
+const place = {
+  id: "green", name: "Orchard", project, spot: { x: 4500, y: 600 },
+  standing: { line: "One file changed on main.", pace: "quiet", since_ms: null, needs: [question] },
+};
+const mark = page => page.getByTestId("sample-day");
+const newAgent = page => page.locator(".w-preview-actions button").filter({ hasText: "New agent" });
+const comparison = page => page.locator(".w-line button").filter({ hasText: "One file changed" });
+const entries = page => page.getByTestId("entry").locator("strong");
+
+async function windowFor({ sample = true, places = [place], runs = [] } = {}) {
+  let view = null;
+  const streams = [];
+  const page = await open(chrome, {
+    hash: "#next", width: 1280, height: 720,
+    before: async page => {
+      await memory({ runs: () => runs }).before(page);
+      if (places.length) await page.addInitScript(() => {
+        function firstProject() {
+          const shown = el => el?.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+          if (![...document.querySelectorAll(".w-card[data-id=green], .w-place[data-id=green]")].some(shown)) {
+            return requestAnimationFrame(firstProject);
+          }
+          const label = document.querySelector(".w-rail [data-testid=sample-day]");
+          window.firstProject = shown(label) ? label.innerText : "";
+        }
+        requestAnimationFrame(firstProject);
+      });
+      page.on("request", request => {
+        if (request.url().endsWith("/api/stream")) streams.push(request.postDataJSON());
+      });
+      await page.route("**/api/world", route => route.fulfill({
+        json: { view, places, sample: sample ? { away: null } : null },
+      }));
+      await page.route("**/api/world/view", route => {
+        view = route.request().postDataJSON();
+        return route.fulfill({ status: 204 });
+      });
+      await page.route("**/api/live/repository", route => route.fulfill({
+        status: 404, json: { message: "This folder has no Git repository." },
+      }));
+      await page.route("**/api/live/search", route => route.fulfill({
+        json: { matches: [], cursor: null, partial: false },
+      }));
+    },
+  });
+  const refresh = async next => {
+    sample = next;
+    const reply = page.waitForResponse("**/api/world");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await reply;
+    await mark(page).waitFor({ state: next ? "visible" : "detached" });
+  };
+  await ready(page);
+  await still(page);
+  return { page, streams, refresh };
+}
+
+async function firstFrame(page, sample) {
+  await page.waitForFunction(() => typeof window.firstProject === "string");
+  assert.equal(await page.evaluate(() => window.firstProject),
+    sample ? "Sample day\nClose this window to leave." : "");
+}
+
+test("The first project frame and the restored project say Sample day, even without agents", async () => {
+  const { page, streams, refresh } = await windowFor();
+  await firstFrame(page, true);
+  assert(streams.some(sub => sub.world && sub.runs));
+  assert.equal(await page.getByText("Leave samples").count(), 0);
+  assert.equal(await newAgent(page).count(), 0);
+  assert(await page.getByRole("button", { name: "Open project" }).isVisible());
+  assert.equal(await page.getByTestId("flag").getAttribute("data-count"), "1");
+  await page.keyboard.press("F8");
+  await page.locator('[data-testid="need"][data-id="order"] button:focus').waitFor();
+  await still(page);
+  assert.equal((await where(page)).inside, place.id);
+  assert(await mark(page).isVisible());
+  assert(await page.locator(".w-line").filter({ hasText: place.standing.line }).isVisible());
+  assert.equal(await comparison(page).count(), 0);
+  await noted(page);
+  await page.reload();
+  await ready(page);
+  await still(page);
+  await firstFrame(page, true);
+  assert(await page.locator(".w[data-near]").count());
+  assert.equal(await comparison(page).count(), 0);
+  await refresh(false);
+  assert(await comparison(page).isVisible());
+  await refresh(true);
+  assert.equal(await comparison(page).count(), 0);
+  await done(page);
+});
+
+test("A streamed agent belongs to its project by ID and does not decide the day", async () => {
+  const run = agent(place, "Seed", "working", "Checking the order.");
+  run.by = { agent: "sample" };
+  run.project = "Earlier name";
+  const { page, refresh } = await windowFor({ runs: [run] });
+  await page.getByRole("button", { name: "Open project" }).click();
+  const card = page.locator('[data-testid="place"][data-id="green"] [data-id="agents/run/run-Seed"]');
+  await card.waitFor();
+  assert(await mark(page).isVisible());
+  await refresh(false);
+  assert(await card.isVisible());
+  assert.equal(await mark(page).count(), 0);
+  await done(page);
+});
+
+test("Refresh filters the open field and late replies without losing the selection", async () => {
+  const { page, refresh } = await windowFor({ sample: false });
+  await firstFrame(page, false);
+  assert(await newAgent(page).isVisible());
+  const held = Promise.withResolvers();
+  const attempts = [];
+  page.on("request", request => {
+    if (/\/api\/(ask|run\/|item\/)/.test(request.url())) attempts.push(new URL(request.url()).pathname);
+  });
+  await page.route("**/api/glance", async route => {
+    const { query, seq } = route.request().postDataJSON();
+    if (query === "later") await held.promise;
+    const offers = [start, offer("Unrelated message", { do: "show_item", id: "mail" })];
+    await route.fulfill({ json: { seq, offers, hits: [], suggestions: [], took_us: 0 } });
+  });
+  const field = page.getByTestId("ask");
+  await page.keyboard.press("Control+k");
+  await field.fill("update the index");
+  await entries(page).filter({ hasText: start.label }).waitFor();
+  await field.evaluate(input => input.setSelectionRange(2, 8));
+  await refresh(true);
+  assert.equal(await newAgent(page).count(), 0);
+  assert.deepEqual(await entries(page).allTextContents(), [refused]);
+  assert.equal(await field.inputValue(), "update the index");
+  const { focus, caret, end } = await where(page);
+  assert.deepEqual([focus, caret, end], ["ask", 2, 8]);
+  await refresh(false);
+  assert(await newAgent(page).isVisible());
+  assert.equal(await entries(page).first().innerText(), start.label);
+  const pending = page.waitForRequest("**/api/glance");
+  try {
+    await field.fill("later");
+    await pending;
+    await refresh(true);
+    await page.keyboard.press("Enter");
+  } finally {
+    held.resolve();
+  }
+  await page.getByTestId("said").filter({ hasText: refused }).waitFor();
+  assert.deepEqual(attempts, []);
+  assert.equal(await field.inputValue(), "later");
+  await done(page);
+});
+
+test("The day refuses service starts, project questions, files and servers but keeps reviews and messages", async () => {
+  const { page } = await windowFor();
+  const blocked = [
+    start.deed,
+    { do: "ask_project", project, question: "How does it work?" },
+    { do: "open_file", project, path: "README.md" },
+    { do: "find", project, words: "branch" },
+    { do: "compare", project },
+    { do: "open_server", port: 4173 },
+  ];
+  const review = offer("Review the result", { do: "review_run", run: "pear" });
+  const message = offer("Tell the team", { do: "say_to_runs", to: { are: "everyone" }, text: "Thank you" });
+  let offers;
+  await page.route("**/api/glance", route => route.fulfill({
+    json: { seq: route.request().postDataJSON().seq, offers, hits: [], suggestions: [], took_us: 0 },
+  }));
+  await page.keyboard.press("Control+k");
+  const field = page.getByTestId("ask");
+  for (const [at, deed] of blocked.entries()) {
+    offers = [offer("Unavailable", deed)];
+    await field.fill(`request number ${at}`);
+    await page.keyboard.press("Enter");
+    await page.getByTestId("said").filter({ hasText: /sample day/ }).waitFor();
+    assert.equal(await field.inputValue(), `request number ${at}`);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+k");
+  }
+  offers = [review, start, message];
+  await field.fill("review and tell");
+  await entries(page).filter({ hasText: message.label }).waitFor();
+  assert.deepEqual((await entries(page).allTextContents()).slice(0, 2), [review.label, message.label]);
+  await done(page);
+});
+
+test("Keys follow the service day while the page is open", async () => {
+  const { page, refresh } = await windowFor();
+  await page.keyboard.press("F1");
+  const keys = page.locator("dl.w-keys");
+  await keys.waitFor();
+  const hidden = /Find a file|Find in files|Have an agent do something|Leave a terminal/;
+  assert.doesNotMatch(await keys.innerText(), hidden);
+  assert.match(await keys.innerText(), /Go through what needs you/);
+  await refresh(false);
+  assert.match(await keys.innerText(), /Find a file/);
+  assert.match(await keys.innerText(), /Have an agent do something/);
+  await done(page);
+});
+
+test("An empty sample day does not invite a first connection", async () => {
+  const { page, refresh } = await windowFor({ places: [] });
+  assert(await mark(page).isVisible());
+  const start = page.getByRole("button", { name: "Try the sample projects" });
+  assert.equal(await start.count(), 0);
+  await refresh(false);
+  assert(await start.isVisible());
+  await done(page);
+});
+
+test("The static fixture keeps its own way out", async () => {
+  const page = await open(chrome, { hash: "#next/fixture" });
+  await ready(page);
+  assert.equal(await mark(page).count(), 0);
+  assert(await page.getByText("Sample projects", { exact: true }).isVisible());
+  assert.equal(await page.getByRole("link", { name: "Leave samples" }).getAttribute("href"), "#next");
+  await done(page);
+});

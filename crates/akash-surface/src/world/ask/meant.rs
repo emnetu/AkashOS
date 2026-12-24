@@ -164,17 +164,48 @@ impl Meant {
 
     /// What was understood, without the files that the list below has as well. While that is
     /// still looking, it may have them in a moment, and nothing may move under a hand then.
-    pub fn now(self, below: Option<&Found>) -> Understood {
+    pub fn now(self, world: World, below: Option<&Found>) -> Understood {
         let mut understood = self.understood.get();
         if below.is_some_and(|below| below.looking) {
             understood.theirs.clear();
         }
         let offers = &mut understood.offers;
+        // A refresh can change the day while a reply is in flight or already visible.
+        if world.sample_day.get().is_some() {
+            in_sample_day(offers);
+        }
         offers.retain(|offer| match (&offer.deed, below) {
             (Deed::OpenFile { path, .. }, Some(below)) => !below.looking && !has(below, path),
             _ => true,
         });
         understood
+    }
+}
+
+fn in_sample_day(offers: &mut Vec<Offer>) {
+    let unavailable = |offer: &Offer| match offer.deed {
+        Deed::PrepareRun { .. } | Deed::AskProject { .. } => {
+            Some("You can’t start an agent in the sample day.")
+        }
+        Deed::OpenFile { .. } | Deed::Find { .. } | Deed::Compare { .. } => {
+            Some("Project files aren’t available in the sample day.")
+        }
+        Deed::OpenServer { .. } => Some("You can’t open a local server in the sample day."),
+        _ => None,
+    };
+    if let Some(reason) = offers.first().and_then(unavailable) {
+        // Enter must not fall through to a message that happens to match the request.
+        *offers = vec![Offer {
+            label: reason.into(),
+            effect: String::new(),
+            way_back: true,
+            deed: Deed::NotPossible {
+                what: reason.into(),
+                why: WhyNot::NoMatch,
+            },
+        }];
+    } else {
+        offers.retain(|offer| unavailable(offer).is_none());
     }
 }
 

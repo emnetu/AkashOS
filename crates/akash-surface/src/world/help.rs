@@ -56,7 +56,7 @@ impl Body {
         Size { w: 440.0, h: 0.0 }
     }
 
-    pub fn draw(self, _world: World, _thing: Thing) -> AnyView {
+    pub fn draw(self, world: World, _thing: Thing) -> AnyView {
         let line = |&(names, does): &(&'static str, &'static str)| {
             let names = names.split("  ").flat_map(keys::all);
             let names = names.map(|name| view! { <kbd>{name}</kbd> " " });
@@ -67,7 +67,14 @@ impl Body {
         };
         view! {
             <dl class="w-keys" data-field="keys" data-first tabindex="0" aria-label="Keys">
-                {KEYS.iter().chain(areas::keys()).map(line).collect_view()}
+                {move || {
+                    let sample_day = world.sample_day.get().is_some();
+                    KEYS.iter()
+                        .filter(|(key, _)| !sample_day || *key != "Shift Esc")
+                        .chain(areas::keys(sample_day))
+                        .map(line)
+                        .collect_view()
+                }}
             </dl>
         }
         .into_any()

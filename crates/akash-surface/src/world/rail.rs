@@ -87,6 +87,12 @@ fn Whereabouts() -> impl IntoView {
                     </Show>
                 </button>
             </Show>
+            <Show when=move || world.sample_day.get().is_some()>
+                <span data-testid="sample-day">
+                    <strong>"Sample day"</strong><br />
+                    <span class="w-hint">"Close this window to leave."</span>
+                </span>
+            </Show>
             {move || {
                 unseen
                     .get()
