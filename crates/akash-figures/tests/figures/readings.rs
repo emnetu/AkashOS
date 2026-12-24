@@ -63,8 +63,10 @@ fn a_change_says_when_it_covers_less_than_the_total_beside_it() {
     let fair = week.change.unwrap();
     assert_eq!((week.value, fair.now, fair.before), (211.0, 166.0, 178.0));
     assert_eq!(fair.to_string(), "down 7%");
+    assert!(fair.skips_today);
     assert_eq!(fair.over.unwrap().to_string(), "6 days");
     assert_eq!(over(&preorders, last(7).ending(7)), None);
+    assert!(read(&sample("Sleep"), last(7)).change.unwrap().skips_today);
 
     // A level is held against the one a window ago, with nothing left out.
     let readers = sample("Newsletter readers");
@@ -87,6 +89,7 @@ fn a_month_is_held_against_the_same_days_of_the_one_before() {
     let of_it = whole.change.unwrap();
     assert_eq!((of_it.now, of_it.before), (2_205.0, 1_305.0));
     assert_eq!((of_it.days, whole.recorded), (30, 31));
+    assert!(!of_it.skips_today);
 
     // A shorter one is held against as many days of the longer one before it.
     let shorter = read(&one_to_ninety, last(28).ending(1).against(31));

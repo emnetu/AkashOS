@@ -20,6 +20,8 @@ pub struct Series {
     pub value: Result<String, String>,
     /// "up 93%", or why there is nothing to compare.
     pub moved: String,
+    /// How much of the period the change covers, when it isn't all of it.
+    pub over: Option<String>,
     /// The line through its values.
     pub path: String,
     /// The value of today, which can still change and stands apart.
@@ -125,6 +127,7 @@ fn Row(one: Series, height: f64, walk: Walk, x: Signal<Option<f64>>) -> impl Int
         way,
         value,
         moved,
+        over,
         path,
         open,
         days,
@@ -178,7 +181,7 @@ fn Row(one: Series, height: f64, walk: Walk, x: Signal<Option<f64>>) -> impl Int
                 <svg aria-hidden="true">{open}</svg>
                 {chosen}
             </div>
-            <span class="moved">{moved}</span>
+            <span class="moved">{moved}{over.map(|over| view! { <br /> {over} })}</span>
         </li>
     }
 }

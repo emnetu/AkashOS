@@ -146,6 +146,9 @@ pub struct Change {
     /// not over, or days are missing. The value beside it can cover more, so say this
     /// with the change.
     pub over: Option<Written>,
+    /// Today's recording was set aside until the day ends. This also happens for
+    /// some averages, even though only a total is marked as unfinished.
+    pub skips_today: bool,
     pub direction: Direction,
     /// Whether it is good news. `None` when level.
     pub better: Option<bool>,
@@ -238,6 +241,7 @@ impl Change {
             before,
             days,
             over,
+            skips_today: metric.step_ms == DAY && last < view.last,
             direction,
             better: (direction != Direction::Level)
                 .then_some((direction == Direction::Up) == metric.higher_is_better),
