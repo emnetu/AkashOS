@@ -73,7 +73,7 @@ pub fn turn(page: Page, by: isize) {
 }
 
 /// The way to everything else that changed, and keeping what is there now.
-pub fn filters(page: Page, place: Place) -> impl IntoView {
+pub fn routes(page: Page, place: Place) -> impl IntoView {
     let keep = move |_| {
         if let Some(project) = place.project.get_untracked() {
             page.world.run(Deed::KeepVersion { project });
@@ -86,7 +86,8 @@ pub fn filters(page: Page, place: Place) -> impl IntoView {
                 on:mousedown=move |event| page.hold(&event)
                 on:click=move |_| changes::turn(page.world)
             >
-                "Everywhere "
+                {changes::WHAT_CHANGED}
+                " "
                 <Keys of="Ctrl H" />
             </button>
             <button

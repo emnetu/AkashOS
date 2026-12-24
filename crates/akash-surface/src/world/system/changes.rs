@@ -1,9 +1,10 @@
 //! What changed, as a page beside the work: a line for each change, what became of it, and
 //! the way back. In a project it begins with the versions of that ([earlier]), and the key
-//! that shows it goes on to everything else.
+//! that shows it goes on to everything else. What is deleted is a list of its own, the bin.
 //!
 //! The caret stays in the field that narrows the list down. The arrow keys go through the
-//! lines from there, and Enter does what the line offers.
+//! lines from there, and Enter does what the line offers. An empty list has no field, and
+//! the caret is at the list.
 
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use leptos::{
     prelude::*,
     task::{spawn_local, tick},
 };
-use web_sys::{FocusOptions, KeyboardEvent, MouseEvent};
+use web_sys::{FocusOptions, HtmlElement, KeyboardEvent, MouseEvent};
 
 use super::{
     Body, ahead,
@@ -30,7 +31,6 @@ use crate::{
     live,
     world::{
         areas::Pressed,
-        icon::{Icon, Sign},
         keys::Keys,
         state::{Place, Thing, World},
     },
@@ -38,6 +38,7 @@ use crate::{
 
 const ID: &str = "changes";
 const LINES: &str = "changes-lines";
+pub const WHAT_CHANGED: &str = "What changed";
 /// How many lines a page key goes.
 const LEAP: isize = 10;
 /// The next changes are fetched when the end is this near, in pixels.
@@ -84,14 +85,18 @@ fn begin(world: World, bin: bool) {
         bin,
         ..Wanted::default()
     });
-    let title = untrack(|| title(Versions::of(world)));
-    page::open(world, ID, &title, "", Body::Changes);
+    let (title, line) = untrack(|| called(world));
+    page::open(world, ID, &title, line, Body::Changes);
 }
 
-fn title(versions: Versions) -> String {
-    match versions.place.get() {
-        Some(place) => format!("Earlier versions of {}", place.called()),
-        None => "Everything that changed".into(),
+/// The name of the list that shows, and what is in it if the name doesn't say so. The files
+/// of a project aren't: those have versions.
+fn called(world: World) -> (String, &'static str) {
+    let is_bin = List::of(world).wanted.with(|of| of.bin);
+    match Versions::of(world).place.get() {
+        Some(place) => (format!("Earlier versions of {}", place.called()), ""),
+        None if is_bin => ("Bin".into(), ""),
+        None => (WHAT_CHANGED.into(), "Notes, tasks, mail and settings"),
     }
 }
 
@@ -209,13 +214,15 @@ impl Page {
         }
     }
 
-    /// A press on a line leaves the caret in the field.
+    /// A press on a line leaves the caret in the field, or at the list if there is none.
     pub fn hold(self, event: &MouseEvent) {
         event.prevent_default();
-        if let Some(field) = self.field.get_untracked() {
+        let field = self.field.get_untracked().map(HtmlElement::from);
+        let list = || self.lines.get_untracked().map(HtmlElement::from);
+        if let Some(at) = field.or_else(list) {
             let stay = FocusOptions::new();
             stay.set_prevent_scroll(true);
-            let _ = field.focus_with_options(&stay);
+            let _ = at.focus_with_options(&stay);
         }
     }
 
@@ -256,7 +263,47 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
         typed: StoredValue::new(false),
     };
     let place = Memo::new(move |_| versions.place.get());
-    Effect::new(move |_| thing.title.set(title(versions)));
+    let name = Memo::new(move |_| called(world));
+    Effect::new(move |_| {
+        let (title, line) = name.get();
+        thing.title.set(title);
+        thing.line.set(line.into());
+    });
+    // Whose files someone may be looking for: those of the project they are in, or of the
+    // only one there is.
+    let project = Memo::new(move |_| {
+        world.at.track();
+        let is_project = |place: &&Place| place.project.with(Option::is_some);
+        let only = || {
+            world.places.with(|places| {
+                let mut projects = places.iter().filter(is_project).copied();
+                projects.next().filter(|_| projects.next().is_none())
+            })
+        };
+        let here = world.here().filter(|place| is_project(&place));
+        here.or_else(only).filter(|_| !world.sample)
+    });
+    // An empty list has nothing to narrow down.
+    let has_field = Memo::new(move |_| {
+        let is_empty = match place.get() {
+            Some(_) => versions
+                .all
+                .with(|all| all.as_ref().is_some_and(Vec::is_empty)),
+            None => list.found.with(|found| {
+                let whole = |found: &&Found| found.of.words.trim().is_empty();
+                let found = found.as_ref().filter(whole);
+                found.is_some_and(|found| found.changes.is_empty())
+            }),
+        };
+        !is_empty || words.with(|words| !words.trim().is_empty())
+    });
+    Effect::new(move |before: Option<bool>| {
+        let now = has_field.get();
+        if before.is_some_and(|before| before != now) {
+            page::refocus(world, thing);
+        }
+        now
+    });
     // Closed here, it may be open somewhere else by now.
     on_cleanup(move || {
         if !page::is_open(world, ID) {
@@ -304,40 +351,44 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
     let is_bin = Memo::new(move |_| list.wanted.with(|of| of.bin));
     view! {
         <div class="w-system-changes" on:keydown=move |event| page.press(&event)>
-            <input
-                class="field"
-                data-first
-                type="text"
-                role="combobox"
-                autocomplete="off"
-                spellcheck="false"
-                aria-label=move || match (place.get().is_some(), is_bin.get()) {
-                    (true, _) => "Narrow down the earlier versions",
-                    (_, true) => "Narrow down what is deleted",
-                    (_, false) => "Narrow down what changed",
-                }
-                aria-expanded="true"
-                aria-haspopup="grid"
-                aria-controls=LINES
-                aria-activedescendant=move || match place.get() {
-                    Some(_) => versions.at.with(|at| at.as_ref().map(earlier::id_of)),
-                    None => list.at.get().map(id_of),
-                }
-                placeholder="Type to narrow this down"
-                node_ref=page.field
-                prop:value=move || list.wanted.with(|of| of.words.clone())
-                on:input=move |event| {
-                    page.typed.set_value(true);
-                    list.wanted.update(|of| of.words = event_target_value(&event));
-                }
-            />
+            <Show when=move || has_field.get()>
+                <input
+                    class="field"
+                    data-first
+                    type="text"
+                    role="combobox"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label=move || match (place.get().is_some(), is_bin.get()) {
+                        (true, _) => "Narrow down the earlier versions",
+                        (_, true) => "Narrow down what is deleted",
+                        (_, false) => "Narrow down what changed",
+                    }
+                    aria-expanded="true"
+                    aria-haspopup="grid"
+                    aria-controls=LINES
+                    aria-activedescendant=move || match place.get() {
+                        Some(_) => versions.at.with(|at| at.as_ref().map(earlier::id_of)),
+                        None => list.at.get().map(id_of),
+                    }
+                    placeholder="Type to narrow this down"
+                    node_ref=page.field
+                    prop:value=move || list.wanted.with(|of| of.words.clone())
+                    on:input=move |event| {
+                        page.typed.set_value(true);
+                        list.wanted.update(|of| of.words = event_target_value(&event));
+                    }
+                />
+            </Show>
             {move || match place.get() {
-                Some(place) => earlier::filters(page, place).into_any(),
-                None => filters(page, is_bin).into_any(),
+                Some(place) => earlier::routes(page, place).into_any(),
+                None => routes(page, project, is_bin).into_any(),
             }}
             <div
                 class="w-system-lines"
                 id=LINES
+                data-first=move || !has_field.get()
+                tabindex=move || (!has_field.get()).then_some("0")
                 role="grid"
                 aria-label=move || match (place.get().is_some(), is_bin.get()) {
                     (true, _) => "Earlier versions",
@@ -349,7 +400,7 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
             >
                 {move || match place.get() {
                     Some(place) => earlier::draw(page, place),
-                    None => everything(page),
+                    None => everything(page, project),
                 }}
             </div>
         </div>
@@ -357,24 +408,36 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
     .into_any()
 }
 
-fn everything(page: Page) -> AnyView {
+fn everything(page: Page, project: Memo<Option<Place>>) -> AnyView {
+    let World { sample, places, .. } = page.world;
     let list = page.list;
+    let is_end = move || {
+        list.found.with(|found| {
+            let found = found.as_ref().filter(|found| found.next.is_none());
+            found.is_some_and(|found| !found.of.bin && found.of.words.trim().is_empty())
+        })
+    };
+    let has_projects = move || {
+        let is_project = |place: &Place| place.project.with(Option::is_some);
+        !sample && places.with(|places| places.iter().any(is_project))
+    };
+    // A button leads there if it's clear which project that is.
+    let files = move || {
+        (is_end() && has_projects() && project.get().is_none()).then(|| {
+            view! { <p class="w-system-note">"Files have their own versions, in each project."</p> }
+        })
+    };
     view! {
         {move || trouble(list)}
         {move || list.found.get().map(|found| lines(page, &found))}
+        {files}
     }
     .into_any()
 }
 
-/// The way to the versions of the project someone is in, and the bin: a filter that is there
-/// as long as anything is deleted.
-fn filters(page: Page, is_bin: Memo<bool>) -> impl IntoView {
-    let world = page.world;
-    let project = Memo::new(move |_| {
-        world.at.track();
-        let place = world.here().filter(|_| !world.sample)?;
-        place.project.get().map(|_| place)
-    });
+/// The other lists of this page, each by its name: the versions of the project someone is
+/// in, and the bin as long as anything is in it. From there, what changed.
+fn routes(page: Page, project: Memo<Option<Place>>, is_bin: Memo<bool>) -> impl IntoView {
     let versions = move |place: Place| {
         let show = move |event: MouseEvent| {
             page.list.wanted.update(|of| of.bin = false);
@@ -405,12 +468,13 @@ fn filters(page: Page, is_bin: Memo<bool>) -> impl IntoView {
             <Show when=move || is_bin.get() || count.get() != 0>
                 <button
                     class="secondary"
-                    aria-pressed=move || is_bin.get().to_string()
                     on:mousedown=move |event| page.hold(&event)
                     on:click=turn
                 >
-                    {move || is_bin.get().then(|| view! { <Sign icon=Icon::Check /> })}
-                    {move || format!("Deleted: {}", count.get())}
+                    {move || match is_bin.get() {
+                        true => WHAT_CHANGED.to_owned(),
+                        false => format!("Bin: {}", count.get()),
+                    }}
                 </button>
             </Show>
         </div>

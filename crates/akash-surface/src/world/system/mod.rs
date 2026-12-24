@@ -160,7 +160,10 @@ pub fn hears(world: World, event: &StreamEvent) {
 /// The keys that work anywhere, for the page about keys: `("Ctrl P", "Find a file")`.
 pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl ,", "Settings, and back"),
-    ("Ctrl H", "What changed here, then everywhere, and back"),
+    (
+        "Ctrl H",
+        "Earlier versions here, then what changed, and back",
+    ),
     ("Ctrl Shift Z", "Bring back what was undone"),
 ];
 
