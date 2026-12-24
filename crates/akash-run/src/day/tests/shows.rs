@@ -108,7 +108,9 @@ async fn what_helps_a_stuck_agent_is_offered_and_does_help() {
         let from = NeedFrom::Run { run: id(who) };
         needs().into_iter().find(|need| need.from == from)
     };
-    assert_eq!(about("larch").unwrap().holds_up, ["Alder", "Rook"]);
+    let holds_up = |who| about(who).unwrap().holds_up;
+    assert_eq!(holds_up("larch"), ["Larch", "Alder", "Rook"]);
+    assert_eq!(holds_up("madder"), ["Madder"]);
 
     let mut offers = about("madder").unwrap().offers.into_iter();
     let Some(Deed::SayToRuns { to, text }) = offers.next().map(|offer| offer.deed) else {

@@ -284,7 +284,7 @@ fn stuck(run: &Run, runs: &[Run]) -> Option<Need> {
         asks: format!("{} is stuck. {}", with_its_task(run, runs), stuck.why),
         since_ms: stuck.since_ms,
         by_ms: None,
-        holds_up: Vec::new(),
+        holds_up: vec![name(run)],
         from: NeedFrom::Run { run: run_id() },
         offers: vec![Offer {
             label: "Stop it".into(),
