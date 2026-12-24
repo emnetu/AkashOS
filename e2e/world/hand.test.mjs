@@ -39,7 +39,7 @@ function isSamePlace(a, b, what) {
 }
 
 /// How much can be seen of the longest line of text in the window that nothing cuts off above
-/// or below.
+/// or below. What a frame hides of a line that is too long doesn't count.
 function longestLine(page) {
   return page.evaluate(() => {
     const sky = document.querySelector(".w-sky").getBoundingClientRect();
@@ -48,14 +48,25 @@ function longestLine(page) {
     const words = document.createTreeWalker(scene, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     const shown = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
+    const opening = text => {
+      let { left, top, right, bottom } = sky;
+      for (let one = text.parentElement; one !== scene; one = one.parentElement) {
+        if (getComputedStyle(one).overflow === "visible") continue;
+        const own = one.getBoundingClientRect();
+        [left, top] = [Math.max(left, own.left), Math.max(top, own.top)];
+        [right, bottom] = [Math.min(right, own.right), Math.min(bottom, own.bottom)];
+      }
+      return { left, top, right, bottom };
+    };
     let longest = 0;
     while (words.nextNode()) {
       const text = words.currentNode;
       if (!text.data.trim() || !text.parentElement.checkVisibility(shown)) continue;
       range.selectNodeContents(text);
+      const seen = opening(text);
       for (const line of range.getClientRects()) {
-        const wide = Math.min(line.right, sky.right) - Math.max(line.left, sky.left);
-        const isWhole = line.top >= sky.top - 1 && line.bottom <= sky.bottom + 1;
+        const wide = Math.min(line.right, seen.right) - Math.max(line.left, seen.left);
+        const isWhole = line.top >= seen.top - 1 && line.bottom <= seen.bottom + 1;
         if (isWhole && line.height > 6) longest = Math.max(longest, wide);
       }
     }
