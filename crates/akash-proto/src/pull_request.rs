@@ -1,8 +1,9 @@
 //! Pull requests on GitHub: the person's own, and those that wait for their review.
 //!
 //! AkashOS reads them through `gh`, GitHub's own program, which the person signed in to
-//! themselves. AkashOS never sees that sign-in. What it read is kept, so the window has it at
-//! once and can say from when it is.
+//! themselves. AkashOS never sees that sign-in, and it asks GitHub nothing before the person
+//! has said yes once ([`AllowGitHub`]). What it read is kept, so the window has it at once and
+//! can say from when it is.
 //!
 //! Titles, comments and names in here were written by somebody else: see [`Foreign`]. A
 //! `String` holds only words of AkashOS, of the person, or a value whose letters were checked.
@@ -63,7 +64,7 @@ pub struct GitHubRepository {
 /// Some repositories allow each person only a few open pull requests.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullPlaces {
-    /// The person's open ones there, drafts too.
+    /// The person's open ones there. Drafts aren't in it, because they don't take a place.
     pub taken: u32,
     /// `None`: nobody has said it. The window says so, and doesn't guess.
     pub most: Option<u32>,
@@ -76,6 +77,19 @@ pub struct PullPlaces {
 pub struct SetPullPlaces {
     pub project_id: ProjectId,
     pub most: Option<u32>,
+}
+
+/// `POST /api/live/pulls/allow`: the person's yes to [`GitHubWayOut::SayYes`]. It counts for
+/// every project, until they take it back. Then everything AkashOS read from GitHub is
+/// forgotten. The answer is [`PullRequests`].
+///
+/// Only the window sends it, after a press. No agent can.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AllowGitHub {
+    pub project_id: ProjectId,
+    /// AkashOS may read from GitHub.
+    pub read: bool,
 }
 
 /// Why AkashOS can't read them, and what helps.
@@ -91,6 +105,8 @@ pub struct GitHubTrouble {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GitHubWhy {
+    /// The person hasn't said yet that AkashOS may read from GitHub.
+    NeedsYes,
     /// There is no `gh` where AkashOS runs.
     NotInstalled,
     NotSignedIn,
@@ -108,6 +124,8 @@ pub enum GitHubWhy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "way", rename_all = "snake_case")]
 pub enum GitHubWayOut {
+    /// One press, which sends [`AllowGitHub`].
+    SayYes,
     /// AkashOS asks again by itself then.
     Wait {
         until_ms: i64,
@@ -133,6 +151,7 @@ pub enum MergeWay {
     /// Its commits one after the other, without one that joins them.
     Rebase,
 }
+
 /// An account on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GitHubUser {

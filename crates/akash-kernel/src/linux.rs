@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     Kernel, KernelError, KernelInfo, Project, ProjectRecovery, Result, Volume, check_volume_name,
-    persons_git::PersonsGit, project::ProjectDir, system_random, window,
+    persons_git::PersonsGit, programs, project::ProjectDir, system_random, window,
 };
 
 const DEFAULT_KEYS: &str = "data/keys";
@@ -25,6 +25,8 @@ pub struct LinuxKernel {
     persons_git: Option<PersonsGit>,
     projects: Vec<Arc<dyn Project>>,
     recoveries: Vec<(String, ProjectRecovery)>,
+    /// Where `gh` could lie.
+    github: Vec<PathBuf>,
     surface: Option<PathBuf>,
     address: String,
     fixed_now: Option<i64>,
@@ -49,6 +51,7 @@ impl LinuxKernel {
             persons_git: None,
             projects: Vec::new(),
             recoveries: Vec::new(),
+            github: Vec::new(),
             surface: None,
             address: address.into(),
             fixed_now: None,
@@ -62,7 +65,8 @@ impl LinuxKernel {
     /// `AKASH_ADDR` and, for repeatable tests, `AKASH_NOW_MS`. Empty variables
     /// count as unset. `AKASH_GIT_IGNORE` is the person's own list of what Git leaves
     /// out, and there is none if it is empty. If it isn't set, their Git settings say
-    /// where the list is, but not inside a container.
+    /// where the list is, but not inside a container. `AKASH_GH` is the only `gh` that
+    /// counts, and there is none if it is empty. If it isn't set, it is the person's own.
     pub fn from_env() -> Result<Self> {
         Self::from_settings(|name| std::env::var_os(name))
     }
@@ -106,6 +110,7 @@ impl LinuxKernel {
         kernel.scratch = set("AKASH_SCRATCH").map(PathBuf::from);
         kernel.fixed_now = fixed_now;
         kernel.persons_git = PersonsGit::find(&read);
+        kernel.github = programs::places("gh", read("AKASH_GH"), &read);
         if let Some(path) = set("AKASH_PROJECT") {
             kernel = kernel.with_project(path)?;
         }
@@ -133,6 +138,12 @@ impl LinuxKernel {
     /// The home of the person whose Git settings count in every project granted after this.
     pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
         self.persons_git = Some(PersonsGit::at(home.into()));
+        self
+    }
+
+    /// The `gh` that counts.
+    pub fn with_github_program(mut self, path: impl Into<PathBuf>) -> Self {
+        self.github = vec![path.into()];
         self
     }
 
@@ -285,6 +296,10 @@ impl Kernel for LinuxKernel {
     fn recovery(&self, project: &str) -> Option<ProjectRecovery> {
         let found = self.recoveries.iter().find(|(id, _)| id == project);
         found.map(|(_, recovery)| recovery.clone())
+    }
+
+    fn github_program(&self) -> Option<PathBuf> {
+        programs::first(&self.github, &self.projects)
     }
 
     fn surface_file(&self, name: &str) -> Option<Vec<u8>> {
@@ -697,6 +712,12 @@ mod tests {
         assert_eq!(project.git_file("index", 128).unwrap(), b"index of fix");
         assert_eq!(project.git_file("refs/heads/fix", 128).unwrap(), b"tip");
         assert!(project.git_file("config", 128).is_err());
+        fs::write(git.join("config"), "[remote \"origin\"]\nurl = far:shop\n").unwrap();
+        assert_eq!(project.git_remotes().unwrap()[0].path, "shop");
+        // Without the launcher's word nobody knows where the repository is.
+        let alone = start(json!([{"path":work}])).unwrap();
+        let unseen = alone.projects()[0].git_remotes().unwrap_err();
+        assert_eq!(unseen.kind(), io::ErrorKind::Unsupported);
         assert!(project.git_file("worktrees/fix/HEAD", 128).is_err());
         assert!(project.read_private(".git", 128).is_err());
         assert!(
@@ -728,6 +749,60 @@ mod tests {
         ] {
             assert!(start(grants).is_err());
         }
+    }
+
+    #[test]
+    fn the_persons_gh_is_found_but_never_one_in_a_project() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let program = |inside: &str| {
+            let file = root.join(inside).join("gh");
+            let file = file.with_extension(std::env::consts::EXE_EXTENSION);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            file
+        };
+        let planted = program("shop/tools");
+        let start = |only: Option<&Path>| {
+            let path = ["shop/tools", "empty", "bin"].map(|at| root.join(at));
+            let path = std::env::join_paths(path.into_iter().chain(["bin".into()])).unwrap();
+            LinuxKernel::from_settings(|name| match name {
+                "AKASH_DATA" | "AKASH_KEYS" => Some(root.join(name).into()),
+                "AKASH_PROJECT" => Some(root.join("shop").into()),
+                "AKASH_GH" => only.map(Into::into),
+                "PATH" => Some(path.clone()),
+                _ => None,
+            })
+            .unwrap()
+        };
+        let kernel = start(None);
+        if cfg!(windows) {
+            assert_eq!(kernel.github_program(), None);
+        }
+        // Installed while AkashOS runs.
+        let installed = program("bin");
+        assert_eq!(kernel.github_program(), Some(installed.clone()));
+
+        let other = program("other");
+        assert_eq!(start(Some(&other)).github_program(), Some(other));
+        for none in [&planted, Path::new(""), Path::new("bin/gh"), root] {
+            assert_eq!(start(Some(none)).github_program(), None);
+        }
+        // Whoever puts a kernel together in a test doesn't meet the person's own.
+        let [data, keys] = ["data", "keys"].map(|at| root.join(at));
+        let kernel = LinuxKernel::new(data, keys, "127.0.0.1:0").unwrap();
+        assert_eq!(kernel.github_program(), None);
+        assert!(
+            kernel
+                .with_github_program(&installed)
+                .github_program()
+                .is_some()
+        );
     }
 
     #[test]
