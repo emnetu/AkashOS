@@ -50,6 +50,10 @@ pub struct RunSay {
     pub to: RunAudience,
     /// 1 to 4000 characters.
     pub text: String,
+    /// The number of the [pull request](crate::PullRequest) the person sends back with these
+    /// words. An agent can have several, so AkashOS tells it which one is meant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
