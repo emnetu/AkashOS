@@ -1,0 +1,68 @@
+{
+  "about": "What the agents of the sample day do because of something the person says or decides while the day is open. Everything here is invented. `after` counts in seconds from the moment an agent reads the words, gets the answer, or (in `arrives`) is sent the message.",
+  "topics": {
+    "click": ["click", "clicks", "clicked"],
+    "shine": ["shine", "shines", "shiny", "shining", "plastic", "gloss", "glossy", "matte"],
+    "tonight": ["tonight", "play it", "playable"]
+  },
+  "means": { "m16": "tonight", "m17": "shine", "m18": "shine" },
+  "long": { "alder": "13:51" },
+  "arrives": {
+    "alder": {
+      "night-windows": [
+        { "after": 5, "shows": "scene/harbour.json was changed by Bracken, Rook, Dunlin and Larch\n23 places fit by themselves\n6 places don't\n  1 solved: the height of the quay\n  2 solved: where the water ends\n  3 solved: the order of the sheets\n  4 solved: the light from the left\n  5 solved: the lamp post stands in front of house 8\n  6 solved: the last sheet of night covers the hill, and each window is a hole in it" },
+        { "after": 8, "does": { "kind": "run", "line": "Joined the work of five agents", "text": "scene/harbour.json: all 29 places fit" } },
+        { "after": 9, "listens": null }
+      ],
+      "night-moon": [
+        { "after": 5, "shows": "scene/harbour.json was changed by Bracken, Rook, Dunlin and Larch\n23 places fit by themselves\n6 places don't\n  1 solved: the height of the quay\n  2 solved: where the water ends\n  3 solved: the order of the sheets\n  4 solved: the light from the left\n  5 solved: the lamp post stands in front of house 8\n  6 solved: the last sheet of night ends behind the hill, and the moon stands above it" },
+        { "after": 8, "does": { "kind": "run", "line": "Joined the work of five agents", "text": "scene/harbour.json: all 29 places fit" } },
+        { "after": 9, "listens": null }
+      ]
+    },
+    "clove": {
+      "moon": [
+        { "after": 3, "works": "Alder wants one sentence changed." },
+        { "after": 4, "listens": null }
+      ]
+    }
+  },
+  "reads": {
+    "larch": {
+      "choice-0": [
+        { "after": 4, "does": { "kind": "think", "line": "Then the night has fourteen holes.", "text": "Only the windows are lit. So the fifth sheet covers everything, the hill too, and every window is a hole in it. The light comes from behind, like all the light here. The windows don't have to be brighter than before. They only have to be alone." } },
+        { "after": 16, "does": { "kind": "change", "line": "Made the last night dark", "text": "light/dusk.js: the fifth sheet covers the hill, with a hole for every window" } },
+        { "after": 17, "tells": "Night falls with every letter, and at the last door only the windows are lit. You decided that. The doors still need lamps, and those are Rook's." },
+        { "after": 22, "done": { "why": "The last night is dark, as you decided.", "report": { "to": "alder", "key": "night-windows", "text": "The last night is decided: only the windows are lit. The fifth sheet covers the hill, and that's right. Each of the fourteen doors needs a lamp now." } } }
+      ],
+      "choice-1": [
+        { "after": 4, "does": { "kind": "think", "line": "The moon is a hole too.", "text": "A moon painted on the sheet would shine, and nothing here shines. So I cut it out of the fifth sheet, and the light comes from behind. It stands low on the right. Then every roof has a pale edge, and the last letter is a quiet way home." } },
+        { "after": 16, "does": { "kind": "change", "line": "Cut a moon into the last night", "text": "light/dusk.js: the fifth sheet ends behind the hill, with one round hole above it" } },
+        { "after": 17, "tells": "Night falls with every letter, and at the last door the moon is up. You decided that. One sentence in the fourth letter has to change for it." },
+        { "after": 22, "done": { "why": "The moon is up in the last night, as you decided.", "report": { "to": "alder", "key": "night-moon", "text": "The last night is decided: the moon is up and you see everything. The doors need no lamps. But the fourth letter says that there was no moon." } } }
+      ],
+      "shine": [{ "after": 7, "answers_as": "m18" }]
+    },
+    "alder": {
+      "night-windows": [
+        { "after": 4, "does": { "kind": "think", "line": "Fourteen lamps, and they belong to the houses.", "text": "In the dark nobody finds a door that has no light. The lamps are Rook's craft, and Rook works for Bracken. So I ask Bracken. If I wrote to both, there would be two plans for the same lamps." } },
+        { "after": 12, "writes": { "to": "bracken", "key": "lamps", "text": "The last night is dark, and only the windows are lit. Can Rook make a small lamp for each of the fourteen doors?" } },
+        { "after": 13, "tells": "What five agents made is one evening now, and all 29 places fit. The last night is dark, so the fourteen doors get lamps. Three houses are still missing." },
+        { "after": 15, "does": { "kind": "run", "line": "Plays the evening from the first letter to the last", "text": "letter 1: found\nletter 2: rowing", "running": true } },
+        { "after": 45, "shows": "letter 1: found\nletter 2: found\nletter 3: rowing" }
+      ],
+      "night-moon": [
+        { "after": 4, "does": { "kind": "think", "line": "Now one sentence is wrong.", "text": "Wim writes that there was no moon that night. Now there is one, and the player can see it while reading. Clove has to change that sentence. And Rook has been wondering about lamps. Nobody needs them now." } },
+        { "after": 10, "writes": { "to": "clove", "key": "moon", "text": "The moon is up in the last night. Wim's letter says that there was none. Can you change that sentence?" } },
+        { "after": 12, "writes": { "to": "bracken", "key": "no-lamps", "text": "The last night has a moon, so the doors need no lamps. Please tell Rook." } },
+        { "after": 13, "tells": "What five agents made is one evening now, and all 29 places fit. The last night has a moon, so Clove changes a sentence in the fourth letter. Three houses are still missing." },
+        { "after": 15, "does": { "kind": "run", "line": "Plays the evening from the first letter to the last", "text": "letter 1: found\nletter 2: rowing", "running": true } },
+        { "after": 45, "shows": "letter 1: found\nletter 2: found\nletter 3: rowing" }
+      ],
+      "m13": [{ "after": 9, "answers": { "text": "You do the splash, Madder does the sound. Both start in the moment the blade touches the water." } }],
+      "m15": [{ "after": 7, "answers": { "key": "click", "text": "Click once before you listen. A browser stays silent until somebody has clicked." } }],
+      "tonight": [{ "after": 11, "answers": { "text": "Yes. You can row from the first letter to the fifth, with the night you decided on. Three houses will still be missing. I'll write to you when they stand." } }],
+      "shine": [{ "after": 10, "answers": { "text": "That's the first of my five rules for paper. I'll look for it when I play everything through." } }]
+    }
+  }
+}
