@@ -58,6 +58,24 @@
   display: block;
 }
 
+/* What was asked, on its way from the field to the top of its answer. Until it is there, the
+   answer keeps the place free. */
+.w-ask-sent {
+  position: fixed;
+  top: 0;
+  left: 0;
+  color: var(--ink);
+  font: var(--weight-text) var(--size-name) / var(--leading-rail) var(--plain);
+  text-align: left;
+  overflow-wrap: anywhere;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.w-thing[data-comes] [data-asked] {
+  visibility: hidden;
+}
+
 .w-ask-more {
   position: absolute;
   bottom: calc(100% + var(--space-3));

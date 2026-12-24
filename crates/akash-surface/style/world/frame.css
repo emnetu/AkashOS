@@ -478,8 +478,7 @@
 }
 
 .w-title {
-  flex: none;
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;

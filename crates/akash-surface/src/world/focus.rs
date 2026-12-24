@@ -307,7 +307,10 @@ impl Moment {
 pub fn went_far(world: World) {
     let at = world.at.get_untracked();
     if let Some(place) = world.in_view() {
-        world.far.hold(world, place);
+        match world.view.about() {
+            Some(pointer) => world.far.leave(world, place, pointer),
+            None => world.far.hold(world, place),
+        }
     }
     // Whoever looks around while asking is still asking.
     if world.asking.is_open() {

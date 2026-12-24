@@ -76,6 +76,85 @@ impl Camera {
         }
     }
 
+    /// Steps back about the pointer, and on the way over to `home`, so that it is exactly
+    /// there once it is as far away. It goes over with the hand and not with time. Whoever
+    /// came from there about the same pointer goes back the way they came.
+    pub fn stepping_back(self, home: Self, pointer: Point, factor: f64, screen: Size) -> Self {
+        let way = self.zoom - home.zoom;
+        if way <= 0.0 {
+            return self;
+        }
+        let zoom = (self.zoom * factor).clamp(home.zoom, self.zoom);
+        if zoom == home.zoom {
+            return home;
+        }
+        let over = (self.zoom - zoom) / way;
+        let about =
+            |from: Self| from.zoomed_about(pointer, zoom / from.zoom, &(zoom..=zoom), screen);
+        let (own, other) = (about(self), about(home));
+        Self {
+            x: own.x + (other.x - own.x) * over,
+            y: own.y + (other.y - own.y) * over,
+            zoom,
+        }
+    }
+
+    /// How far in a hand can zoom about the pointer while something is left to see: at least
+    /// one of `things` keeps `stays` pixels on the screen. What the pointer is on can be
+    /// gone into without end. It never asks for a step back.
+    pub fn closest_about(
+        self,
+        pointer: Point,
+        things: impl IntoIterator<Item = Rect>,
+        screen: Size,
+        stays: Size,
+    ) -> f64 {
+        let held = self.to_world(pointer, screen);
+        let along = |at: f64, held: f64, start: f64, end: f64, screen: f64, stays: f64| {
+            if start > held {
+                (screen - stays - at) / (start - held)
+            } else if end < held {
+                (at - stays) / (held - end)
+            } else {
+                f64::INFINITY
+            }
+        };
+        let closest = |thing: Rect| {
+            let (right, bottom) = (thing.right(), thing.bottom());
+            along(pointer.x, held.x, thing.x, right, screen.w, stays.w)
+                .min(along(pointer.y, held.y, thing.y, bottom, screen.h, stays.h))
+        };
+        things.into_iter().map(closest).fold(self.zoom, f64::max)
+    }
+
+    /// The nearest view in which at least one of `things` has `stays` pixels on the screen,
+    /// so that nobody moves away from everything there is.
+    pub fn with_one_in_sight(
+        self,
+        things: impl IntoIterator<Item = Rect>,
+        screen: Size,
+        stays: Size,
+    ) -> Self {
+        let eye = self.eye(screen);
+        let (w, h) = (stays.w / self.zoom, stays.h / self.zoom);
+        let missing = |first: f64, last: f64, start: f64, end: f64| {
+            (start - last).max(0.0) - (first - end).max(0.0)
+        };
+        let by = things.into_iter().map(|thing| Point {
+            x: missing(eye.x + w, eye.right() - w, thing.x, thing.right()),
+            y: missing(eye.y + h, eye.bottom() - h, thing.y, thing.bottom()),
+        });
+        let far = |by: &Point| by.x.hypot(by.y);
+        let by = by
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .unwrap_or_default();
+        Self {
+            x: self.x + by.x,
+            y: self.y + by.y,
+            ..self
+        }
+    }
+
     /// The nearest view with all of `rect` on the screen, at least `margin` pixels inside.
     /// It moves no further than it must, and steps back only when `rect` doesn't fit, but
     /// not past `least`. If it still doesn't fit, its top left corner is in sight, because
