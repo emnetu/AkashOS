@@ -219,11 +219,8 @@ impl Look {
             return;
         };
         let lines = (0..lines.length()).filter_map(|at| lines.item(at));
-        self.found.extend(
-            lines
-                .map(|line| rect(&line))
-                .filter(|line| line.touches(&opening)),
-        );
+        let seen = lines.filter_map(|line| opening.shared(&rect(&line)));
+        self.found.extend(seen.filter(counts));
     }
 
     fn element(&mut self, opening: Rect, element: &Element) {
@@ -234,7 +231,7 @@ impl Look {
             return;
         }
         if PICTURES.contains(&element.tag_name().as_str()) {
-            self.found.extend(shared);
+            self.found.extend(shared.filter(counts));
             return;
         }
         let scrolls = element.scroll_height() > element.client_height() + 1;
@@ -243,6 +240,12 @@ impl Look {
             .unwrap_or(opening);
         self.through(opening, element);
     }
+}
+
+/// A bracket on a line of its own is nothing to go by, and neither is what only a screen
+/// reader finds.
+fn counts(seen: &Rect) -> bool {
+    seen.w >= 24.0 && seen.h >= 6.0
 }
 
 /// What a place or a thing doesn't draw at this distance isn't asked for anything, because
