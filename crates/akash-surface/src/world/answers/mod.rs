@@ -66,7 +66,7 @@ use crate::{
     live::{self, Answer, Heard},
 };
 use along::Along;
-pub use kept::{on_desk, restore};
+pub use kept::{on_desk, refresh_kept, restore};
 pub use prepared::Prepared;
 pub use project::{follow, needs};
 pub use question::{found, offer, related, run};
