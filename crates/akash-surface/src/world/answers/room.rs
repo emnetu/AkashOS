@@ -1,6 +1,6 @@
 //! How much room an answer takes. The world has to know before anything is drawn.
 
-use akash_proto::{Card, Item, ItemBody, Layout, ViewSpec};
+use akash_proto::{Card, Item, ItemBody, Layout, Room, ViewSpec};
 
 use super::{NARROW, proof};
 
@@ -10,6 +10,9 @@ pub const WIDE: f64 = 1136.0;
 pub const SENTENCE: f64 = 832.0;
 
 pub fn width(view: &ViewSpec) -> f64 {
+    if spoken(view) == Some(Room::Long) {
+        return WIDE;
+    }
     if let Some(evidence) = &view.evidence {
         return proof::width(evidence);
     }
@@ -72,17 +75,31 @@ pub fn height(card: &Card) -> f64 {
     }
 }
 
+/// How much somebody may say about it.
+fn spoken(view: &ViewSpec) -> Option<Room> {
+    view.words.as_ref().map(|words| words.room)
+}
+
 pub fn tall(view: &ViewSpec) -> f64 {
+    let shown = shown(view);
+    220.0
+        + match spoken(view) {
+            None => shown,
+            Some(Room::Short) => 120.0 + shown,
+            Some(Room::Long) => shown.max(540.0),
+        }
+}
+
+fn shown(view: &ViewSpec) -> f64 {
     if let Some(evidence) = &view.evidence {
-        return 220.0 + proof::height(evidence);
+        return proof::height(evidence);
     }
     let all = view.cards.iter().map(height);
-    let pieces = if columns(view) == 1 {
+    if columns(view) == 1 {
         all.sum()
     } else {
         all.clone().fold(0.0, f64::max).max(all.sum::<f64>() * 0.6)
-    };
-    220.0 + pieces
+    }
 }
 
 pub fn columns(view: &ViewSpec) -> usize {

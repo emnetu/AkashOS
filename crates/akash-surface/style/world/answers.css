@@ -31,6 +31,7 @@
 }
 
 .w-answer-body {
+  container: answer / inline-size;
   color: var(--ink);
   font: var(--weight-body) var(--size-body) / var(--leading-body) var(--plain);
 }
@@ -64,6 +65,14 @@
   & > strong {
     color: var(--ink);
   }
+}
+
+/* The letters of the open field. What was typed there comes to rest here. */
+.w-answer-asked {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--ink);
+  font: var(--weight-text) var(--size-name) / var(--leading-rail) var(--plain);
 }
 
 .w-answer-head h1 {
@@ -112,6 +121,92 @@
   color: var(--body);
   font: var(--weight-body) var(--size-summary) / 1.38 var(--voice);
   font-variant-numeric: lining-nums;
+}
+
+/* What somebody says about it. An unseen text as long as theirs can get shares the place
+   with it, so the room is there from the first frame, and stays. */
+
+.w-answer-words {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+
+  & .link {
+    display: inline;
+    min-height: 0;
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    white-space: normal;
+  }
+
+  & > .prose {
+    display: grid;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  & > .prose::before {
+    visibility: hidden;
+    content: attr(data-fill);
+  }
+
+  & > .prose > p,
+  & > .prose::before {
+    grid-area: 1 / 1;
+    margin: 0;
+    font: inherit;
+  }
+
+  & > .prose > p > span {
+    animation: w-answer-said var(--quick) linear backwards;
+  }
+
+  & small {
+    color: var(--quiet);
+    font: var(--weight-body) var(--size-body) / var(--leading-body) var(--plain);
+  }
+}
+
+@keyframes w-answer-said {
+  from {
+    opacity: 0;
+  }
+}
+
+/* It always takes one line, whatever it says. */
+.w-answer-by {
+  min-width: 0;
+  color: var(--quiet);
+  font-size: var(--size-meta);
+
+  & > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & > :not(span) {
+    flex: none;
+  }
+
+  & strong {
+    color: var(--body);
+  }
+}
+
+/* Many words stand beside what they are about. */
+@container answer (width >= 60em) {
+  .w-answer-view:has(> .w-answer-words[data-room="long"]) {
+    grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+    column-gap: var(--space-10);
+    align-items: start;
+
+    & > :is(.w-answer-head, .w-answer-foot) {
+      grid-column: 1 / -1;
+    }
+  }
 }
 
 /* The pieces: one below the other, or the most important one beside the rest. */
@@ -369,30 +464,6 @@
 
   & [data-soon] {
     visibility: hidden;
-  }
-}
-
-/* The sentence first, then what shows it, then where it's from. */
-
-@keyframes w-answer-comes {
-  from {
-    opacity: var(--from, 0);
-  }
-}
-
-.w-answer-view[data-fresh] {
-  & > * {
-    animation: w-answer-comes var(--reveal) var(--settle) var(--quick) backwards;
-  }
-
-  & > .w-answer-head {
-    --from: 0.45;
-    animation-duration: var(--quick);
-    animation-delay: 0s;
-  }
-
-  & > .w-answer-foot {
-    animation-delay: calc(var(--quick) * 1.5);
   }
 }
 

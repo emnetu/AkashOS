@@ -21,7 +21,7 @@ async fn asked(app: &Router, question: &str) -> ViewSpec {
     let lines = answer.body.split_inclusive(|byte| *byte == b'\n');
     let mut events = lines.map(|line| serde_json::from_slice(line).unwrap());
     let view = events.find_map(|event| match event {
-        AgentEvent::View { view } => Some(view),
+        AgentEvent::View { view, .. } => Some(view),
         AgentEvent::Notice { notice } => panic!("{question}: {}", notice.title),
         _ => None,
     });

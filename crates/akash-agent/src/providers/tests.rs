@@ -730,7 +730,7 @@ async fn one_undrawable_search_hit_does_not_block_the_others_or_enter_the_prompt
         .await;
     let mut shown = vec![];
     while let Some(event) = rx.recv().await {
-        if let AgentEvent::View { view } = event {
+        if let AgentEvent::View { view, .. } = event {
             shown.extend(view.cards.into_iter().flat_map(|c| c.items));
         }
     }
@@ -797,7 +797,7 @@ async fn a_saved_key_survives_restart_without_appearing_in_storage_logs_errors_o
             assert!(!done);
             assert!(!serde_json::to_string(&event).unwrap().contains(key));
             match event {
-                AgentEvent::View { view } => {
+                AgentEvent::View { view, .. } => {
                     views += 1;
                     assert_eq!(view.provenance == Provenance::Local, local);
                     assert_eq!(view.cards[0].items[0], mail().hits[0].item);
@@ -1184,7 +1184,7 @@ async fn yesterday(script: Script) -> (AgentEvent, usize) {
 
 #[tokio::test]
 async fn a_card_without_dates_keeps_the_requested_period_read_by_the_provider() {
-    let (AgentEvent::View { view }, calls) = yesterday(Script::Yesterday).await else {
+    let (AgentEvent::View { view, .. }, calls) = yesterday(Script::Yesterday).await else {
         panic!("Expected yesterday's metric")
     };
     assert_eq!(calls, 1);
@@ -1319,7 +1319,7 @@ async fn signed_in_copilot_answers_from_the_seeded_store() {
             AgentEvent::Thinking {
                 stage: Stage::Composing,
             } => attempts += 1,
-            AgentEvent::View { view } => {
+            AgentEvent::View { view, .. } => {
                 akash_cards::check_view(&view).unwrap();
                 assert!(matches!(
                     view.provenance,
