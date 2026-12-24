@@ -124,7 +124,7 @@ impl Crew {
         }
         match run.by {
             RunAgent::Practice => format!("Practice run {}", run.name),
-            RunAgent::Model { .. } => run.name.clone(),
+            RunAgent::Model { .. } | RunAgent::Sample => run.name.clone(),
         }
     }
 
@@ -596,7 +596,7 @@ fn question_line(task: &str, names: &[String], q: &RunQuestion) -> String {
     } else {
         format!("{} and {last} ask the same:", others.join(", "))
     };
-    format!("{who} “{}…{}”", q.before.0, q.after.0)
+    format!("{who} “{}”", q.sentence())
 }
 
 /// Use the stream's checked groups for the flag as well as the answer. It

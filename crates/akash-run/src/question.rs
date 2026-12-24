@@ -157,6 +157,7 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
             answer: said(&choice.answer, TEXT),
             effect: said(&choice.effect, TEXT),
             writes: writes(copy, &choice.edits, &mut rests_on)?,
+            picture: None,
         });
         edits.push(choice.edits);
     }
@@ -251,11 +252,6 @@ fn gap(sentence: &str) -> Option<(&str, &str)> {
     let after = after.trim_start_matches('_');
     let said_something = !blank(before) || !blank(after);
     (said_something && !after.contains(GAP)).then_some((before, after))
-}
-
-/// The sentence with its gap.
-pub(crate) fn sentence(question: &RunQuestion) -> String {
-    format!("{}…{}", question.before.0, question.after.0)
 }
 
 /// Equal for questions of any run that the same answer fits. Whatever differs in what the

@@ -5,7 +5,7 @@ use akash_proto::{
     RunQuestion, RunState, RunStepKind, Standing, in_short,
 };
 
-use crate::{Runs, question::sentence, store::Record};
+use crate::{Runs, store::Record};
 
 const ANSWER: usize = 160;
 
@@ -118,7 +118,7 @@ fn count(runs: &[Record], what: &str) -> Option<(String, i64)> {
 pub(crate) fn name(run: &Record) -> String {
     match run.by {
         RunAgent::Practice => format!("practice run {}", run.name),
-        RunAgent::Model { .. } => run.name.clone(),
+        RunAgent::Model { .. } | RunAgent::Sample => run.name.clone(),
     }
 }
 
@@ -202,7 +202,11 @@ fn question(mut asking: Vec<(&Record, &RunQuestion)>) -> Need {
     });
     Need {
         id: format!("run:{}:{}", run.run_id.0, question.first.0),
-        asks: format!("{} “{}”", at_the_start(&who), one_line(&sentence(question))),
+        asks: format!(
+            "{} “{}”",
+            at_the_start(&who),
+            one_line(&question.sentence())
+        ),
         since_ms: question.asked_ms,
         by_ms: None,
         holds_up: names,

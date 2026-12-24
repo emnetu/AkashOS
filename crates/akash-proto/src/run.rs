@@ -121,6 +121,8 @@ pub enum PracticeStep {
 pub enum RunAgent {
     /// No model took part. Always show this as a practice run.
     Practice,
+    /// Nobody is at work: the service plays it from its [`SampleDay`](crate::SampleDay).
+    Sample,
     Model {
         provider: ProviderId,
         model: String,
@@ -150,6 +152,10 @@ pub struct Run {
     pub run_id: RunId,
     /// What the agent is called. AkashOS gives it, and no other run in the list has the same.
     pub name: String,
+    /// Its part in a few words, "The harbour", when somebody gave it one. Otherwise its
+    /// [task in short](in_short) has to do.
+    #[serde(default)]
+    pub part: Option<String>,
     /// `None` when the project isn't granted any more. The run can still be read.
     pub project_id: Option<ProjectId>,
     pub project: String,
@@ -185,6 +191,10 @@ pub struct Run {
     pub messages: Vec<RunMessage>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
+    /// Where it is with its task, in two or three sentences, as it was told last. `None` until
+    /// somebody has told it.
+    #[serde(default)]
+    pub summary: Option<Said>,
     /// What it reported at the end. When it may change nothing, this is the answer.
     pub report: Option<Said>,
     /// The person has opened what it handed over. An answer doesn't need them any more then.
@@ -226,6 +236,11 @@ pub struct RunStep {
     /// The other agent it is about.
     #[serde(default)]
     pub run: Option<RunId>,
+    /// What came of it, line by line: what a check printed, which files were written. It is
+    /// output and not the agent's words, so untrusted, as [`RunPlace::lines`] are. At most 4000
+    /// characters, the last ones. Where something is missing, the first line says so.
+    #[serde(default)]
+    pub shows: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,7 +288,8 @@ pub struct RunQuestion {
     pub cause: String,
     pub asked_ms: i64,
     pub doing: Said,
-    /// The sentence to be completed, on both sides of its gap.
+    /// The sentence to be completed, on both sides of its gap. A whole question has no gap: it
+    /// ends with its question mark, and nothing stands after it. [`Self::sentence`] knows both.
     pub before: Said,
     pub after: Said,
     pub place: Option<RunPlace>,
@@ -288,6 +304,17 @@ pub struct RunQuestion {
     /// Files it rests on that have changed since, while no agent was there to look again.
     pub outdated: Vec<String>,
     pub state: QuestionState,
+}
+
+impl RunQuestion {
+    /// In one line: "The house closes at … on Saturdays.", or a whole question as it is.
+    pub fn sentence(&self) -> String {
+        let (before, after) = (&self.before.0, &self.after.0);
+        if after.trim().is_empty() && before.trim_end().ends_with('?') {
+            return before.trim_end().into();
+        }
+        format!("{before}…{after}")
+    }
 }
 
 /// The agent names the place. AkashOS checks it and reads the lines itself.
@@ -316,6 +343,9 @@ pub struct RunChoice {
     /// Exactly what AkashOS writes into the agent's copy together with this answer. Empty
     /// when the agent works it out afterwards.
     pub writes: Vec<RunLines>,
+    /// What it would look like, as the agent drew it.
+    #[serde(default)]
+    pub picture: Option<Made>,
 }
 
 /// Lines of one file and what takes their place, in the agent's copy.

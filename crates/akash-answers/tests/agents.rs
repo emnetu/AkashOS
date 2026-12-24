@@ -26,12 +26,14 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
             path: None,
             said: None,
             run: None,
+            shows: None,
         })
         .collect();
     let last = steps.last().unwrap().clone();
     let run = Run {
         run_id: RunId(name.to_lowercase()),
         name: name.into(),
+        part: None,
         project_id: None,
         project: "crossing".into(),
         task: format!("Paint the {name} boat."),
@@ -56,6 +58,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
         question: None,
         earlier: Vec::new(),
         saying: None,
+        summary: None,
         report: None,
         seen: false,
         last,

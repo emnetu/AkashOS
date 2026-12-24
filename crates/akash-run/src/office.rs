@@ -26,7 +26,7 @@ use crate::{
     called,
     outlook::Looks,
     practice::Practice,
-    question::{Asked, cause, choice_of, same, sentence, told, written},
+    question::{Asked, cause, choice_of, same, told, written},
     store::{Record, Store, Write},
     tools::{Effect, SAID, said},
 };
@@ -107,6 +107,7 @@ impl Draft {
             path: None,
             said: None,
             run: None,
+            shows: None,
         })
     }
 
@@ -198,7 +199,7 @@ impl Draft {
         };
         self.keep(Told {
             question: question.question_id.clone(),
-            asked: sentence(&question),
+            asked: question.sentence(),
             answer: told.clone(),
             sent: true,
         });
@@ -390,6 +391,7 @@ impl Office {
         Run {
             run_id: record.run_id.clone(),
             name: record.name.clone(),
+            part: None,
             project_id: place.map(|place| place.id.clone()),
             project: record.project_name.clone(),
             under: None,
@@ -410,6 +412,7 @@ impl Office {
             earlier: record.earlier.clone(),
             messages: Vec::new(),
             saying: (!saying.0.is_empty()).then_some(saying),
+            summary: None,
             report: record.report.clone(),
             last: record.last.clone(),
             steps: record.steps,
@@ -608,6 +611,7 @@ impl Office {
             RunAgent::Model { provider, .. } => RunWith::Model {
                 provider: *provider,
             },
+            RunAgent::Sample => return Err(Error::Missing("Nobody is behind this agent.")),
         })
     }
 

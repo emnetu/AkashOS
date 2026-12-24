@@ -131,7 +131,7 @@ impl Runs {
         let now_ms = office.kernel.now_ms();
         let rules = self.rules_for(place.project.identity(), &by)?;
         let (because, first) = match by {
-            RunAgent::Practice => (
+            RunAgent::Practice | RunAgent::Sample => (
                 "It follows a script on a copy of your project. No model takes part.",
                 "Started a practice run on a copy of your project. No model takes part.",
             ),
@@ -181,6 +181,7 @@ impl Runs {
                 path: None,
                 said: None,
                 run: None,
+                shows: None,
             },
             steps: 0,
             read: 0,

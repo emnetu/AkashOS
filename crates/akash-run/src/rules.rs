@@ -33,7 +33,7 @@ impl Runs {
     /// Those that an agent gets. A practice run follows its script and nothing else.
     pub(crate) fn rules_for(&self, project: &str, by: &RunAgent) -> Result<Vec<String>> {
         match by {
-            RunAgent::Practice => Ok(Vec::new()),
+            RunAgent::Practice | RunAgent::Sample => Ok(Vec::new()),
             RunAgent::Model { .. } => self.0.store.rules(project),
         }
     }

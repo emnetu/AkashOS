@@ -15,7 +15,7 @@ use crate::{
     answers::Told,
     copy::{Copy, No, Tried, Trouble},
     office::{Draft, active},
-    question::{TEXT, choice_of, sentence, short, show, told},
+    question::{TEXT, choice_of, short, show, told},
     runs::checked,
     store::Record,
     tools::{Effect, Then, said},
@@ -143,7 +143,7 @@ impl Draft {
         );
         let told = Told {
             question: id.clone(),
-            asked: sentence(question),
+            asked: question.sentence(),
             answer: heard,
             sent: false,
         };

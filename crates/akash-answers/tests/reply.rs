@@ -15,6 +15,7 @@ fn step(seq: u32, at_ms: i64, kind: RunStepKind, text: &str) -> RunStep {
         path: None,
         said: None,
         run: None,
+        shows: None,
     }
 }
 
@@ -27,6 +28,7 @@ fn told(report: &str) -> RunDetail {
     let run = Run {
         run_id: RunId("r1".into()),
         name: "Ada".into(),
+        part: None,
         project_id: Some(ProjectId("p1".into())),
         project: "crossing".into(),
         task: "How does the board decide which ferries to show?".into(),
@@ -48,6 +50,7 @@ fn told(report: &str) -> RunDetail {
         started_ms: 1_000,
         question: None,
         saying: None,
+        summary: None,
         report: Some(Said(report.into())),
         seen: false,
         last: steps[1].clone(),
