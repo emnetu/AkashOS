@@ -25,6 +25,7 @@ const GATHER_MS: i32 = 400;
 #[derive(Clone, Copy)]
 pub struct Start {
     now: RwSignal<Now>,
+    day: RwSignal<Option<akash_proto::SampleDay>>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -111,9 +112,10 @@ impl Work {
 }
 
 impl Start {
-    pub fn new() -> Self {
+    pub fn new(day: RwSignal<Option<akash_proto::SampleDay>>) -> Self {
         Self {
             now: RwSignal::new(Now::default()),
+            day,
         }
     }
 
@@ -134,6 +136,10 @@ impl Start {
             project_id: project_id.clone(),
         };
         let repository = loop {
+            // A refresh can change the world while this project waits its turn.
+            if self.day.get_untracked().is_some() {
+                return;
+            }
             let path = "/api/live/repository";
             match service::ask::<Repository>(path, &project, None).await {
                 Ok(repository) => break repository,
@@ -171,7 +177,9 @@ impl Start {
             now.known = Known::Repository(repository);
         });
         let is_dated = |now: &Now| now.commits.iter().all(|one| one.authored_ms.is_some());
-        if self.now.try_with_untracked(is_dated) != Some(false) {
+        if self.day.get_untracked().is_some()
+            || self.now.try_with_untracked(is_dated) != Some(false)
+        {
             return;
         }
         let question = ProjectHistory {
@@ -216,7 +224,12 @@ pub fn Brief(
 ) -> impl IntoView {
     let start = work.start;
     let news = work.area.news;
-    let project = Memo::new(move |_| work.place.project.get());
+    let project = Memo::new(move |_| {
+        work.place
+            .project
+            .get()
+            .filter(|_| work.area.world.sample_day.get().is_none())
+    });
     Effect::new(move |_| {
         news.track();
         if let Some(project) = project.get() {

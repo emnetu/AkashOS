@@ -195,7 +195,8 @@ pub fn show(world: World, place: Place, need: &Need) {
     }
     let previous = match current {
         Some((id, Why::Opened(key))) if id != need.id => world.thing(key),
-        Some((id, Why::Within)) if id != need.id => {
+        // Even wrapping back to the only review should leave just one step for Esc.
+        Some((_, Why::Within)) => {
             world.trail.back_to(world, Why::Within);
             None
         }
@@ -231,11 +232,12 @@ fn visit(world: World, place: Place, need: &Need, previous: Option<Thing>) {
         if world.trail.is(Why::Needs) {
             world.trail.back_to(world, Why::Needs);
         }
-        super::work::open_pull(world, place, *number);
+        // A preselected row still needs a return step. A refused visit has none.
+        let opened = super::work::try_open_pull(world, place, *number);
         world
             .flag
             .at
-            .set_value(Some((need.id.clone(), Why::Within)));
+            .set_value(opened.then(|| (need.id.clone(), Why::Within)));
         return;
     }
     if matches!(need.from, NeedFrom::Run { .. }) {

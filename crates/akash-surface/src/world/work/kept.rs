@@ -89,6 +89,10 @@ impl Area {
     }
 
     fn keep(&self) {
+        // The pagehide listener can be registered before /api/world arrives.
+        if self.world.sample_day.get_untracked().is_some() {
+            return;
+        }
         for work in self.works() {
             work.keep();
         }
@@ -121,7 +125,7 @@ impl Area {
 impl Work {
     /// Puts the files of the last time back, and keeps them from now on.
     pub fn take_up(self) {
-        if self.area.world.sample {
+        if self.area.world.sample || self.area.world.sample_day.get_untracked().is_some() {
             return;
         }
         let pile: Pile = read(&self.pile()).unwrap_or_default();

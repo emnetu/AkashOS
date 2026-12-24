@@ -183,6 +183,12 @@ li:not([data-depth="0"]) > .w-agents-branch::before {
   margin-inline-end: var(--w-2);
 }
 
+/* A visual decision needs the whole question, even in the compact list. */
+.w-agents-tree .w-agents-stand:has(+ .w-agents-output .w-agents-pair-of-pictures) p {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .w-agents-output {
   display: flex;
   align-items: start;
@@ -224,21 +230,139 @@ li:not([data-depth="0"]) > .w-agents-branch::before {
   object-fit: contain;
 }
 
+/* Keep both pictures, actions and consequences aligned when one label wraps. */
 .w-agents-pair-of-pictures {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--w-3);
+  gap: var(--w-2) var(--w-3);
   width: min(100%, var(--pair));
+  min-width: 0;
 }
 
-.w-agents-pair-of-pictures > div {
+.w-agents-pair-of-pictures > div:not(.w-agents-receipt) {
   display: grid;
-  gap: var(--w-2);
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
 }
 
-.w-agents-tree .w-agents-pair-of-pictures .w-agents-thumb {
+.w .w-agents-inspect {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border-radius: var(--inner);
+  cursor: zoom-in;
+}
+
+.w-agents-pair-of-pictures .w-agents-thumb {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   height: auto;
   aspect-ratio: 16 / 9;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.w-agents-inspect:hover .w-agents-thumb {
+  outline: var(--hairline) solid var(--pressable);
+}
+
+.w .w-agents-inspect > kbd {
+  position: absolute;
+  top: var(--w-2);
+  right: var(--w-2);
+  background: var(--base);
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.w .w-agents-pair-of-pictures .w-agents-picture-answer {
+  height: auto;
+  min-height: max(42px, 2.8em);
+  padding-block: var(--w-2);
+}
+
+.w-agents-pair-of-pictures .w-agents-picture-answer > span {
+  display: block;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.w .w-agents-pair-of-pictures .w-agents-picture-answer.w-made-picked {
+  font-size: var(--size-control);
+}
+
+.w-agents-pair-of-pictures .w-agents-picture-answer.w-made-picked::after {
+  content: none;
+}
+
+.w-agents-effect,
+.w-agents-recommend {
+  font-size: var(--size-control);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+}
+
+.w-agents-effect {
+  color: var(--quiet);
+}
+
+.w-agents-recommend,
+.w-agents-pair-of-pictures > .w-agents-receipt {
+  grid-column: 1 / -1;
+}
+
+.w-agents-recommend {
+  color: var(--body);
+}
+
+/* Native modal, independent of the scale of the project behind it. */
+.w dialog.w-agents-inspection {
+  width: min(94vw, 144dvh);
+  max-height: 94dvh;
+  margin: auto;
+  padding: 0;
+  border: var(--hairline) solid var(--edge);
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--base);
+  box-shadow: var(--w-lift);
+}
+
+.w-agents-inspection::backdrop {
+  background: rgb(4 8 14 / 76%);
+}
+
+.w-agents-inspection > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--w-3);
+  padding: var(--w-3) var(--w-4);
+  overflow-wrap: anywhere;
+}
+
+.w-agents-inspection > header h2 {
+  font-weight: var(--weight-name);
+}
+
+.w-agents-inspection > header button {
+  flex: none;
+}
+
+/* Keep the close control stationary while the full image is loading. */
+.w-agents-inspection > :is(img, p) {
+  width: 100%;
+  height: min(53vw, 80dvh);
+  object-fit: contain;
+}
+
+.w-agents-inspection > p {
+  display: grid;
+  place-items: center;
+  padding: var(--w-4);
+  color: var(--quiet);
 }
 
 .w-agents-record {

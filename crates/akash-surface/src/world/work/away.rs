@@ -108,6 +108,10 @@ impl Away {
         });
         self.look();
         Effect::new(move |_| {
+            if world.sample_day.get().is_some() {
+                self.from.set(None);
+                return;
+            }
             let from = left_in(area);
             if self.is_away() {
                 self.from.set(from);
@@ -136,7 +140,9 @@ impl Away {
             }
         });
         hear(&window(), "pagehide", move |_| {
-            write(SLOT, &self.watch.get_value().last_ms);
+            if world.sample_day.get_untracked().is_none() {
+                write(SLOT, &self.watch.get_value().last_ms);
+            }
         });
     }
 
@@ -149,7 +155,7 @@ impl Away {
 
     fn sign(&self, area: Area) -> bool {
         // Nobody is back before there is something to come back to.
-        if !area.world.ready.get_untracked() {
+        if !area.world.ready.get_untracked() || area.world.sample_day.get_untracked().is_some() {
             return false;
         }
         let now = now();

@@ -41,8 +41,11 @@ impl Work {
             Done::Reopened => world.say(format!("{number} is open again."), None),
             Done::Answered => {
                 self.is_published(number);
-                if !world.sample {
-                    world.say("Your answer is on GitHub.".to_owned(), None);
+                if world.sample_day.get_untracked().is_some() {
+                    world.say(
+                        "Answered in the sample day. Nothing was sent to GitHub.",
+                        None,
+                    );
                 }
             }
             _ => {}
@@ -75,7 +78,7 @@ impl Work {
     /// what it does.
     fn undo(&self, did: &Did) -> Option<Deed> {
         let back = did.back.as_ref()?;
-        let project = self.project()?;
+        let project = self.pull_project()?;
         let number = did.number;
         (back.does == PullAction::Reopen).then_some(Deed::ReopenPull { project, number })
     }
@@ -101,7 +104,7 @@ impl Work {
             else {
                 return false;
             };
-            *of == number && self.project().as_ref() == Some(project)
+            *of == number && self.pull_project().as_ref() == Some(project)
         };
         let said = self.area.world.said;
         said.with(|said| said.as_ref().is_some_and(is_it))

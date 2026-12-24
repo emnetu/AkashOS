@@ -172,6 +172,17 @@ impl Area {
             comments: Comments::new(),
         };
         area.find.follow(area);
+        // Subscription contents are read untracked. Replace file watches with
+        // the day's review stream if a refresh changes the source.
+        Effect::new(move |was: Option<Option<bool>>| {
+            let day = world.ready.get().then(|| world.sample_day.get().is_some());
+            if let Some(before) = was.flatten()
+                && Some(before) != day
+            {
+                world.stream.listen_again();
+            }
+            day
+        });
         area.keep_all();
         area.away.begin(area);
         back::meet(area);
@@ -197,7 +208,7 @@ impl Area {
     /// used last, or the one in the middle of the window.
     pub fn searched(&self) -> Option<Work> {
         let world = self.world;
-        if world.sample {
+        if world.sample || world.sample_day.get_untracked().is_some() {
             return None;
         }
         let open = |place: &Place| place.project.with_untracked(Option::is_some);
@@ -217,6 +228,10 @@ impl Area {
 
     pub fn ask(&self, words: &str) {
         let world = self.world;
+        if world.sample_day.get_untracked().is_some() {
+            world.say(super::NO_FILES, None);
+            return;
+        }
         if self.searched().is_none() {
             world.say("No project is open in this window.", None);
             return;
@@ -251,6 +266,10 @@ impl Area {
     }
 
     pub fn wants(&self, request: &mut StreamRequest) {
+        if self.world.sample_day.get_untracked().is_some() {
+            request.pulls = true;
+            return;
+        }
         let mut files = Vec::new();
         for work in self.works() {
             let current = work.current.get_untracked();
@@ -273,26 +292,28 @@ impl Area {
         });
         let room = WATCHED.saturating_sub(request.files.len());
         request.files.extend(files.take(room));
-        request.pulls = !self.world.sample;
     }
 
     pub fn hears(&self, event: &StreamEvent) {
-        let event = match event {
-            StreamEvent::File { event } => event,
-            StreamEvent::World => return self.news.update(|news| *news += 1),
-            StreamEvent::Runs(updates) => return self.hears_of(&updates.runs),
-            StreamEvent::Pulls {
+        if self.world.sample_day.get_untracked().is_some() {
+            if let StreamEvent::Pulls {
                 project_id,
                 version,
                 as_of_ms,
                 looking,
-            } => {
-                if let Some(place) = self.world.place_of(project_id) {
-                    self.work(place).hear_pulls(*version, *as_of_ms, *looking);
-                }
-                return;
+            } = event
+                && let Some(place) = self.world.place_of(project_id)
+            {
+                self.work(place).hear_pulls(*version, *as_of_ms, *looking);
             }
-            StreamEvent::Terminal { .. }
+            return;
+        }
+        let event = match event {
+            StreamEvent::File { event } => event,
+            StreamEvent::World => return self.news.update(|news| *news += 1),
+            StreamEvent::Runs(updates) => return self.hears_of(&updates.runs),
+            StreamEvent::Pulls { .. }
+            | StreamEvent::Terminal { .. }
             | StreamEvent::Machine { .. }
             | StreamEvent::Memory { .. }
             | StreamEvent::Checkpoints { .. } => return,
@@ -342,11 +363,21 @@ impl Work {
             reading: diff::Reading::new(),
             pulls: Pulls::new(area.world, place),
             page: Page::new(),
-            start: Start::new(),
+            start: Start::new(area.world.sample_day),
             all: StoredValue::new(Vec::new()),
         };
         Effect::new(move |_| {
             work.place.things.track();
+            if area.world.sample_day.get().is_some() {
+                if let Some(thing) = work.thing() {
+                    work.pulls.now.with(|list| {
+                        if let Some(list) = list {
+                            thing.line.set(list.line.clone());
+                        }
+                    });
+                }
+                return;
+            }
             let (title, line) = match work.current.get() {
                 Some(file) => (file.path.get_value(), said(file, false).to_owned()),
                 None if work.reading.open.get() => {
@@ -365,8 +396,20 @@ impl Work {
         work
     }
 
+    /// Only a real folder can be read, edited, compared or watched. The day's
+    /// project ids identify the stories and reviews instead.
     pub fn project(&self) -> Option<ProjectId> {
-        self.place.project.get_untracked()
+        self.place
+            .project
+            .get_untracked()
+            .filter(|_| self.area.world.sample_day.get_untracked().is_none())
+    }
+
+    pub fn pull_project(&self) -> Option<ProjectId> {
+        self.place
+            .project
+            .get_untracked()
+            .filter(|_| self.area.world.sample_day.get_untracked().is_some())
     }
 
     /// Neither a file nor a comparison nor a pull request is open.
@@ -376,10 +419,8 @@ impl Work {
     }
 
     pub fn thing(&self) -> Option<Thing> {
-        self.place.things.with_untracked(|things| {
-            let is_it = |thing: &&Thing| thing.id.with_value(|id| id == THING);
-            things.iter().find(is_it).copied()
-        })
+        let day = self.area.world.sample_day.get_untracked().is_some();
+        self.place.named(if day { pull::ROWS } else { THING })
     }
 
     /// Every file that was ever opened here, also the closed ones.
@@ -421,6 +462,10 @@ impl Work {
     // Steps. Each of them can be taken back.
 
     pub fn compare(&self, path: Option<String>) {
+        if self.area.world.sample_day.get_untracked().is_some() {
+            self.area.world.say(super::NO_FILES, None);
+            return;
+        }
         self.area.world.draw_place(self.place);
         if self.current.get_untracked().is_some() || !self.reading.open.get_untracked() {
             self.step();
@@ -441,6 +486,10 @@ impl Work {
 
     /// Opens a file, and goes to a line if one is meant.
     pub fn open(&self, path: &str, target: Option<Target>) {
+        if self.area.world.sample_day.get_untracked().is_some() {
+            self.area.world.say(super::NO_FILES, None);
+            return;
+        }
         self.area.world.draw_place(self.place);
         self.step();
         let file = self.known(path).unwrap_or_else(|| self.add(path));
@@ -555,10 +604,10 @@ impl Work {
             Some(file) => file.field(),
             None if self.reading.open.get_untracked() => diff::FIELD.to_owned(),
             None if self.pulls.open.with_untracked(Option::is_some) => pull::FIELD.to_owned(),
-            None if self.pulls.rows.with_untracked(Vec::is_empty) => {
-                return focus::to_part(world, thing, FIRST);
-            }
-            None => return focus::to_part(world, thing, pull::ROWS),
+            None => match self.pulls.which.get_untracked() {
+                Some(which) => pull::places::field(&which),
+                None => return focus::to_part(world, thing, FIRST),
+            },
         };
         focus::to_field(world, thing, field);
     }
