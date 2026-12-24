@@ -665,9 +665,11 @@
 
 .w-work-pull:hover {
   color: var(--body);
+  background: color-mix(in oklab, var(--wash) 50%, transparent);
 }
 
-.w-work-pull[aria-current] {
+.w-work-pull[aria-current],
+.w-work-pull[aria-current]:hover {
   background: var(--wash);
 }
 
@@ -756,4 +758,221 @@
 
 .w-work-pair[data-told] {
   --widest: var(--card);
+}
+
+.w-work-pair > figure {
+  display: grid;
+  flex: none;
+  align-content: start;
+  gap: var(--space-2);
+  width: calc((100cqh - var(--word)) * var(--ratio));
+  margin: 0;
+}
+
+/* Both have the same scale. Of a very tall one the top shows. */
+.w-work-shot {
+  position: relative;
+  aspect-ratio: var(--own);
+  overflow: hidden;
+  border-radius: var(--radius-row);
+  background: var(--wash);
+}
+
+.w-work-shot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 var(--hairline) var(--rule);
+}
+
+.w-work-shot > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.w-work-shot > img:not([src]) {
+  visibility: hidden;
+}
+
+.w-work-shot > p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: var(--space-4);
+  color: var(--quiet);
+  text-align: center;
+}
+
+.w-work-pair .plane {
+  display: grid;
+  align-content: center;
+  aspect-ratio: var(--ratio);
+  padding: var(--space-4) 9%;
+  overflow: hidden;
+  border-radius: var(--radius-row);
+  color: var(--ink);
+  font: var(--weight-title) min(calc(var(--size-title) * .6), 10cqh) / var(--leading-name) var(--voice);
+}
+
+.w-work-pair .plane > bdi {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
+.w-work-pair figcaption {
+  overflow: hidden;
+  font-size: var(--size-control);
+  line-height: var(--leading-rail);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-work .w-work-paths {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--size-control);
+}
+
+.w-work-paths > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.w-work-says {
+  max-width: 52em;
+  color: var(--ink);
+  line-height: var(--leading-text);
+}
+
+.w-work-says > span {
+  color: var(--quiet);
+  font-size: var(--size-control);
+}
+
+.w-work-says > q {
+  font-family: var(--letter);
+  quotes: none;
+}
+
+.w-work .w-work-for {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  font-size: var(--size-control);
+  line-height: var(--leading-rail);
+}
+
+.w-work-for > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.w-work-for svg {
+  flex: none;
+  width: var(--icon-small);
+  height: var(--icon-small);
+  color: var(--quiet);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.w-work-for > li[data-against] {
+  color: var(--ink);
+  font-weight: var(--weight-action);
+}
+
+.w-work-for > li[data-against] svg {
+  color: var(--ink);
+}
+
+/* What one can do, and under each what it does. There is always room for three lines of it,
+   so nothing moves under the hand when another one is chosen. */
+
+.w-work-acts {
+  --row: calc(var(--size-control) * var(--leading-rail));
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 22em));
+  align-items: start;
+  gap: var(--space-6);
+  min-height: calc(var(--space-3) + var(--height-control) + var(--space-2) + 3 * var(--row));
+  padding-top: var(--space-3);
+  border-top: var(--hairline) solid var(--rule);
+}
+
+.w-work-acts > div {
+  display: grid;
+  grid-area: 1 / var(--at);
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.w-work-acts p {
+  font-size: var(--size-control);
+  line-height: var(--leading-rail);
+}
+
+/* What came of it stands where the first button was. */
+.w-work-acts > p {
+  grid-area: 1 / 1;
+  padding-top: calc((var(--height-control) - var(--row)) / 2);
+  pointer-events: none;
+}
+
+/* A button is as wide as the longer of what it says now and what it says next. */
+.w-work-does::after {
+  content: attr(data-other);
+  display: block;
+  height: 0;
+  visibility: hidden;
+}
+
+.w-work-acts button[aria-disabled]:hover {
+  color: var(--unavailable);
+  background: none;
+}
+
+/* What it does is still being read, or it is on its way. It says so itself. */
+.w-work-acts button[data-soon],
+.w-work-acts button[data-soon]:hover {
+  color: var(--pressable);
+  background: var(--wash);
+  box-shadow: var(--stroke-inside);
+}
+
+.w-work-acts .primary[data-soon],
+.w-work-acts .primary[data-soon]:hover {
+  color: var(--on-action);
+  background: var(--action);
+  box-shadow: none;
+}
+
+.w-work-acts button[data-soon]::after {
+  content: none;
+}
+
+/* Beside something else there is only room for the rows. */
+@container work (width < 860px) {
+  .w-work[data-pulls] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .w-work-one {
+    display: none;
+  }
+
+  .w-work-pull[aria-current] {
+    background: none;
+  }
 }
