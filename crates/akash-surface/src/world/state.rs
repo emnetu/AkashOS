@@ -860,6 +860,10 @@ impl World {
             .get_untracked()
             .place
             .or_else(|| focus::on_card(*self));
+        // Whoever asks for everything on the sheet itself wants to see all of it.
+        if !self.near.get_untracked() {
+            self.far.align();
+        }
         self.travel_out(last);
         self.at.set(At {
             place: last,
@@ -1510,6 +1514,37 @@ impl World {
             .into_iter()
             .chain(needs)
             .chain(things.map(|thing| self.rect(thing)))
+            .collect()
+    }
+
+    /// What there is to see of a place: what it says about itself, what it needs and what
+    /// stands in it.
+    fn parts(&self, place: Place) -> Vec<Rect> {
+        let heading = untrack(|| self.has_heading(place)).then(|| self.heading(place));
+        let needs = Some(self.needs(place)).filter(|needs| needs.h > 0.0);
+        let things = place.things.get_untracked().into_iter();
+        let things = things.map(|thing| self.rect(thing));
+        heading.into_iter().chain(needs).chain(things).collect()
+    }
+
+    /// The box around all of that. A place nobody has been near yet fills its frame.
+    pub fn contents(&self, place: Place) -> Rect {
+        let drawn = self.drawn.with_untracked(|drawn| drawn.contains(&place));
+        let all = Rect::around(self.parts(place)).filter(|_| drawn);
+        all.unwrap_or_else(|| self.frame(place))
+    }
+
+    /// Everything there is to see, from as far away as someone is now.
+    pub fn there_is(&self) -> Vec<Rect> {
+        if !self.near.get_untracked() {
+            return self.far.stands();
+        }
+        let open = self.loose.get_untracked().into_iter();
+        let open = open.filter(|thing| thing.placed.get_untracked());
+        let places = self.drawn.get_untracked().into_iter();
+        places
+            .flat_map(|place| self.parts(place))
+            .chain(open.map(|thing| self.rect(thing)))
             .collect()
     }
 
