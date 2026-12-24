@@ -389,6 +389,48 @@ fn a_file_comparison_needs_one_actual_path_and_the_right_project() {
 }
 
 #[test]
+fn empty_offers_keep_open_questions_but_not_unrelated_waits() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let run = RunId("waiting".into());
+    let open = |id: &str| {
+        let mut context = here("harbor");
+        context.places[0].standing.needs.push(Need {
+            id: id.into(),
+            // A caption alone cannot tell us whether the person can answer.
+            asks: "An agent asks a question.".into(),
+            since_ms: TODAY.now,
+            by_ms: None,
+            holds_up: vec!["practice run Elm".into()],
+            from: NeedFrom::Run { run: run.clone() },
+            offers: vec![],
+        });
+        let glance = routes(&agent, context, "Open the next agent question", &files);
+        glance
+            .offers
+            .into_iter()
+            .map(|o| o.deed)
+            .collect::<Vec<_>>()
+    };
+    // A free-text question and a question whose choices are out of date
+    // both have to open in full before they can be answered.
+    for id in ["run:waiting:1", "run:waiting:12"] {
+        assert_eq!(open(id), [Deed::ReviewRun { run: run.clone() }]);
+    }
+    for id in [
+        "blocker",
+        "run:waiting:review",
+        "run:waiting:0",
+        "run:another:1",
+    ] {
+        assert!(open(id).is_empty(), "{id}");
+    }
+}
+
+#[test]
 fn a_real_question_or_result_opens_without_choosing_an_answer() {
     let agent = Agent::new(
         planted(TODAY),

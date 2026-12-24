@@ -87,10 +87,18 @@ impl Request {
             .iter()
             .any(|o| matches!(&o.deed, Deed::ReviewRun {run} if run == id));
         let question = !need.holds_up.is_empty()
-            && need
-                .offers
-                .iter()
-                .all(|o| matches!(&o.deed, Deed::AnswerRun {run, ..} if run == id));
+            && match need.offers.as_slice() {
+                // Runs::standing omits shortcuts for free-text and outdated
+                // questions. It identifies both by the run and the positive
+                // sequence number assigned when the question was first asked.
+                [] => need
+                    .id
+                    .strip_prefix(&format!("run:{}:", id.0))
+                    .is_some_and(|first| first.parse::<std::num::NonZeroU32>().is_ok()),
+                choices => choices
+                    .iter()
+                    .all(|o| matches!(&o.deed, Deed::AnswerRun {run, ..} if run == id)),
+            };
         if !question && !result || self.result != self.question && self.result != result {
             return None;
         }
