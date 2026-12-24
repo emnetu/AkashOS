@@ -29,7 +29,7 @@ pub struct Return {
 pub struct Project {
     pub id: String,
     pub name: String,
-    pub what: String,
+    pub started: Time,
 }
 
 #[derive(Deserialize)]

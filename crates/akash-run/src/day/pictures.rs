@@ -1,6 +1,6 @@
 //! Pictures and pages of the day. The pictures were made for it and belong to AkashOS.
 
-use akash_proto::{MadeFile, MadeId, MadeWhat};
+use akash_proto::{MadeFile, MadeId, MadeWhat, PictureSize};
 
 use super::told::{Agent, Picture, PictureKind, Step, Told};
 
@@ -92,11 +92,18 @@ fn before_title(told: &Told, picture: &Picture) -> String {
 macro_rules! pictures {
     ($($id:literal)*) => {
         /// What it looks like, as WebP.
-        pub fn bytes(id: &MadeId) -> Option<&'static [u8]> {
-            match id.0.as_str() {
-                $($id => Some(include_bytes!(concat!("../../day/pictures/", $id, ".webp"))),)*
-                _ => None,
-            }
+        pub fn bytes(id: &MadeId, size: PictureSize) -> Option<&'static [u8]> {
+            let (small, whole): (&[u8], &[u8]) = match id.0.as_str() {
+                $($id => (
+                    include_bytes!(concat!("../../day/pictures/small/", $id, ".webp")),
+                    include_bytes!(concat!("../../day/pictures/", $id, ".webp")),
+                ),)*
+                _ => return None,
+            };
+            Some(match size {
+                PictureSize::Small => small,
+                PictureSize::Whole => whole,
+            })
         }
     };
 }
@@ -118,8 +125,10 @@ mod tests {
         let versions = versions(&told(&Clock::unmoved("15:20")));
         assert_eq!(versions.len(), 16);
         for version in &versions {
-            let bytes = bytes(&version.id).unwrap();
-            assert!(bytes.starts_with(b"RIFF") && bytes[8..12] == *b"WEBP");
+            for size in [PictureSize::Small, PictureSize::Whole] {
+                let bytes = bytes(&version.id, size).unwrap();
+                assert!(bytes.starts_with(b"RIFF") && bytes[8..12] == *b"WEBP");
+            }
             let before = version.before.as_ref().map(|id| {
                 let mut versions = versions.iter();
                 versions.find(|it| it.id == *id).unwrap()

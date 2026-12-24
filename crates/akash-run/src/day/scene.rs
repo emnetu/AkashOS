@@ -23,7 +23,7 @@ use crate::question;
 const BEGINS: &str = "It works on a copy. Your project changes only when you apply the result.";
 
 pub struct Scene {
-    story: Arc<Story>,
+    pub story: Arc<Story>,
     versions: Vec<Version>,
     /// In the order they started.
     agents: Vec<Actor>,
