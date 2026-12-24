@@ -279,7 +279,7 @@ pub fn Brief(
             Known::Repository(_) => None,
             Known::Asking => Some(("Looking at what changed".to_owned(), true)),
             // Among others, a project with nothing to say only has its name.
-            Known::Folder if !alone.get() => None,
+            Known::Folder if part.is_none() && !alone.get() => None,
             Known::Folder => Some(("This folder has no Git repository.".to_owned(), false)),
             Known::Trouble(message) => Some((message.clone(), false)),
         })?;

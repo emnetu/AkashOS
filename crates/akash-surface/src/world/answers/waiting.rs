@@ -197,12 +197,11 @@ pub fn Asked(body: Body) -> impl IntoView {
     view! { <p class="w-answer-about">{asked}</p> }
 }
 
-/// The question in the letters it was typed in. It is what stood in the field, and has come
-/// to rest here.
+/// A restored question can stand in the field again. An opened item's title cannot.
 #[component]
 pub fn Typed(body: Body, words: String) -> impl IntoView {
     view! {
-        <span class="w-answer-asked" data-asked=body.asked.then_some("")>
+        <span class="w-answer-asked" data-asked=body.question().is_some().then_some("")>
             {words}
         </span>
     }
