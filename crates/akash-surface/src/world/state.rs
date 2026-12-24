@@ -1349,7 +1349,13 @@ impl World {
             let stays = !first && (rect.x, rect.y) == (was.x, was.y);
             let along = stays && was.h.min(rect.h) > eye.h && eye.touches(&rect);
             if first || !(along || from.eye(self.sky()).holds(&rect)) {
-                self.travel(self.as_now(self.with_room_for(thing, from)));
+                let to = self.as_now(self.with_room_for(thing, from));
+                // What was just asked is there at once, also for someone who saw everything.
+                if first && self.asking.sent.waits.get_untracked() && !self.near.get_untracked() {
+                    self.view.jump(to);
+                } else {
+                    self.travel(to);
+                }
             }
         }
     }
