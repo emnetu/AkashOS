@@ -1,7 +1,9 @@
 //! A message can belong to a replayed day. Compare History numbers, not clocks.
 //! A project change has no such number and must not expose an older Undo.
 
-use akash_proto::{Actor, Deed, HistoryTarget, MessageId, PastChange, Run, RunId, RunState, RunStepKind};
+use akash_proto::{
+    Actor, Deed, HistoryTarget, MessageId, PastChange, Run, RunId, RunState, RunStepKind,
+};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -17,12 +19,15 @@ pub(super) enum Action {
 
 impl Action {
     fn applied(run: &Run) -> Option<Self> {
-        (run.can_undo && run.under.is_none() && run.state == RunState::Applied
-            && run.last.kind == RunStepKind::Applied).then(|| Self::Applied {
-            run: run.run_id.clone(),
-            step: run.last.seq,
-            at_ms: run.last.at_ms,
-        })
+        (run.can_undo
+            && run.under.is_none()
+            && run.state == RunState::Applied
+            && run.last.kind == RunStepKind::Applied)
+            .then(|| Self::Applied {
+                run: run.run_id.clone(),
+                step: run.last.seq,
+                at_ms: run.last.at_ms,
+            })
     }
 }
 
@@ -62,7 +67,9 @@ fn next<'a>(
             return Err("Something else changed since. Choose what to undo in What changed.");
         }
         Some(Deed::Undo { .. }) | None => {}
-        Some(_) => return Err("Something else changed since. Choose what to undo in What changed."),
+        Some(_) => {
+            return Err("Something else changed since. Choose what to undo in What changed.");
+        }
     }
     Ok(newer.map_or(Next::Local(action), |c| Next::Change(c.seq)))
 }
@@ -70,13 +77,17 @@ fn next<'a>(
 async fn latest() -> Result<Option<PastChange>, String> {
     match live::get::<Option<PastChange>>("/api/history/next").await {
         Ok(None) => Ok(None),
-        Ok(Some(change)) if change.by == Actor::Person && change.can_undo && change.undoes.is_none() => Ok(Some(change)),
+        Ok(Some(change))
+            if change.by == Actor::Person && change.can_undo && change.undoes.is_none() =>
+        {
+            Ok(Some(change))
+        }
         Ok(Some(_)) => Err("The latest change isn’t one you can undo.".into()),
         Err(e) => Err(e.message),
     }
 }
 
-pub(super) async fn head() -> Result<u64, String> {
+pub(in super::super) async fn head() -> Result<u64, String> {
     Ok(latest().await?.map_or(0, |c| c.seq))
 }
 
@@ -113,28 +124,42 @@ impl Mail {
         self.order.update_value(|all| {
             all.retain(|entry| !matches!(&entry.action, Action::Applied { run: id, .. } if *id == run.run_id));
         });
-        if head.is_some() && let Some(action) = Action::applied(run) {
+        if head.is_some()
+            && let Some(action) = Action::applied(run)
+        {
             self.remember(Last { turn, action, head });
         }
     }
 
     pub(super) fn forget(self, action: &Action) {
-        self.order.update_value(|all| all.retain(|entry| entry.action != *action));
+        self.order
+            .update_value(|all| all.retain(|entry| entry.action != *action));
     }
 
-    pub(in super::super) fn take_back(self, crew: Crew, in_review: impl FnOnce(&RunId) -> bool + 'static) -> bool {
-        if self.busy.get_untracked() { return true }
+    pub(in super::super) fn take_back(
+        self,
+        crew: Crew,
+        in_review: impl FnOnce(&RunId) -> bool + 'static,
+    ) -> bool {
+        if self.busy.get_untracked() {
+            return true;
+        }
         let Some(last) = self.order.with_value(|all| all.last().cloned()) else {
             return false;
         };
         let world = crew.world;
-        let undo = world.said.with_untracked(|said| said.as_ref()?.undo.clone());
+        let undo = world
+            .said
+            .with_untracked(|said| said.as_ref()?.undo.clone());
         if !matches!(last.action, Action::Elsewhere(_))
             && matches!(&undo, Some(deed) if !matches!(deed, Deed::Undo { .. } | Deed::ActOnItem { .. }))
         {
             return false;
         }
-        if !crew.pending.with_untracked(std::collections::HashSet::is_empty) {
+        if !crew
+            .pending
+            .with_untracked(std::collections::HashSet::is_empty)
+        {
             world.say("Wait for the agent’s reply before undoing.", None);
             return true;
         }
@@ -154,9 +179,16 @@ impl Mail {
                 return;
             }
             self.busy.set(false);
-            if !crew.pending.with_untracked(std::collections::HashSet::is_empty)
-                || !self.order.with_value(|all| all.last().is_some_and(|item| item.turn == last.turn))
-                || world.said.with_untracked(|said| said.as_ref()?.undo.clone()) != undo
+            if !crew
+                .pending
+                .with_untracked(std::collections::HashSet::is_empty)
+                || !self
+                    .order
+                    .with_value(|all| all.last().is_some_and(|item| item.turn == last.turn))
+                || world
+                    .said
+                    .with_untracked(|said| said.as_ref()?.undo.clone())
+                    != undo
             {
                 return world.trouble("Something changed while checking. Check what to undo.");
             }
@@ -182,7 +214,13 @@ impl Mail {
         true
     }
 
-    fn take_out(self, crew: Crew, run: &RunId, action: Action, in_review: impl FnOnce(&RunId) -> bool) {
+    fn take_out(
+        self,
+        crew: Crew,
+        run: &RunId,
+        action: Action,
+        in_review: impl FnOnce(&RunId) -> bool,
+    ) {
         let world = crew.world;
         if crew.find(run).as_ref().and_then(Action::applied).as_ref() != Some(&action) {
             self.forget(&action);
@@ -211,8 +249,8 @@ impl Mail {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use akash_proto::{ItemAction, ItemKind};
     use crate::world::agents::sample;
+    use akash_proto::{ItemAction, ItemKind};
 
     fn tick(seq: u64) -> PastChange {
         PastChange {
@@ -221,7 +259,10 @@ mod tests {
             by: Actor::Person,
             sentence: "Done: pack the labels".into(),
             name: None,
-            target: HistoryTarget::Item { id: "labels".into(), kind: ItemKind::Todo },
+            target: HistoryTarget::Item {
+                id: "labels".into(),
+                kind: ItemKind::Todo,
+            },
             can_undo: true,
             since: None,
             removed: false,
@@ -238,16 +279,25 @@ mod tests {
             next(&words, before, change, shown)
         };
         let receipt = |seq| Deed::Undo { change: Some(seq) };
-        let untick = Deed::ActOnItem { id: "labels".into(), action: ItemAction::SetDone { done: false } };
+        let untick = Deed::ActOnItem {
+            id: "labels".into(),
+            action: ItemAction::SetDone { done: false },
+        };
         for shown in [Some(&receipt(8)), Some(&untick), None] {
             assert_eq!(next(6, Some(&tick), shown), Ok(Next::Change(8)));
         }
         assert!(next(6, Some(&tick), Some(&receipt(7))).is_err());
-        let different = Deed::ActOnItem { id: "ticket".into(), action: ItemAction::SetDone { done: false } };
+        let different = Deed::ActOnItem {
+            id: "ticket".into(),
+            action: ItemAction::SetDone { done: false },
+        };
         assert!(next(6, Some(&tick), Some(&different)).is_err());
         assert!(next(8, Some(&tick), Some(&untick)).is_err());
         let earlier = PastChange { seq: 6, ..tick };
-        assert_eq!(next(6, Some(&earlier), Some(&receipt(6))), Ok(Next::Local(&words)));
+        assert_eq!(
+            next(6, Some(&earlier), Some(&receipt(6))),
+            Ok(Next::Local(&words))
+        );
         assert_eq!(next(0, None, None), Ok(Next::Local(&words)));
     }
 
@@ -258,8 +308,16 @@ mod tests {
         let mail = Mail::new();
         let save = Action::Elsewhere("Open the file and press Undo save.".into());
         let words = Action::Words(MessageId("message".into()));
-        mail.remember(Last { turn: 1, action: words, head: Some(Ok(6)) });
-        mail.remember(Last { turn: 3, action: save.clone(), head: Some(Ok(6)) });
+        mail.remember(Last {
+            turn: 1,
+            action: words,
+            head: Some(Ok(6)),
+        });
+        mail.remember(Last {
+            turn: 3,
+            action: save.clone(),
+            head: Some(Ok(6)),
+        });
         // An older result can arrive after the save.
         let mut run = sample::kite();
         run.state = RunState::Applied;
@@ -270,9 +328,18 @@ mod tests {
             let last = all.last().unwrap();
             let before = last.head.clone().unwrap().unwrap();
             let old = Deed::Undo { change: Some(6) };
-            assert_eq!(next(&last.action, before, Some(&tick(6)), None), Ok(Next::Local(&save)));
-            assert_eq!(next(&last.action, before, Some(&tick(8)), None), Ok(Next::Change(8)));
-            assert_eq!(next(&last.action, before, Some(&tick(6)), Some(&old)), Ok(Next::Local(&save)));
+            assert_eq!(
+                next(&last.action, before, Some(&tick(6)), None),
+                Ok(Next::Local(&save))
+            );
+            assert_eq!(
+                next(&last.action, before, Some(&tick(8)), None),
+                Ok(Next::Change(8))
+            );
+            assert_eq!(
+                next(&last.action, before, Some(&tick(6)), Some(&old)),
+                Ok(Next::Local(&save))
+            );
         });
     }
 

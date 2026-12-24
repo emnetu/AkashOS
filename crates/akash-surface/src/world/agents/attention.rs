@@ -6,12 +6,19 @@ use leptos::prelude::*;
 use super::{Crew, Place, World, pictures, question_id, stuck};
 use crate::{
     canvas::cards::format::typeset,
-    world::{flag, icon::{Icon, Sign}},
+    world::{
+        flag,
+        icon::{Icon, Sign},
+    },
 };
 
 fn pull(asks: &str, number: u64, title: &str, beside: bool) -> String {
-    let line = asks.split_once(". ").map_or(asks, |(first, _)| first).trim_end_matches('.');
-    if !beside && !title.is_empty()
+    let line = asks
+        .split_once(". ")
+        .map_or(asks, |(first, _)| first)
+        .trim_end_matches('.');
+    if !beside
+        && !title.is_empty()
         && let Some(rest) = line.strip_prefix(&format!("{number} "))
     {
         return format!("“{}” {}", typeset(title), typeset(rest));
@@ -57,7 +64,8 @@ pub(super) fn Attention(place: Place, beside: Option<Signal<Vec<u64>>>) -> impl 
         place.project.track();
         place.name.track();
         crew.runs.with(|runs| {
-            let mut lines = needs.into_iter()
+            let mut lines = needs
+                .into_iter()
                 .filter(|(_, key)| *key == place.key)
                 .map(|(need, _)| Line {
                     id: need.id.clone(),
@@ -72,11 +80,14 @@ pub(super) fn Attention(place: Place, beside: Option<Signal<Vec<u64>>>) -> impl 
                 let id = question_id(&run.run_id, q);
                 if let Some(at) = was.and_then(|old| old.iter().position(|line| line.id == id)) {
                     lines.retain(|line| line.id != id);
-                    lines.insert(at.min(lines.len()), Line {
-                        id,
-                        text: format!("{} has your answer.", crew.name(run)),
-                        need: None,
-                    });
+                    lines.insert(
+                        at.min(lines.len()),
+                        Line {
+                            id,
+                            text: format!("{} has your answer.", crew.name(run)),
+                            need: None,
+                        },
+                    );
                 }
             }
             lines
@@ -91,9 +102,10 @@ pub(super) fn Attention(place: Place, beside: Option<Signal<Vec<u64>>>) -> impl 
                         let line = Memo::new(move |_| lines.with(|all| all.iter().find(|l| l.id == id).cloned()));
                         move || {
                             let line = line.get()?;
+                            let title = line.text.clone();
                             Some(match line.need {
                                 Some(need) => view! {
-                                    <button class="link" data-testid="short-offer" title=line.text.clone()
+                                    <button class="link" data-testid="short-offer" title=title
                                         on:mousedown=|e| e.prevent_default()
                                         on:click=move |_| flag::show(world, place, &need)>
                                         <Sign icon=Icon::Flag /><bdi>{line.text}</bdi>
@@ -115,5 +127,8 @@ fn the_title_only_takes_the_numbers_place_when_the_card_is_elsewhere() {
     let says = "31 is ready. All checks passed.";
     assert_eq!(pull(says, 31, "Wake", true), "31 is ready");
     assert_eq!(pull(says, 31, "Wake", false), "“Wake” is ready");
-    assert_eq!(pull("312 has a conflict.", 31, "Wake", false), "312 has a conflict");
+    assert_eq!(
+        pull("312 has a conflict.", 31, "Wake", false),
+        "312 has a conflict"
+    );
 }
