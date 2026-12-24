@@ -5,6 +5,7 @@
 //! back at once, before the view has arrived, so the next key already goes to the right
 //! place.
 
+use akash_space::{Rect, Size};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusOptions, HtmlElement, HtmlInputElement, HtmlTextAreaElement, Node};
@@ -63,7 +64,7 @@ impl Step {
         if let Some(leave) = self.leave {
             leave();
         }
-        let restored = self.moment.restore(world);
+        let restored = self.moment.restore(world, self.why);
         if let Some(after) = self.after {
             after();
         }
@@ -281,21 +282,55 @@ pub struct Moment {
     at: At,
     view: Seen,
     field: Option<Field>,
+    /// An open review can move and become a receipt while somebody writes.
+    loose: Option<Rect>,
 }
 
 impl Moment {
     pub fn here(world: World) -> Self {
+        let at = world.at.get_untracked();
         Self {
-            at: world.at.get_untracked(),
+            at,
             view: world.seen(),
             field: Field::here(world).or_else(|| world.trail.left.get_value()),
+            loose: at
+                .thing
+                .and_then(|key| world.thing(key))
+                .filter(|thing| thing.loose)
+                .map(|thing| world.rect(thing)),
         }
     }
 
-    pub fn restore(self, world: World) -> bool {
+    pub fn restore(self, world: World, why: Why) -> bool {
         world.at.set(self.at);
         if self.view.camera.zoom > NEAR {
-            world.travel(world.again(&self.view));
+            let mut view = world.again(&self.view);
+            if why == Why::Asked
+                && let Some(was) = self.loose
+                && let Some(thing) = self.at.thing.and_then(|key| world.thing(key))
+            {
+                let now = world.rect(thing);
+                let sky = world.view.screen();
+                let eye = view.eye(sky);
+                // Leave a deliberate pan alone. Only follow something that moved
+                // out of the saved view, and keep the person's zoom.
+                if (was.x, was.y) != (now.x, now.y) && eye.touches(&was) && !eye.holds(&now) {
+                    view = view.showing(now, sky, Size::default(), view.zoom);
+                }
+                // The old decision button went away with the review.
+                if was.w != now.w
+                    && self
+                        .field
+                        .as_ref()
+                        .is_none_or(|field| !field.element.is_connected())
+                {
+                    world.travel(view);
+                    world.fill(thing);
+                    into(world, thing);
+                    return true;
+                }
+            }
+            world.travel(view);
         } else {
             world.travel_out(self.at.place);
         }

@@ -1345,7 +1345,11 @@ impl World {
             thing.placed.set(true);
         }
         let rect = self.rect(thing);
-        if self.at.get_untracked().thing == Some(thing.key) {
+        // While somebody writes, a replacement gets its place without taking
+        // the view along. Escape will find it where it stands then.
+        if self.at.get_untracked().thing == Some(thing.key)
+            && !(anew == Some(true) && self.trail.is(Why::Asked))
+        {
             // Whoever sees all of it already is reading, and so is whoever is somewhere along
             // something taller than the window. Nothing may move under their eyes.
             let eye = self.goal().eye(self.sky());
@@ -1597,7 +1601,7 @@ impl World {
             self.arrange(place);
         }
         let back = self.trail.forget(Why::Opened(thing.key));
-        if inside && !back.is_some_and(|moment| moment.restore(*self)) {
+        if inside && !back.is_some_and(|moment| moment.restore(*self, Why::Opened(thing.key))) {
             self.leave();
         }
     }
