@@ -73,13 +73,24 @@ impl Meant {
     }
 
     /// Asks the service about every change of the words.
-    pub fn follow(self, world: World) {
+    pub fn follow(self, world: World, found: Memo<Option<Found>>) {
         Effect::new(move |_| {
             let text = world.asking.text.get();
-            let asks = world.asking.open.get() && !text.trim().is_empty() && !world.sample;
+            // Keep the original text for matching replies. The optional look outside
+            // the project is about "parcel", not the instruction "file parcel".
+            let query = found
+                .with_untracked(|found| {
+                    found
+                        .as_ref()?
+                        .search
+                        .as_ref()
+                        .map(|search| search.query.clone())
+                })
+                .unwrap_or_else(|| text.clone());
+            let asks = world.asking.open.get() && !query.trim().is_empty() && !world.sample;
             self.stop();
             if asks {
-                self.ask(world, text);
+                self.ask(world, text, query);
             } else {
                 self.nothing(text);
             }
@@ -99,7 +110,7 @@ impl Meant {
         }
     }
 
-    fn ask(self, world: World, text: String) {
+    fn ask(self, world: World, text: String, query: String) {
         let Ok(controller) = AbortController::new() else {
             self.nothing(text);
             return;
@@ -109,7 +120,7 @@ impl Meant {
         self.turn.update_value(|turn| *turn = turn.wrapping_add(1));
         let request = GlanceRequest {
             seq: self.turn.get_value(),
-            query: text.clone(),
+            query,
             utc_offset_min: world.shell.offset_min,
             at: world.here().map(|place| place.id.get_value()),
             in_code: areas::is_at_code(world),
@@ -141,6 +152,12 @@ impl Meant {
     pub fn is_pending(self, world: World) -> bool {
         let current = world.asking.text.get();
         self.understood.with(|it| it.text != current)
+    }
+
+    pub fn has_hits(self, world: World) -> bool {
+        let current = world.asking.text.get();
+        self.understood
+            .with(|it| it.text == current && !it.theirs.is_empty())
     }
 
     /// What was understood, without the files that the list below has as well. While that is
@@ -578,6 +595,7 @@ mod tests {
     fn found(folder: &str, title: &str) -> Found {
         Found {
             asks: None,
+            search: None,
             name: String::new(),
             line: String::new(),
             rows: vec![Row {
@@ -652,6 +670,7 @@ mod tests {
         };
         let file = |title: &str| Found {
             asks: None,
+            search: None,
             name: String::new(),
             line: String::new(),
             rows: vec![Row {
