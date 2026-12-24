@@ -5,7 +5,7 @@ use std::time::Duration;
 use akash_proto::{Connect, ProviderId, ProviderState, ProviderStatus, Setting};
 use leptos::{prelude::*, task::spawn_local};
 
-use super::super::saving::Saving;
+use super::super::{NO_CONNECTIONS, sample_or_loading, sample_or_loading_now, saving::Saving};
 use crate::{live, world::state::World};
 
 #[derive(Clone, Copy)]
@@ -60,7 +60,14 @@ impl Flow {
         self.world.shell.settings.with_untracked(|s| s.provider)
     }
 
+    fn current(self, turn: u32) -> bool {
+        self.turn.get_value() == turn && !sample_or_loading_now(self.world)
+    }
+
     pub fn change(self, id: ProviderId, how: Option<Connect>) {
+        if sample_or_loading_now(self.world) {
+            return self.world.trouble(NO_CONNECTIONS);
+        }
         if self.busy.get_untracked().is_some() {
             return self
                 .world
@@ -76,6 +83,7 @@ impl Flow {
             (None, _) => "Removing the connection...",
         };
         self.turn.update_value(|turn| *turn = turn.wrapping_add(1));
+        let turn = self.turn.get_value();
         self.busy.set(Some((id, doing)));
         self.problem.set(None);
         self.paused.set(None);
@@ -85,10 +93,16 @@ impl Flow {
             self.leave(id);
         }
         spawn_local(async move {
+            if !self.current(turn) {
+                return;
+            }
             let result = match how {
                 Some(how) => live::connect(id, how).await,
                 None => live::disconnect(id).await,
             };
+            if !self.current(turn) {
+                return;
+            }
             let result = result.and_then(|status| {
                 if status.id != id {
                     Err("The reply was for a different provider.".to_owned())
@@ -103,11 +117,14 @@ impl Flow {
                 Err(message) => {
                     self.leave(id);
                     // Revocation can fail after the local connection was removed.
-                    if !connecting
-                        && let Ok(all) = live::providers().await
-                        && let Some(status) = all.into_iter().find(|p| p.id == id)
-                    {
-                        self.accept(status);
+                    if !connecting {
+                        let all = live::providers().await.unwrap_or_default();
+                        if !self.current(turn) {
+                            return;
+                        }
+                        if let Some(status) = all.into_iter().find(|p| p.id == id) {
+                            self.accept(status);
+                        }
                     }
                     self.problem.set(Some((id, message.clone())));
                     self.world.trouble(message);
@@ -146,6 +163,12 @@ impl Flow {
             }
         });
         Effect::new(move |_| {
+            if sample_or_loading(self.world) {
+                self.turn.update_value(|turn| *turn = turn.wrapping_add(1));
+                self.choosing.set_value(None);
+                self.busy.set(None);
+                return;
+            }
             if self.busy.with(Option::is_some) || self.paused.with(Option::is_some) {
                 return;
             }
@@ -161,9 +184,12 @@ impl Flow {
             let turn = self.turn.get_value();
             let check = move || {
                 spawn_local(async move {
+                    if !self.current(turn) {
+                        return;
+                    }
                     let reply = live::providers().await;
                     // Never put a code back after cancellation or a fresh attempt.
-                    if self.turn.get_value() != turn {
+                    if !self.current(turn) {
                         return;
                     }
                     match reply {

@@ -13,7 +13,7 @@ use leptos::{prelude::*, task::spawn_local};
 use super::{effect, versions::Versions};
 use crate::{
     canvas::cards::format::Clock,
-    live::{self, Refused},
+    live::Refused,
     world::{deeds::Said, state::World},
 };
 
@@ -78,11 +78,15 @@ impl Back {
         }
         self.to.set(Some(wish.to.clone()));
         let versions = Versions::of(world);
+        let same_day = versions.same_day();
         let name = called(world, &wish.project_id);
         // Whoever sees the versions sees it there.
         let is_seen = untrack(|| versions.project()).as_ref() == Some(&wish.project_id);
         let text = format!("Putting {name} back…");
         let going = move || {
+            if !same_day() {
+                return;
+            }
             world.said.set(Some(Said {
                 text,
                 ..Said::default()
@@ -90,10 +94,16 @@ impl Back {
         };
         let going = (!is_seen).then(|| set_timeout_with_handle(going, LONG));
         spawn_local(async move {
-            let answer = live::post::<Restored>(RESTORE, &wish, None).await;
+            let answer = versions.post::<Restored>(RESTORE, &wish).await;
+            if !same_day() {
+                return self.to.set(None);
+            }
             let had_commits = versions.had_commits(&wish.to);
             versions.forget();
             versions.look().await;
+            if !same_day() {
+                return self.to.set(None);
+            }
             let said = match answer {
                 Ok(restored) => {
                     let kind = self.went.with_value(|went| kind(went, &wish));
@@ -101,6 +111,9 @@ impl Back {
                         Kind::Undo(went) => went.to_ms,
                         _ => versions.time_of(&wish.project_id, &wish.to).await,
                     };
+                    if !same_day() {
+                        return self.to.set(None);
+                    }
                     let did = Did {
                         kind,
                         wish,
@@ -125,15 +138,25 @@ impl Back {
     /// Keeps a version of what is there now, because someone wants one.
     pub fn keep(self, world: World, project: ProjectId) {
         let versions = Versions::of(world);
+        let same_day = versions.same_day();
         let name = called(world, &project);
         spawn_local(async move {
             let body = ProjectRef {
                 project_id: project.clone(),
             };
             let before = versions.list(&project).await.unwrap_or_default();
-            let saved = live::post::<Checkpoint>(SAVE, &body, None).await;
+            if !same_day() {
+                return;
+            }
+            let saved = versions.post::<Checkpoint>(SAVE, &body).await;
+            if !same_day() {
+                return;
+            }
             versions.forget();
             versions.look().await;
+            if !same_day() {
+                return;
+            }
             world.said.set(Some(match saved {
                 Ok(saved) => kept(&name, &saved, &before, &clock(world)),
                 Err(refused) => again(refused.message, Deed::KeepVersion { project }),
@@ -144,14 +167,20 @@ impl Back {
 
     /// Going back stopped halfway, and someone goes on from there.
     pub fn leave(self, world: World, project: ProjectId) {
+        let versions = Versions::of(world);
+        let same_day = versions.same_day();
         spawn_local(async move {
             let body = ProjectRef {
                 project_id: project,
             };
-            if let Err(refused) = live::post::<()>(DISMISS, &body, None).await {
+            let answer = versions.post::<()>(DISMISS, &body).await;
+            if !same_day() {
+                return;
+            }
+            if let Err(refused) = answer {
                 return world.trouble(refused.message);
             }
-            Versions::of(world).look().await;
+            versions.look().await;
         });
     }
 }

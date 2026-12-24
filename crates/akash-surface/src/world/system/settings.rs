@@ -10,7 +10,7 @@ use web_sys::KeyboardEvent;
 use super::{
     Body,
     page::{self, refocus},
-    row,
+    row, sample_or_loading, sample_or_loading_now,
     saving::Saving,
     sentences::{self, GROUPS, is_number, offered, step_among},
 };
@@ -82,6 +82,9 @@ pub fn is_at_code(world: World) -> bool {
 impl Page {
     /// Opens this sentence. What is changed there is a change of its own.
     pub fn go(self, name: SettingName) {
+        if name == SettingName::Provider && sample_or_loading_now(self.world) {
+            return;
+        }
         self.digit.set(None);
         if self.at.get_untracked() != name {
             self.saving.leave();
@@ -133,7 +136,9 @@ impl Page {
         if event.ctrl_key() || event.alt_key() || event.meta_key() || event.is_composing() {
             return;
         }
-        let all: Vec<_> = sentences::all().collect();
+        let all: Vec<_> = sentences::all()
+            .filter(|name| *name != SettingName::Provider || !sample_or_loading_now(self.world))
+            .collect();
         let at = all.iter().position(|other| *other == name);
         let at = at.unwrap_or_default();
         let is_open = self.at.get_untracked() == name;
@@ -179,13 +184,24 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
         digit: RwSignal::new(None),
     };
     on_cleanup(move || page.saving.leave());
+    Effect::new(move |_| {
+        if sample_or_loading(world) && page.at.get_untracked() == SettingName::Provider {
+            page.go(SettingName::Appearance);
+        }
+    });
     let group = |(heading, names): &(&'static str, &'static [SettingName])| {
-        let sentences = names.iter().map(|name| row::draw(page, *name));
-        view! {
-            <section class="w-system-group" aria-label=*heading>
-                <h4>{*heading}</h4>
-                {sentences.collect_view()}
-            </section>
+        let (heading, names) = (*heading, *names);
+        move || {
+            if names.contains(&SettingName::Provider) && sample_or_loading(world) {
+                return None;
+            }
+            let sentences = names.iter().map(|name| row::draw(page, *name));
+            Some(view! {
+                <section class="w-system-group" aria-label=heading>
+                    <h4>{heading}</h4>
+                    {sentences.collect_view()}
+                </section>
+            })
         }
     };
     view! {

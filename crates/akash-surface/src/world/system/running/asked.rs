@@ -93,7 +93,8 @@ pub fn offers(world: World, typed: &Words) -> Option<Offer> {
     });
     let effect = match (meant, now) {
         (Meant::End, Now::Measured(loads))
-            if loads.iter().any(|load| load.group == Group::Terminals) =>
+            if !super::super::sample_or_loading(world)
+                && loads.iter().any(|load| load.group == Group::Terminals) =>
         {
             "Stop a terminal there, or close it".into()
         }

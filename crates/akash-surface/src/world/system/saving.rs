@@ -58,6 +58,23 @@ enum Wish {
     LookAhead,
 }
 
+/// A choice can be on screen while it still waits behind another setting.
+/// Drop only the pending provider choices and recover the value before the first.
+fn cancel_provider(queue: &mut VecDeque<Wish>) -> Option<Setting> {
+    let mut before = None;
+    queue.retain(|wish| match wish {
+        Wish::Set {
+            to: Setting::Provider(_),
+            visit,
+        } => {
+            before.get_or_insert_with(|| visit.saved.borrow().clone());
+            false
+        }
+        _ => true,
+    });
+    before
+}
+
 impl Saving {
     pub fn of(world: World) -> Self {
         world.lasting(|| {
@@ -104,6 +121,15 @@ impl Saving {
         self.visit.set_value(None);
     }
 
+    pub fn cancel_provider(self) {
+        if let Some(saved) = self.waiting.try_update_value(cancel_provider).flatten() {
+            self.world
+                .shell
+                .settings
+                .update(|settings| settings.set(saved));
+        }
+    }
+
     /// Someone said what they want, instead of trying it at its sentence.
     pub fn wish(self, to: Setting) {
         let name = to.name();
@@ -126,6 +152,9 @@ impl Saving {
     /// Changes it where its effect shows, and then on the disk.
     pub fn change(self, to: Setting) {
         let name = to.name();
+        if name == SettingName::Provider && super::sample_or_loading_now(self.world) {
+            return self.world.trouble(super::NO_CONNECTIONS);
+        }
         let now = self.now(name);
         if now == to && !untrack(|| self.is_unsaved(name)) {
             return;
@@ -257,6 +286,15 @@ impl Saving {
 
     async fn save(self, to: Setting, visit: &Visit) {
         let name = to.name();
+        if name == SettingName::Provider && super::sample_or_loading_now(self.world) {
+            // The choice showed immediately, but waited in line behind another change.
+            let saved = visit.saved.borrow().clone();
+            self.world
+                .shell
+                .settings
+                .update(|settings| settings.set(saved));
+            return;
+        }
         if live::preview() {
             let back = to == visit.was;
             let text = match back {
@@ -327,5 +365,41 @@ impl Saving {
             let settings = self.world.shell.settings;
             settings.update(|settings| settings.set(now.get(name)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_day_cancels_queued_provider_choices_and_preserves_local_work() {
+        let set = |was: Setting, to| Wish::Set {
+            to,
+            visit: Rc::new(Visit {
+                saved: RefCell::new(was.clone()),
+                was,
+                change: Cell::new(None),
+            }),
+        };
+        let local = Setting::Provider(None);
+        let chosen = Setting::Provider(Some(akash_proto::ProviderId::Claude));
+        let mut queue = VecDeque::from([
+            set(chosen.clone(), local.clone()),
+            set(Setting::TextSize(15), Setting::TextSize(16)),
+            set(local, chosen.clone()),
+            Wish::LookInBin,
+        ]);
+        assert_eq!(cancel_provider(&mut queue), Some(chosen));
+        assert_eq!(cancel_provider(&mut queue), None);
+        assert!(matches!(
+            queue.pop_front(),
+            Some(Wish::Set {
+                to: Setting::TextSize(16),
+                ..
+            })
+        ));
+        assert!(matches!(queue.pop_front(), Some(Wish::LookInBin)));
+        assert!(queue.is_empty());
     }
 }

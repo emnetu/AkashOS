@@ -29,7 +29,10 @@ mod versions;
 
 use std::collections::HashMap;
 
-use akash_proto::{Deed, ItemId, MachineQuestion, Offer, PastChange, ProviderId, RestoreProject};
+use akash_proto::{
+    Deed, ItemId, MachineQuestion, Offer, PastChange, ProviderId, RestoreProject, Setting,
+    SettingName,
+};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -48,6 +51,37 @@ use saving::Saving;
 pub use settings::is_at_code;
 use undo::Which;
 use versions::Versions;
+
+const NO_VERSIONS: &str = "Earlier versions aren’t available in the sample day.";
+const NO_CONNECTIONS: &str = "Connections are off in the sample day.";
+
+// Until the first world arrives, a missing sample flag does not mean a live project.
+// The static fixture has separate controls and never sets this flag.
+fn sample_or_loading(world: World) -> bool {
+    !world.ready.get() || world.sample_day.get().is_some()
+}
+
+fn sample_or_loading_now(world: World) -> bool {
+    !world.ready.get_untracked() || world.sample_day.get_untracked().is_some()
+}
+
+fn unavailable(deed: &Deed) -> Option<&'static str> {
+    match deed {
+        Deed::ShowVersions { .. } | Deed::KeepVersion { .. } | Deed::GoBack { .. } => {
+            Some(NO_VERSIONS)
+        }
+        Deed::Connect { .. }
+        | Deed::Disconnect { .. }
+        | Deed::ShowSettings {
+            about: Some(SettingName::Provider),
+        }
+        | Deed::Set {
+            to: Setting::Provider(_),
+            ..
+        } => Some(NO_CONNECTIONS),
+        _ => None,
+    }
+}
 
 #[derive(Clone)]
 pub enum Body {
@@ -78,6 +112,13 @@ impl Body {
 
 /// Carries out what belongs here, and gives back what doesn't.
 pub fn run(world: World, deed: Deed) -> Option<Deed> {
+    // A button or the way back beside a receipt can outlast the day it came from.
+    if sample_or_loading_now(world)
+        && let Some(reason) = unavailable(&deed)
+    {
+        world.trouble(reason);
+        return None;
+    }
     match deed {
         Deed::Set { to, .. } => Saving::of(world).wish(to),
         Deed::ShowSettings { about } => settings::open(world, about),
@@ -138,12 +179,14 @@ pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, PastChange>> {
 }
 
 pub fn wants(world: World, request: &mut StreamRequest) {
-    request.checkpoints = !world.sample;
+    request.checkpoints = !world.sample && !sample_or_loading_now(world);
 }
 
 pub fn hears(world: World, event: &StreamEvent) {
     match event {
-        StreamEvent::Checkpoints { works, trouble } => Versions::of(world).hears(works, trouble),
+        StreamEvent::Checkpoints { works, trouble } if !sample_or_loading_now(world) => {
+            Versions::of(world).hears(works, trouble)
+        }
         StreamEvent::Machine { reading } => Machine::of(world).hears(world, reading),
         _ => {}
     }
@@ -183,6 +226,7 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     let last = Saving::of(world).last_number();
     let now = world.shell.settings.get();
     let providers = world.shell.providers.get();
+    let local = sample_or_loading(world);
     asked::asked(&words.text, &now, at_code, last)
         .into_iter()
         .map(|meant| asked::offer(meant, &now, &providers))
@@ -190,6 +234,13 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         .chain(missing::offers(world, words))
         .chain(running::offers(world, words))
         .chain(connect::offers(words, &providers))
+        .filter(|offer| !local || unavailable(&offer.deed).is_none())
+        .map(|mut offer| {
+            if local && matches!(offer.deed, Deed::ShowSettings { about: None }) {
+                offer.effect = "What you see, code and memory".into();
+            }
+            offer
+        })
         .collect()
 }
 
@@ -211,6 +262,22 @@ pub fn Load() -> impl IntoView {
     recall::watch(world);
     missing::watch(world);
     connect::follow(world);
+    // The stream reads its subscriptions untracked. Replace the subscription only
+    // when crossing between ordinary projects and a sample day, not on first load.
+    Effect::new(move |was: Option<Option<bool>>| {
+        if !world.ready.get() {
+            return None;
+        }
+        let sample = world.sample_day.get().is_some();
+        if was.flatten().is_some_and(|before| before != sample) {
+            if sample {
+                Versions::of(world).leave_day();
+                Saving::of(world).cancel_provider();
+            }
+            world.stream.listen_again();
+        }
+        Some(sample)
+    });
     view! {
         <button
             class="w-system-open"
@@ -230,5 +297,71 @@ pub fn Load() -> impl IntoView {
             "What changed "
             <Keys of="Ctrl H" />
         </button>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::{CheckpointId, ProjectId, RestoreScope};
+
+    use super::*;
+
+    #[test]
+    fn a_sample_day_blocks_even_a_previous_versions_way_back() {
+        let project = ProjectId("orchard".into());
+        let deeds = [
+            Deed::ShowVersions {
+                project: project.clone(),
+                at: None,
+            },
+            Deed::KeepVersion {
+                project: project.clone(),
+            },
+            Deed::GoBack {
+                project,
+                to: CheckpointId("earlier".into()),
+                scope: RestoreScope::FilesAndHistory,
+                seen: CheckpointId("later".into()),
+            },
+        ];
+        for deed in deeds {
+            assert_eq!(unavailable(&deed), Some(NO_VERSIONS));
+        }
+        assert_eq!(unavailable(&Deed::ShowHistory), None);
+        assert_eq!(unavailable(&Deed::ShowBin), None);
+    }
+
+    #[test]
+    fn the_sample_day_keeps_settings_except_for_connections() {
+        let provider = ProviderId::Claude;
+        for deed in [
+            Deed::Connect { provider },
+            Deed::Disconnect { provider },
+            Deed::ShowSettings {
+                about: Some(SettingName::Provider),
+            },
+            Deed::Set {
+                to: Setting::Provider(Some(provider)),
+                was: Setting::Provider(None),
+            },
+            Deed::Set {
+                to: Setting::Provider(None),
+                was: Setting::Provider(Some(provider)),
+            },
+        ] {
+            assert_eq!(unavailable(&deed), Some(NO_CONNECTIONS));
+        }
+        assert_eq!(unavailable(&Deed::ShowSettings { about: None }), None);
+        for name in sentences::all().filter(|name| *name != SettingName::Provider) {
+            assert_eq!(unavailable(&Deed::ShowSettings { about: Some(name) }), None);
+            let to = sentences::choices(name).remove(0);
+            assert_eq!(
+                unavailable(&Deed::Set {
+                    was: to.clone(),
+                    to
+                }),
+                None
+            );
+        }
     }
 }

@@ -119,7 +119,10 @@ pub fn turn(world: World) {
         return open(world, false);
     }
     let is_project = |place: &Place| place.project.with_untracked(Option::is_some);
-    let place = world.here().filter(is_project).filter(|_| !world.sample);
+    let place = world
+        .here()
+        .filter(is_project)
+        .filter(|_| !world.sample && !super::sample_or_loading_now(world));
     let Some(place) = place else {
         return open(world, false);
     };
@@ -272,6 +275,9 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
     // Whose files someone may be looking for: those of the project they are in, or of the
     // only one there is.
     let project = Memo::new(move |_| {
+        if world.sample || super::sample_or_loading(world) {
+            return None;
+        }
         world.at.track();
         let is_project = |place: &&Place| place.project.with(Option::is_some);
         let only = || {
@@ -281,7 +287,7 @@ pub fn draw(world: World, thing: Thing) -> AnyView {
             })
         };
         let here = world.here().filter(|place| is_project(&place));
-        here.or_else(only).filter(|_| !world.sample)
+        here.or_else(only)
     });
     // An empty list has nothing to narrow down.
     let has_field = Memo::new(move |_| {
@@ -419,7 +425,9 @@ fn everything(page: Page, project: Memo<Option<Place>>) -> AnyView {
     };
     let has_projects = move || {
         let is_project = |place: &Place| place.project.with(Option::is_some);
-        !sample && places.with(|places| places.iter().any(is_project))
+        !sample
+            && !super::sample_or_loading(page.world)
+            && places.with(|places| places.iter().any(is_project))
     };
     // A button leads there if it's clear which project that is.
     let files = move || {
@@ -440,6 +448,9 @@ fn everything(page: Page, project: Memo<Option<Place>>) -> AnyView {
 fn routes(page: Page, project: Memo<Option<Place>>, is_bin: Memo<bool>) -> impl IntoView {
     let versions = move |place: Place| {
         let show = move |event: MouseEvent| {
+            if super::sample_or_loading_now(page.world) {
+                return;
+            }
             page.list.wanted.update(|of| of.bin = false);
             page.versions.begin(Some(place), None);
             spawn_local(page.versions.look());

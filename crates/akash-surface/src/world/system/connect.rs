@@ -6,7 +6,7 @@ mod sign_in;
 use akash_proto::{Deed, Offer, ProviderId, ProviderState, ProviderStatus, Setting};
 use leptos::prelude::*;
 
-use super::Body;
+use super::{Body, NO_CONNECTIONS, sample_or_loading};
 use crate::{
     live,
     world::{
@@ -35,7 +35,7 @@ pub(super) fn model(providers: &[ProviderStatus], id: ProviderId) -> Option<&str
 
 /// The model that can take a request now, independently of who is chosen in Settings.
 pub fn connected(world: World, id: ProviderId) -> Option<String> {
-    if world.sample || live::preview() {
+    if world.sample || live::preview() || sample_or_loading(world) {
         return None;
     }
     world
@@ -53,7 +53,7 @@ pub enum Composer {
 
 /// A connection alone never chooses a model. The same choice is shown and sent.
 pub fn composer(world: World) -> Composer {
-    if world.sample || live::preview() {
+    if world.sample || live::preview() || sample_or_loading(world) {
         return Composer::Local;
     }
     match world.shell.settings.with(|settings| settings.provider) {
@@ -157,7 +157,7 @@ pub fn first_start(world: World) -> impl IntoView {
         }
     };
     view! {
-        <Show when=move || world.ready.get()>
+        <Show when=move || !sample_or_loading(world)>
             <header class="w-all">
                 <h1>"Welcome to AkashOS"</h1>
                 {folder.map(|command| view! {
@@ -218,6 +218,16 @@ pub(super) fn draw(world: World, id: ProviderId) -> AnyView {
         }
         .into_any();
     }
+    view! {
+        <Show when=move || !sample_or_loading(world)
+            fallback=|| view! { <p class="notice">{NO_CONNECTIONS}</p> }>
+            {connection(world, id)}
+        </Show>
+    }
+    .into_any()
+}
+
+fn connection(world: World, id: ProviderId) -> AnyView {
     let flow = Flow::of(world);
     // An unchanged poll must leave the selected code and the focused link alone.
     let current = Memo::new(move |_| {

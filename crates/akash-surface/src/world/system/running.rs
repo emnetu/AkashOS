@@ -78,6 +78,9 @@ impl Page {
 
     /// What `Enter` does at someone's line.
     fn main(self, owner: &MachineOwner) -> Option<(&'static str, Deed)> {
+        if super::sample_or_loading(self.world) {
+            return None;
+        }
         match owner {
             MachineOwner::Terminal { session_id } => {
                 if let Some(News::Closed { .. }) = self.machine.news(owner) {
