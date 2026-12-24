@@ -73,7 +73,7 @@ fn stands(run: &Record) -> Option<Stands> {
         RunState::Failed => Some(Stands::Failed),
         RunState::Working => Some(Stands::Works),
         RunState::Stopped => run.cut_off.then_some(Stands::CutOff),
-        RunState::Applied => None,
+        RunState::Applied | RunState::Reported => None,
     }
 }
 

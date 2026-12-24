@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use akash_proto::ProviderId;
-use reqwest::{Client, Method, StatusCode, header::HeaderValue};
+use eventsource_stream::{EventStreamError, Eventsource};
+use futures_util::{Stream, StreamExt};
+use reqwest::{Client, Method, Response, StatusCode, header::HeaderValue};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -60,13 +62,14 @@ impl Api {
         }
     }
 
-    async fn request(
+    /// Sends a request with a key. Nobody has looked at the response yet.
+    pub async fn send(
         &self,
         id: ProviderId,
         key: &str,
         path: &str,
-        body: Option<Value>,
-    ) -> Call<Value> {
+        body: Option<&Value>,
+    ) -> Call<Response> {
         let method = if body.is_some() {
             Method::POST
         } else {
@@ -86,9 +89,19 @@ impl Api {
             ProviderId::Copilot => return Err(Problem::Method),
         };
         if let Some(body) = body {
-            request = request.json(&body);
+            request = request.json(body);
         }
-        let response = request.send().await.map_err(transport)?;
+        request.send().await.map_err(transport)
+    }
+
+    async fn request(
+        &self,
+        id: ProviderId,
+        key: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Call<Value> {
+        let response = self.send(id, key, path, body.as_ref()).await?;
         check_status(response.status())?;
         serde_json::from_slice(&body_bytes(response).await?).map_err(|_| Problem::InvalidOutput)
     }
@@ -193,7 +206,7 @@ pub(super) fn check_status(status: StatusCode) -> Call<()> {
 
 // A response, including an error page, can echo the authorization header.
 // Never put response text, a header or a transport error into an error.
-pub(super) async fn body_bytes(mut response: reqwest::Response) -> Call<Zeroizing<Vec<u8>>> {
+pub(super) async fn body_bytes(mut response: Response) -> Call<Zeroizing<Vec<u8>>> {
     let mut bytes = Zeroizing::new(Vec::new());
     while let Some(chunk) = response.chunk().await.map_err(transport)? {
         if bytes.len() + chunk.len() > 128 * 1024 {
@@ -202,6 +215,27 @@ pub(super) async fn body_bytes(mut response: reqwest::Response) -> Call<Zeroizin
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+/// What a service sends while it answers. The limit holds for raw bytes, an event without
+/// an end included.
+pub(super) fn events(
+    response: Response,
+    mut limit: usize,
+    too_long: Problem,
+) -> impl Stream<Item = Call<Value>> {
+    let chunks = response.bytes_stream().map(move |chunk| {
+        let bytes = chunk.map_err(transport)?;
+        limit = limit.checked_sub(bytes.len()).ok_or(too_long)?;
+        Ok(bytes)
+    });
+    chunks.eventsource().map(|event| {
+        let event = event.map_err(|error| match error {
+            EventStreamError::Transport(problem) => problem,
+            _ => Problem::Interrupted,
+        })?;
+        serde_json::from_str(&event.data).map_err(|_| Problem::Interrupted)
+    })
 }
 
 pub(super) fn transport(error: reqwest::Error) -> Problem {

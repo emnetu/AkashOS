@@ -23,6 +23,7 @@ mod run;
 mod screen;
 mod setting;
 mod stream;
+mod team;
 mod view;
 mod web;
 
@@ -42,5 +43,6 @@ pub use run::*;
 pub use screen::*;
 pub use setting::*;
 pub use stream::*;
+pub use team::*;
 pub use view::*;
 pub use web::*;
