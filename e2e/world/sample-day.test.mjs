@@ -31,11 +31,11 @@ const newAgent = page => page.locator(".w-preview-actions button").filter({ hasT
 const comparison = page => page.locator(".w-line button").filter({ hasText: "One file changed" });
 const entries = page => page.getByTestId("entry").locator("strong");
 
-async function windowFor({ sample = true, places = [place], runs = [] } = {}) {
+async function windowFor({ sample = true, places = [place], runs = [], width = 1280 } = {}) {
   let view = null;
   const streams = [];
   const page = await open(chrome, {
-    hash: "#next", width: 1280, height: 720,
+    hash: "#next", width, height: 720,
     before: async page => {
       await memory({ runs: () => runs }).before(page);
       if (places.length) await page.addInitScript(() => {
@@ -237,5 +237,48 @@ test("The static fixture keeps its own way out", async () => {
   assert.equal(await mark(page).count(), 0);
   assert(await page.getByText("Sample projects", { exact: true }).isVisible());
   assert.equal(await page.getByRole("link", { name: "Leave samples" }).getAttribute("href"), "#next");
+  await done(page);
+});
+
+async function wholeQuestion(page) {
+  await still(page);
+  const need = page.locator('[data-testid="need"][data-id="order"]');
+  const box = await need.evaluate(node => {
+    const { left, right, top, bottom } = node.getBoundingClientRect();
+    const sky = document.querySelector(".w-sky").getBoundingClientRect();
+    const margin = parseFloat(node.closest(".w").style.getPropertyValue("--beside"));
+    return { left, right: sky.right - right, top: top - sky.top, bottom: sky.bottom - bottom, margin };
+  });
+  assert(box.left >= box.margin - 1 && box.right >= box.margin - 1, JSON.stringify(box));
+  assert(box.top >= 0 && box.bottom >= 0, JSON.stringify(box));
+  await need.getByRole("button", { name: "Show keys" }).click({ trial: true });
+}
+
+for (const width of [720, 840, 1024, 1280]) {
+  test(`The whole question fits on entry and F8 at ${width} pixels`, async () => {
+    const { page } = await windowFor({ width });
+    await page.keyboard.press("1");
+    await page.getByTestId("need").waitFor();
+    await wholeQuestion(page);
+    await page.keyboard.press("0");
+    await page.locator(".w:not([data-near])").waitFor();
+    await page.keyboard.press("F8");
+    await page.locator('[data-testid="need"] button:focus').waitFor();
+    await wholeQuestion(page);
+    await page.getByTestId("need").getByRole("button", { name: "Show keys" }).click();
+    await page.locator("dl.w-keys").waitFor();
+    await done(page);
+  });
+}
+
+test("A focused question in an ordinary project fits as the window shrinks and grows", async () => {
+  const { page } = await windowFor({ sample: false });
+  await page.keyboard.press("F8");
+  await page.locator('[data-testid="need"] button:focus').waitFor();
+  for (const width of [1280, 1024, 840, 720, 840, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 720 });
+    await wholeQuestion(page);
+    assert(await page.locator('[data-testid="need"] button:focus').count());
+  }
   await done(page);
 });
