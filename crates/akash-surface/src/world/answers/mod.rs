@@ -69,7 +69,7 @@ pub use question::{found, offer, related, run};
 use way::{Drill, Here, Way};
 use words::Spoken;
 
-/// How wide it is when there is no answer.
+/// It is never narrower than this.
 const NARROW: f64 = 460.0;
 /// The name of the whole of it, and of everything in it that goes once the answer comes.
 /// Whoever pressed that finds themselves in the answer, and not nowhere.
@@ -166,8 +166,8 @@ impl State {
             // answer comes.
             Self::Asking { .. } | Self::Reading(_) => room::WIDE,
             Self::There(view) => room::width(view),
-            Self::Nothing(notice) if notice.reason == NoticeReason::Memory => room::SENTENCE,
-            Self::Nothing(_) | Self::Gone => NARROW,
+            Self::Nothing(_) => room::SENTENCE,
+            Self::Gone => NARROW,
         }
     }
 
@@ -206,7 +206,7 @@ pub struct Body {
 impl Body {
     fn new(world: World, asks: Asks) -> Self {
         Self {
-            most: world.widest().max(NARROW),
+            most: room::column(world.widest()).max(NARROW),
             asks: StoredValue::new(asks),
             composer: StoredValue::new(Composer::Local),
             state: RwSignal::new(State::Asking {

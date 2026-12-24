@@ -3,11 +3,19 @@
 use akash_proto::{Card, Item, ItemBody, Layout, Room, ViewSpec};
 
 use super::{NARROW, proof};
+use crate::world::layout::{COLUMN_GAP, READING};
 
 /// As wide as anything gets beside a project.
 pub const WIDE: f64 = 1136.0;
 /// A heading that is a sentence, and the text below it.
 pub const SENTENCE: f64 = 832.0;
+
+/// Answers stand side by side as soon as each of them can be read there.
+pub fn column(ground: f64) -> f64 {
+    let ground = ground + COLUMN_GAP;
+    let across = (ground / (READING + COLUMN_GAP)).floor().max(1.0);
+    (ground / across - COLUMN_GAP).floor()
+}
 
 pub fn width(view: &ViewSpec) -> f64 {
     if spoken(view) == Some(Room::Long) {
@@ -106,5 +114,18 @@ pub fn columns(view: &ViewSpec) -> usize {
     match view.layout {
         Layout::Split | Layout::Board | Layout::Gallery if view.cards.len() > 1 => 2,
         _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wide_window_has_room_for_two_answers_beside_each_other() {
+        let across = |ground: f64| ((ground + COLUMN_GAP) / (column(ground) + COLUMN_GAP)) as usize;
+        assert_eq!([1188.0, 1336.0, 1781.0, 3192.0].map(across), [1, 1, 2, 3]);
+        let second = 1781.0 - column(1781.0) - COLUMN_GAP;
+        assert_eq!(column(second), column(1781.0), "the next one is as wide");
     }
 }
