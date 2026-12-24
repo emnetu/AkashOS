@@ -34,10 +34,11 @@ const entries = page => page.getByTestId("entry").locator("strong");
 async function windowFor({ sample = true, places = [place], runs = [], width = 1280 } = {}) {
   let view = null;
   const streams = [];
+  const kept = memory({ runs: () => runs });
   const page = await open(chrome, {
     hash: "#next", width, height: 720,
     before: async page => {
-      await memory({ runs: () => runs }).before(page);
+      await kept.before(page);
       if (places.length) await page.addInitScript(() => {
         function firstProject() {
           const shown = el => el?.checkVisibility({ visibilityProperty: true, opacityProperty: true });
@@ -81,7 +82,7 @@ async function windowFor({ sample = true, places = [place], runs = [], width = 1
   };
   await ready(page);
   await still(page);
-  return { page, streams, refresh };
+  return { page, streams, refresh, appear: kept.appear };
 }
 
 async function firstFrame(page, sample) {
@@ -123,13 +124,18 @@ test("A streamed agent belongs to its project by ID and does not decide the day"
   const run = agent(place, "Seed", "working", "Checking the order.");
   run.by = { agent: "sample" };
   run.project = "Earlier name";
-  const { page, refresh } = await windowFor({ runs: [run] });
+  const { page, refresh, appear } = await windowFor({ runs: [run] });
   await page.getByRole("button", { name: "Open project" }).click();
-  const card = page.locator('[data-testid="place"][data-id="green"] [data-id="agents/run/run-Seed"]');
-  await card.waitFor();
+  const orchard = page.locator('[data-testid="place"][data-id="green"]');
+  await orchard.getByRole("button", { name: "See the agents" }).click();
+  const seed = page.getByTestId("agent-tree").locator('[data-message-run="run-Seed"]');
+  await seed.getByText("2 files changed").waitFor();
   assert(await mark(page).isVisible());
+  // The window must decode the next run on the shared stream too.
+  await appear(page, [{ ...run, changed: 3 }]);
+  await seed.getByText("3 files changed").waitFor();
   await refresh(false);
-  assert(await card.isVisible());
+  assert(await seed.isVisible());
   assert.equal(await mark(page).count(), 0);
   await done(page);
 });
