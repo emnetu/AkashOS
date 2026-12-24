@@ -1,7 +1,8 @@
 //! The sheet itself, in the form that suits how many projects there are.
 //!
 //! A few share the window with what is going on in them. Many are sorted once: what needed
-//! someone, large; what was going on, with a sentence; and the quiet ones as names only.
+//! someone, large; what was going on, with a sentence; and the quiet ones as names only. A
+//! large window has room for what goes on in those that aren't quiet, too.
 
 use akash_proto::Pace;
 use leptos::{either::Either, html, prelude::*};
@@ -13,7 +14,7 @@ use super::super::{
     state::{Key, Place, World},
 };
 use super::{
-    rows::{MANY, Rows},
+    rows::{self, MANY, Rows},
     share::Shares,
     tile::{Card, Shared},
 };
@@ -127,6 +128,18 @@ fn Few(shared: Shared, count: Memo<usize>) -> impl IntoView {
         let room = world.room.get();
         Shares::new(count.get(), desk, &room, text.into())
     });
+    view! { <Told shared label="Projects" places shares /> }
+}
+
+/// Cards with what is going on in each project.
+#[component]
+fn Told(
+    shared: Shared,
+    label: &'static str,
+    places: Memo<Vec<Place>>,
+    shares: Memo<Shares>,
+) -> impl IntoView {
+    let count = move || places.with(|places| places.iter().filter(|place| !place.desk).count());
     let share = move |place: Place| {
         Signal::derive(move || {
             let at = places.with(|places| places.iter().position(|other| *other == place));
@@ -137,8 +150,8 @@ fn Few(shared: Shared, count: Memo<usize>) -> impl IntoView {
         <div
             class="w-few"
             role="list"
-            aria-label="Projects"
-            data-count=move || count.get().to_string()
+            aria-label=label
+            data-count=move || count().to_string()
             style=("--columns", move || shares.with(Shares::columns).to_string())
         >
             <For each=move || places.get() key=|place| place.key let:place>
@@ -148,41 +161,69 @@ fn Few(shared: Shared, count: Memo<usize>) -> impl IntoView {
     }
 }
 
-/// Three across at the most, and below them the others in columns.
+/// What needs someone goes across the whole window, and below it are the others in columns.
+/// In a large window what is going on stands above with it, and only the names are below.
 #[component]
 fn Many(shared: Shared) -> impl IntoView {
     let world = World::expect();
     let rows = world.far.rows;
+    let window = Memo::new(move |_| rows::window(world));
+    Effect::new(move |_| {
+        let window = window.get();
+        rows.maybe_update(|rows| rows.deal(window));
+    });
+    let is_told = Memo::new(move |_| rows.with(|rows| rows.is_told));
+    let now = Memo::new(move |_| rows.with(|rows| rows.now().collect::<Vec<_>>()));
+    let shares = Memo::new(move |_| {
+        let shares = rows.with(|rows| rows.shares(window.get()));
+        shares.unwrap_or_default()
+    });
+    view! {
+        {move || {
+            if is_told.get() {
+                Either::Left(view! { <Told shared label="What is going on" places=now shares /> })
+            } else {
+                Either::Right(view! { <Urgent shared /> })
+            }
+        }}
+        <div
+            class="w-lower"
+            role="list"
+            aria-label="Projects"
+            style=("--main", move || rows.with(|rows| rows.across).to_string())
+            style=("--work-rows", move || longest(world, Rows::told).to_string())
+            style=("--quiet-rows", move || longest(world, |rows| &rows.quiet).to_string())
+            style=("--work-across", move || rows.with(|rows| rows.told().len()).to_string())
+            style=("--quiet-across", move || rows.with(Rows::quiet_across).to_string())
+        >
+            <Columns shared kind="working" of=Rows::told />
+            <Columns shared kind="quiet" of=|rows| &rows.quiet />
+        </div>
+    }
+}
+
+#[component]
+fn Urgent(shared: Shared) -> impl IntoView {
+    let rows = World::expect().far.rows;
     let urgent = Memo::new(move |_| rows.with(|rows| rows.needs.clone()));
+    let across = move || rows.with(|rows| rows.needs.len().min(rows.across));
     view! {
         <Show when=move || !urgent.with(Vec::is_empty)>
             <div
                 class="w-urgent"
                 role="list"
                 aria-label="What needs you"
-                style=("--across", move || urgent.with(|all| all.len().min(3)).to_string())
+                style=("--across", move || across().to_string())
             >
                 <For each=move || urgent.get() key=|place| place.key let:place>
                     <Card place shared />
                 </For>
             </div>
         </Show>
-        <div
-            class="w-lower"
-            role="list"
-            aria-label="Projects"
-            style=("--work-rows", move || longest(world, |rows| &rows.working).to_string())
-            style=("--quiet-rows", move || longest(world, |rows| &rows.quiet).to_string())
-            style=("--work-across", move || rows.with(|rows| rows.working.len()).to_string())
-            style=("--quiet-across", move || rows.with(Rows::quiet_across).to_string())
-        >
-            <Columns shared kind="working" of=|rows| &rows.working />
-            <Columns shared kind="quiet" of=|rows| &rows.quiet />
-        </div>
     }
 }
 
-type Of = fn(&Rows) -> &Vec<Vec<Place>>;
+type Of = fn(&Rows) -> &[Vec<Place>];
 
 /// How many rows the columns of one kind need. An empty desk takes none.
 fn longest(world: World, of: Of) -> usize {

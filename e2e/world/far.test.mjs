@@ -2,13 +2,14 @@
 //
 //   node --test e2e/world/
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { browser, clean, open, ready, still, where } from "./window.mjs";
+import { after, afterEach, before, test } from "node:test";
+import { browser, clean, leave, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
   chrome = await browser();
 });
+afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 const card = id => `[data-testid="place-card"][data-id="${id}"]`;
@@ -100,15 +101,19 @@ test("Every way into a project leads back to its spot", async () => {
   const middle = [moth.x + moth.width / 2, moth.y + moth.height / 2];
   const ways = {
     "a click": () => page.mouse.click(...middle),
-    "the wheel": async () => {
+    "Ctrl and the wheel": async () => {
       await page.mouse.move(...middle);
-      await page.mouse.wheel(0, -240);
+      await page.keyboard.down("Control");
+      for (let turn = 0; turn < 4; turn += 1) await page.mouse.wheel(0, -100);
+      await page.keyboard.up("Control");
     },
     Enter: async () => {
       assert.equal(await on(page), "moth");
       await page.keyboard.press("Enter");
     },
-    "+": () => page.keyboard.press("+"),
+    "+": async () => {
+      for (let turn = 0; turn < 3; turn += 1) await page.keyboard.press("+");
+    },
   };
   for (const [way, go] of Object.entries(ways)) {
     await go();

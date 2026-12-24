@@ -11,7 +11,7 @@ use super::text::{
     verb,
 };
 use crate::{
-    gather::{Answer, Finder, Gap, Group, Selection, world::Tie},
+    gather::{Answer, Finder, Gap, Group, Selection, unsaid::wanted, world::Tie},
     intent::{Asks, Clause, Intent, Scope, State, words::stem},
 };
 
@@ -185,6 +185,11 @@ impl Answer {
             said = Said::new(uncounted, point);
         }
         match &self.gap {
+            // It was asked for that very thing, so what was found is no answer.
+            Some(Gap::Unmatched(words)) if self.wants(words) => {
+                let missing = list(&self.phrases(words));
+                said = Said::new(format!("Nothing here mentions {missing}"), self.closest());
+            }
             // What was understood comes first, then what was not.
             Some(Gap::Unmatched(words)) => {
                 // Only names are worth it. "Nothing here mentions gorgeous" helps nobody.
@@ -213,6 +218,19 @@ impl Answer {
             _ => {}
         }
         said
+    }
+
+    /// Whether a question is about one of these: "which platform".
+    fn wants(&self, words: &[String]) -> bool {
+        let wanted = wanted(&self.request);
+        words.iter().any(|word| wanted.contains(word))
+    }
+
+    /// What shares the most words with a question that nothing answers.
+    fn closest(&self) -> Option<String> {
+        let title = quoted(&self.item(self.shown().next()?).title);
+        let said = format!("The closest is {title}");
+        Some(said).filter(|said| self.plain(said, SUMMARY))
     }
 
     /// Names what something was to be done to, when nothing in it says so: "Here is “Kura Hall

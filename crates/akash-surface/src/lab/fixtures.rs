@@ -119,6 +119,7 @@ fn view(id: &str, title: &str, said: &str, cards: Vec<Card>, next: &[&str]) -> V
         cards,
         evidence: None,
         followups: next.iter().map(|s| (*s).into()).collect(),
+        words: None,
         provenance: Provenance::Local,
         created_ms: NOW,
     }

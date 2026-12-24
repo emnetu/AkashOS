@@ -9,7 +9,7 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use super::{
-    Asks, Body, State,
+    Asks, Body, Out, State,
     question::{self, Question},
     whom,
 };
@@ -27,7 +27,7 @@ use crate::{
 #[derive(Clone)]
 pub struct Asked {
     project: ProjectId,
-    question: String,
+    pub question: String,
     /// Who answered what stood there when this was asked. They know what they read for it.
     before: Option<RunId>,
     /// Who may read for it, although no model was chosen.
@@ -114,6 +114,7 @@ pub fn begin(body: Body, world: World, asked: Asked, arrived: impl FnOnce() + 's
         return arrived();
     };
     body.state.set(State::Reading(None));
+    body.out.set_value(Some(Out::new(world)));
     spawn_local(async move {
         let run = asked.send(world, provider).await;
         if let Ok(run) = &run {
@@ -129,6 +130,10 @@ pub fn begin(body: Body, world: World, asked: Asked, arrived: impl FnOnce() + 's
             Err(refused) => world.trouble(refused.message),
         }
         arrived();
+        // From here on the run itself says whether they are at work.
+        if waits {
+            body.out.set_value(None);
+        }
     });
 }
 
@@ -150,7 +155,7 @@ impl Asked {
         let before = before.and_then(|id| untrack(|| reader::one(world, id)));
         let same = |run: &Run| match &run.by {
             RunAgent::Model { provider: by, .. } => *by == provider,
-            RunAgent::Practice => true,
+            RunAgent::Practice | RunAgent::Sample => true,
         };
         if let Some(run) = before.filter(same) {
             let again = RunResume {

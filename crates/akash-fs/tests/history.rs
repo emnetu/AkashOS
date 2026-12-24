@@ -69,6 +69,7 @@ fn view(title: &str) -> PlacementContent {
             cards: Vec::new(),
             evidence: None,
             followups: Vec::new(),
+            words: None,
             provenance: Provenance::Local,
             created_ms: NOW,
         },

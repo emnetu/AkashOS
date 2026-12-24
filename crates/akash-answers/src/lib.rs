@@ -8,6 +8,7 @@
 mod agents;
 mod clock;
 mod computer;
+mod needs;
 mod question;
 mod reply;
 mod stopped;
@@ -17,6 +18,7 @@ mod words;
 pub use agents::{Worked, agents};
 pub use clock::{Clock, Day};
 pub use computer::computer;
+pub use needs::needs;
 pub use question::{Question, Subject};
 pub use reply::reply;
 pub use stopped::{Looked, Project, Spot, Trace, What, pick, spot, stopped};
@@ -84,6 +86,7 @@ impl Answer {
             cards: Vec::new(),
             evidence: Some(Box::new(self.evidence)),
             followups: self.next,
+            words: None,
             provenance: Provenance::Local,
             created_ms: clock.now_ms,
         };

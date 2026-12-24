@@ -608,41 +608,117 @@ impl Answer {
 
     /// With everything on show, what moved is worth more than eight numbers.
     fn movers(&self, readings: &[(&Item, &Metric, Reading)], days: Days<'_>) -> Said {
-        let mut moves: Vec<(f64, String, Moved)> = readings
-            .iter()
-            .filter_map(|(item, metric, r)| {
-                let change = r.change.as_ref().ok()?;
-                let share = (change.now - change.before) / change.before.abs().max(1e-9);
+        let mut moves: Vec<Move> = vec![];
+        for (item, metric, r) in readings {
+            let Some(change) = r.change.as_ref().ok() else {
+                continue;
+            };
+            let grown = (change.now - change.before) / change.before.abs().max(1e-9);
+            if let Some(moved) = self.moved(item, metric, r, days) {
                 // Up is good for sales and bad for complaints.
                 let good = if metric.higher_is_better {
-                    share
+                    grown
                 } else {
-                    -share
+                    -grown
                 };
-                let moved = self.moved(item, metric, r, days)?;
-                Some((good, capital(&self.noun(item)), moved))
-            })
+                let noun = self.noun(item);
+                moves.push(Move {
+                    noun,
+                    grown,
+                    good,
+                    moved,
+                });
+            }
+        }
+        moves.sort_by(|a, b| b.good.total_cmp(&a.good));
+        let all = count(readings.len(), "number*");
+        let best: Vec<&Move> = moves.iter().filter(|it| it.good > LEVEL).collect();
+        let worst = moves.last().filter(|it| it.good < -LEVEL);
+        let Some(first) = best.first().copied().or(worst) else {
+            return match moves.is_empty() {
+                true => Said::new(format!("{all} tracked"), None),
+                false => Said::new(format!("All {all} are about level"), first_frame(&moves)),
+            };
+        };
+        // "Site visits and Moth preorders about doubled", when both did.
+        let alike = best.iter().take(2).filter(|it| it.did() == first.did());
+        let alike: Vec<String> = alike.map(|it| it.noun.clone()).collect();
+        let point = match alike.as_slice() {
+            [] => first.says(),
+            nouns => did(&list(nouns), nouns.len() > 1, first.did()),
+        };
+        let point = match worst.filter(|_| !alike.is_empty()) {
+            Some(worst) => format!("{point}, {}", worst.says()),
+            None => point,
+        };
+        let up = moves.iter().filter(|it| it.grown > LEVEL).count();
+        let down = moves.iter().filter(|it| it.grown < -LEVEL).count();
+        let level = readings.len() - up - down;
+        let counted = [(up, "up"), (down, "down"), (level, "level")];
+        let counted = counted.iter().filter(|(n, _)| *n > 0);
+        let counted: Vec<String> = counted
+            .map(|(n, way)| format!("{} {way}", number(*n)))
             .collect();
-        moves.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let worst = moves.last().filter(|(share, ..)| *share < -0.02);
-        let best = moves.first().filter(|(share, ..)| *share > 0.02);
-        let all = format!("{} tracked", count(readings.len(), "number"));
-        let tell = |(_, noun, moved): &(f64, String, Moved)| format!("{noun} {}", moved.size());
-        match (worst, best) {
-            (Some(worst), Some(best)) => {
-                let point = format!("{}. {}", tell(worst), worst.2.frame());
-                let frame = format!("{}. {}", tell(best), best.2.frame());
-                Said::new(point, frame.clone())
-                    .headed(tell(worst), frame)
-                    .then(Some(all))
-            }
-            (Some(one), None) | (None, Some(one)) => {
-                Said::new(format!("{}. {}", tell(one), one.2.frame()), all)
-                    .headed(tell(one), one.2.frame())
-            }
-            (None, None) => Said::new(all, None),
+        let is = if counted[0].starts_with("one ") {
+            "is"
+        } else {
+            "are"
+        };
+        let counted = list(&counted).replacen(' ', &format!(" {is} "), 1);
+        let rest = format!("Of your {all}, {counted}");
+        let frame = first_frame(&moves);
+        let detail = frame
+            .iter()
+            .fold(rest.clone(), |all, frame| format!("{all}. {frame}"));
+        Said::new(capital(&point), detail.clone()).headed(capital(&point), detail)
+    }
+}
+
+/// Less than this is no movement.
+const LEVEL: f64 = 0.02;
+
+/// How one of many numbers moved.
+struct Move {
+    noun: String,
+    /// 0.93 for 93% more.
+    grown: f64,
+    /// The same, with less of something bad as something good.
+    good: f64,
+    moved: Moved,
+}
+
+impl Move {
+    fn did(&self) -> &'static str {
+        match self.grown {
+            it if it > 2.2 => "more than tripled",
+            it if it > 1.8 => "about tripled",
+            it if it > 1.2 => "more than doubled",
+            it if it > 0.8 => "about doubled",
+            it if it > 0.0 => "up",
+            it if it < -0.4 && it > -0.6 => "about halved",
+            _ => "down",
         }
     }
+
+    fn says(&self) -> String {
+        did(&self.noun, self.noun.ends_with('s'), self.did())
+    }
+}
+
+fn did(noun: &str, many: bool, what: &str) -> String {
+    match (what, many || noun.ends_with('s')) {
+        ("up" | "down", true) => format!("{noun} are {what}"),
+        ("up" | "down", false) => format!("{noun} is {what}"),
+        _ => format!("{noun} {what}"),
+    }
+}
+
+/// What all of it was measured over. Nights and days are the same stretch, and days say more.
+fn first_frame(moves: &[Move]) -> Option<String> {
+    let frames = || moves.iter().map(|it| it.moved.frame());
+    frames()
+        .find(|frame| frame.contains(" days"))
+        .or_else(|| frames().next())
 }
 
 /// "sleep numbers", "numbers for Moth preorders"

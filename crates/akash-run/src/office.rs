@@ -107,6 +107,7 @@ impl Draft {
             path: None,
             said: None,
             run: None,
+            shows: None,
         })
     }
 
@@ -608,6 +609,7 @@ impl Office {
             RunAgent::Model { provider, .. } => RunWith::Model {
                 provider: *provider,
             },
+            RunAgent::Sample => return Err(Error::Missing("Nobody is behind this agent.")),
         })
     }
 

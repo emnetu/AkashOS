@@ -15,6 +15,7 @@ use web_sys::{
 use super::{
     areas, flag, focus,
     focus::Why,
+    hand::Hand,
     help, keys,
     state::{At, Thing, World},
     thing::{is_ground, scrolls},
@@ -22,9 +23,10 @@ use super::{
 
 /// A hand that moved less than this pressed something.
 const SLACK: f64 = 5.0;
-const WHEEL: f64 = 0.0023;
-/// A pinch on a touchpad arrives as a wheel with Ctrl, in much smaller steps.
+/// How much closer one pixel of a wheel with Ctrl leads. A pinch on a touchpad arrives as
+/// one too, in small steps, and the click of a mouse wheel counts as [`CLICK`] pixels.
 const PINCH: f64 = 0.008;
+const CLICK: f64 = 24.0;
 /// A turn of the wheel that began in a text stays there this long after its last step.
 const SAME_TURN_MS: f64 = 300.0;
 
@@ -71,9 +73,10 @@ struct Hands {
 
 pub fn listen(world: World, sky: HtmlElement) {
     let hands = StoredValue::new_local(Hands::default());
-    pointer(world, &sky, hands);
-    wheel(world, &sky, hands);
-    keys(world, hands);
+    let hand = Hand::new(world, sky.clone());
+    pointer(world, hand, &sky, hands);
+    wheel(world, hand, &sky, hands);
+    keys(world, hand, hands);
 
     let entered = move |event: Event| {
         let Some(element) = target(&event) else {
@@ -136,14 +139,6 @@ fn works(world: World, element: &Element, writes: bool) {
     }
 }
 
-/// Goes closer to what a hand points at, or farther from it.
-fn zoom(world: World, pointer: Point, factor: f64) {
-    if factor > 1.0 && !world.near.get_untracked() {
-        world.far.reach(world, pointer);
-    }
-    world.view.zoom_about(pointer, factor);
-}
-
 /// The view follows a caret that has gone somewhere it can't be seen.
 fn bring_into_sight(world: World, at: At) {
     if !world.inside.get_untracked() {
@@ -203,7 +198,7 @@ fn local(sky: &HtmlElement, event: &web_sys::MouseEvent) -> Point {
     }
 }
 
-fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage>) {
+fn pointer(world: World, hand: Hand, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage>) {
     let own = sky.clone();
     on(sky, "pointerdown", false, move |event: PointerEvent| {
         world.trail.by_hand.set_value(true);
@@ -292,10 +287,9 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
             Some(((to.x - was.x, to.y - was.y), None))
         });
         if let Some(((dx, dy), pinch)) = moved.flatten() {
-            world.view.hold(true);
-            world.view.nudge(|camera| camera.dragged(dx, dy));
+            hand.moves(dx, dy);
             if let Some((middle, factor)) = pinch {
-                zoom(world, middle, factor);
+                hand.zooms(middle, factor);
             }
         }
     });
@@ -312,9 +306,6 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
                 let _ = own.class_list().remove_1("w-held");
             }
         });
-        if hands.with_value(|hands| hands.fingers.is_empty()) {
-            world.view.hold(false);
-        }
         // A drag that ended over nothing has no click to spend.
         set_timeout(
             move || {
@@ -333,7 +324,9 @@ fn pointer(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStora
     });
 }
 
-fn wheel(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage>) {
+/// A wheel moves the world, as it does on a map one works on, and with Ctrl it goes closer.
+/// Over a text that scrolls, it scrolls the text.
+fn wheel(world: World, hand: Hand, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage>) {
     let own = sky.clone();
     on(sky, "wheel", false, move |event: WheelEvent| {
         let unit = match event.delta_mode() {
@@ -358,20 +351,16 @@ fn wheel(world: World, sky: &HtmlElement, hands: StoredValue<Hands, LocalStorage
         event.prevent_default();
         let pointer = local(&own, &event);
         if event.ctrl_key() {
-            zoom(world, pointer, (-down * PINCH).exp());
-        } else if event.shift_key() || across.abs() > down.abs() {
-            let across = if across == 0.0 { down } else { across };
-            let down = if event.shift_key() { 0.0 } else { down };
-            world.view.nudge(|camera| camera.dragged(-across, -down));
-        } else if !world.near.get_untracked() && world.far.is_long(world) {
-            world.far.turn(world, down);
+            hand.zooms(pointer, (-down.clamp(-CLICK, CLICK) * PINCH).exp());
+        } else if event.shift_key() && across == 0.0 {
+            hand.moves(-down, 0.0);
         } else {
-            zoom(world, pointer, (-down * WHEEL).exp());
+            hand.moves(-across, -down);
         }
     });
 }
 
-fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
+fn keys(world: World, hand: Hand, hands: StoredValue<Hands, LocalStorage>) {
     // A key that only builds a letter belongs to whoever builds it.
     let builds = |event: &KeyboardEvent| event.is_composing() || event.key_code() == 229;
     on(&window(), "keydown", true, move |event: KeyboardEvent| {
@@ -379,6 +368,7 @@ fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
             return;
         }
         world.trail.by_hand.set_value(false);
+        world.asking.sent.arrive();
         if leads_out(world, &event) {
             event.prevent_default();
             event.stop_propagation();
@@ -386,7 +376,7 @@ fn keys(world: World, hands: StoredValue<Hands, LocalStorage>) {
     });
     // By now everything around the focus has had the key.
     on(&window(), "keydown", false, move |event: KeyboardEvent| {
-        if !builds(&event) && !event.default_prevented() && press(world, hands, &event) {
+        if !builds(&event) && !event.default_prevented() && press(world, hand, hands, &event) {
             event.prevent_default();
         }
     });
@@ -467,7 +457,12 @@ fn leads_out(world: World, event: &KeyboardEvent) -> bool {
 }
 
 /// Whether the world took a key that nobody else wanted.
-fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &KeyboardEvent) -> bool {
+fn press(
+    world: World,
+    hand: Hand,
+    hands: StoredValue<Hands, LocalStorage>,
+    event: &KeyboardEvent,
+) -> bool {
     let key = event.key();
     let element = target(event);
     let inside = |selector: &str| {
@@ -554,11 +549,11 @@ fn press(world: World, hands: StoredValue<Hands, LocalStorage>, event: &Keyboard
             true
         }
         "+" | "=" => {
-            zoom(world, middle, 1.25);
+            hand.zooms(middle, 1.25);
             true
         }
         "-" => {
-            zoom(world, middle, 0.8);
+            hand.zooms(middle, 0.8);
             true
         }
         number if matches!(number.as_bytes(), [b'1'..=b'9']) => {

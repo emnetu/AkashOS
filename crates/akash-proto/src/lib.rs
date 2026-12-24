@@ -6,6 +6,8 @@
 //!   It cannot carry markup, code, links or data values.
 //! - [`ViewSpec`]: what the surface draws, after the plan was validated and every
 //!   id was replaced with the real item it names.
+//!
+//! What a model says about a view comes after it, as [`Words`].
 
 mod answer;
 mod api;
@@ -20,12 +22,14 @@ mod memory;
 mod place;
 mod pull_request;
 mod run;
+mod sample;
 mod screen;
 mod setting;
 mod stream;
 mod team;
 mod view;
 mod web;
+mod words;
 
 pub use answer::*;
 pub use api::*;
@@ -40,9 +44,11 @@ pub use memory::*;
 pub use place::*;
 pub use pull_request::*;
 pub use run::*;
+pub use sample::*;
 pub use screen::*;
 pub use setting::*;
 pub use stream::*;
 pub use team::*;
 pub use view::*;
 pub use web::*;
+pub use words::*;

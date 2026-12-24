@@ -261,9 +261,21 @@ fn only_what_fits_the_words_has_a_score() {
         ("How does the board decide which ferries to show?", false),
     ] {
         let glance = Answer::glance(&world, typed, TODAY, None, 0);
-        assert!(!glance.hits.is_empty(), "{typed}");
+        assert!(!fits || !glance.hits.is_empty(), "{typed}");
         let scored = glance.hits.iter().filter(|hit| hit.score > 0.0).count();
         assert_eq!(scored, if fits { glance.hits.len() } else { 0 }, "{typed}");
+    }
+}
+
+/// Beside a word that is nowhere, whatever matters today would look like an answer to it.
+#[test]
+fn a_word_that_is_nowhere_is_said_to_be_missing_and_nothing_else_is() {
+    let world = world(TODAY);
+    for typed in ["zebra crossing", "zebra ", "is there anything about zebras"] {
+        let glance = Answer::glance(&world, typed, TODAY, None, 0);
+        let headline = glance.headline.unwrap();
+        assert!(headline.starts_with("Nothing"), "{typed}: {headline}");
+        assert!(glance.hits.is_empty() && glance.detail.is_none(), "{typed}");
     }
 }
 

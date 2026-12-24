@@ -3,15 +3,16 @@
 //
 //   node --test e2e/world/room.test.mjs
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { crowded } from "./crowded.mjs";
 import { agent, memory, minute } from "./memory.mjs";
-import { browser, clean, open, ready, still } from "./window.mjs";
+import { browser, clean, leave, open, ready, still } from "./window.mjs";
 
 let chrome;
 before(async () => {
   chrome = await browser();
 });
+afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 /// One agent is done and waits for a review, another one works and has much to say.

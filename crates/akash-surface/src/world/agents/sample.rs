@@ -251,6 +251,7 @@ impl Sample {
             path: None,
             said: None,
             run: None,
+            shows: None,
         };
         self.steps.update_value(|steps| {
             let list = steps.entry(run.run_id.clone()).or_default();
@@ -379,6 +380,7 @@ fn choice(answer: &str, effect: &str, writes: Vec<RunLines>) -> RunChoice {
         answer: Said(answer.into()),
         effect: Said(effect.into()),
         writes,
+        picture: None,
     }
 }
 
@@ -484,6 +486,7 @@ pub(super) fn kite() -> Run {
             path: Some("refunds/swap.ts".into()),
             said: None,
             run: None,
+            shows: None,
         },
         steps: 1,
         read: 0,

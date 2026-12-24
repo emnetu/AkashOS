@@ -118,7 +118,7 @@ fn count(runs: &[Record], what: &str) -> Option<(String, i64)> {
 pub(crate) fn name(run: &Record) -> String {
     match run.by {
         RunAgent::Practice => format!("practice run {}", run.name),
-        RunAgent::Model { .. } => run.name.clone(),
+        RunAgent::Model { .. } | RunAgent::Sample => run.name.clone(),
     }
 }
 

@@ -4,7 +4,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Api, Call, GPT, Problem, Session, Tokens, body_bytes, check_status, transport};
-use crate::providers::{api::events, model};
+use crate::providers::{
+    Text,
+    api::{MAX_STREAM, MAX_TEXT, events},
+    model,
+};
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -15,6 +19,17 @@ struct Catalog {
 struct Offer {
     slug: String,
     visibility: String,
+}
+
+// A memory choice, unlike a question, needs the whole reply.
+impl Text for String {
+    async fn delta(&mut self, text: &str) -> Call<()> {
+        if self.len() + text.len() > MAX_TEXT {
+            return Err(Problem::Interrupted);
+        }
+        self.push_str(text);
+        Ok(())
+    }
 }
 
 impl Api {
@@ -69,6 +84,19 @@ impl Api {
         system: &str,
         input: &str,
     ) -> Call<String> {
+        let mut output = String::new();
+        self.stream_plan(session, system, input, &mut output)
+            .await?;
+        Ok(output)
+    }
+
+    pub(in crate::providers) async fn stream_plan(
+        &self,
+        session: &Session,
+        system: &str,
+        input: &str,
+        out: &mut impl Text,
+    ) -> Call<()> {
         let body = json!({
             "model": session.model,
             "instructions": system,
@@ -92,7 +120,7 @@ impl Api {
                 Err(_) => reason,
             });
         }
-        stream(response).await
+        Self::gpt(response, out).await
     }
 }
 
@@ -121,34 +149,34 @@ fn failure(event: &Value, otherwise: Problem) -> Problem {
     }
 }
 
-async fn stream(response: Response) -> Call<String> {
-    let mut events = std::pin::pin!(events(response, 1024 * 1024, Problem::Interrupted));
-    let mut output = String::new();
-    while let Some(event) = events.next().await {
-        let data = event?;
-        match data["type"].as_str().ok_or(Problem::Interrupted)? {
-            "response.output_text.delta" => {
-                let delta = data["delta"].as_str().ok_or(Problem::Interrupted)?;
-                if output.len() + delta.len() > 128 * 1024 {
-                    return Err(Problem::Interrupted);
+impl Api {
+    pub(in crate::providers) async fn gpt(response: Response, out: &mut impl Text) -> Call<()> {
+        let mut events = std::pin::pin!(events(response, MAX_STREAM, Problem::Interrupted));
+        while let Some(event) = events.next().await {
+            let data = event?;
+            match data["type"].as_str().ok_or(Problem::Interrupted)? {
+                "response.output_text.delta" => {
+                    let delta = data["delta"].as_str().ok_or(Problem::Interrupted)?;
+                    out.delta(delta).await?;
                 }
-                output.push_str(delta);
-            }
-            "response.failed" | "error" => return Err(failure(&data, Problem::Rejected)),
-            "response.refusal.delta" | "response.refusal.done" => return Err(Problem::Rejected),
-            "response.incomplete" => return Err(Problem::Interrupted),
-            "response.completed" => {
-                if !data["response"]["error"].is_null()
-                    || data["response"]["status"]
-                        .as_str()
-                        .is_some_and(|s| s != "completed")
-                {
-                    return Err(failure(&data, Problem::Interrupted));
+                "response.failed" | "error" => return Err(failure(&data, Problem::Rejected)),
+                "response.refusal.delta" | "response.refusal.done" => {
+                    return Err(Problem::Rejected);
                 }
-                return Ok(output);
+                "response.incomplete" => return Err(Problem::Interrupted),
+                "response.completed" => {
+                    if !data["response"]["error"].is_null()
+                        || data["response"]["status"]
+                            .as_str()
+                            .is_some_and(|s| s != "completed")
+                    {
+                        return Err(failure(&data, Problem::Interrupted));
+                    }
+                    return Ok(());
+                }
+                _ => {}
             }
-            _ => {}
         }
+        Err(Problem::Interrupted)
     }
-    Err(Problem::Interrupted)
 }

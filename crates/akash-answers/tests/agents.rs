@@ -26,6 +26,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
             path: None,
             said: None,
             run: None,
+            shows: None,
         })
         .collect();
     let last = steps.last().unwrap().clone();

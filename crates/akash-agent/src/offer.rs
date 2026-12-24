@@ -27,7 +27,7 @@ use said::*;
 pub(crate) use task::{Told, is_software, offers as tasks};
 
 /// Nobody reads more than this while writing.
-const MOST_OFFERS: usize = 3;
+pub(crate) const MOST_OFFERS: usize = 3;
 /// How many pixels "larger" means.
 const LARGER: i32 = 2;
 

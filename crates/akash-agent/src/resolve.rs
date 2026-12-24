@@ -29,6 +29,7 @@ impl Selection {
             cards: vec![],
             evidence: None,
             followups: plan.followups,
+            words: None,
             provenance,
             created_ms: self.day.now,
         };
@@ -112,6 +113,7 @@ impl Agent {
         }
         if changed {
             view.summary = None;
+            view.words = None;
             cards.retain(|card| card.kind != CardKind::Answer);
         }
         view.cards = cards;
