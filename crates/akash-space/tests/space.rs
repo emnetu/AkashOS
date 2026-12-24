@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use akash_space::{
     Camera, Direction, Distance, Flight, Point, Reach, Rect, Size, Slot, Table, Wanted, clear_spot,
-    columns, toward,
+    columns, settling, toward,
 };
 
 const SCREEN: Size = Size {
@@ -116,6 +116,48 @@ fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
         DAY.closest_about(Point::default(), [], SCREEN, stays),
         DAY.zoom
     );
+}
+
+#[test]
+fn stepping_back_leads_the_way_one_came_and_always_home() {
+    let home = Camera { zoom: 0.25, ..DAY };
+    let pointer = Point { x: 1210.0, y: 88.0 };
+    let went_in = |zoom: f64| home.zoomed_about(pointer, zoom / home.zoom, &(0.2..=4.0), SCREEN);
+    let mut back = went_in(0.42);
+    while back.zoom > home.zoom {
+        back = back.stepping_back(home, pointer, 0.85, SCREEN);
+        let same = went_in(back.zoom);
+        assert!(close(back.x, same.x) && close(back.y, same.y), "{back:?}");
+    }
+    assert_eq!(back, home);
+
+    // From anywhere else it goes over evenly, and never faster than the hand.
+    let elsewhere = Camera {
+        x: 4000.0,
+        y: -900.0,
+        zoom: 0.42,
+    };
+    let mut view = elsewhere;
+    let mut steps = Vec::new();
+    while view.zoom > home.zoom {
+        let next = view.stepping_back(home, pointer, 0.95, SCREEN);
+        steps.push((next.x - view.x).abs());
+        view = next;
+    }
+    assert_eq!(view, home);
+    let all: f64 = steps.iter().sum();
+    assert!(steps.iter().all(|step| *step < all * 0.25), "{steps:?}");
+    assert_eq!(home.stepping_back(home, pointer, 0.5, SCREEN), home);
+}
+
+#[test]
+fn a_movement_sets_off_at_once_and_settles() {
+    assert_eq!((settling(0.0), settling(1.0)), (0.0, 1.0));
+    let at: Vec<f64> = (0..=20)
+        .map(|step| settling(f64::from(step) / 20.0))
+        .collect();
+    assert!(at.is_sorted(), "{at:?}");
+    assert!(at[2] > 0.3 && at[5] > 0.65, "{at:?}");
 }
 
 #[test]

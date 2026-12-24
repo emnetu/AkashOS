@@ -76,6 +76,29 @@ impl Camera {
         }
     }
 
+    /// Steps back about the pointer, and on the way over to `home`, so that it is exactly
+    /// there once it is as far away. It goes over with the hand and not with time. Whoever
+    /// came from there about the same pointer goes back the way they came.
+    pub fn stepping_back(self, home: Self, pointer: Point, factor: f64, screen: Size) -> Self {
+        let way = self.zoom - home.zoom;
+        if way <= 0.0 {
+            return self;
+        }
+        let zoom = (self.zoom * factor).clamp(home.zoom, self.zoom);
+        if zoom == home.zoom {
+            return home;
+        }
+        let over = (self.zoom - zoom) / way;
+        let about =
+            |from: Self| from.zoomed_about(pointer, zoom / from.zoom, &(zoom..=zoom), screen);
+        let (own, other) = (about(self), about(home));
+        Self {
+            x: own.x + (other.x - own.x) * over,
+            y: own.y + (other.y - own.y) * over,
+            zoom,
+        }
+    }
+
     /// How far in a hand can zoom about the pointer while something is left to see: at least
     /// one of `things` keeps `stays` pixels on the screen. What the pointer is on can be
     /// gone into without end. It never asks for a step back.
