@@ -122,6 +122,7 @@ fn Window() -> impl IntoView {
             data-near=move || world.near.get()
             data-moving=move || world.view.moving.get()
         >
+            <answers::Prepared />
             <rail::Top />
             <div class="w-sky" node_ref=sky>
                 <div

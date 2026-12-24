@@ -18,6 +18,7 @@
 //! | `reading`, `attend` | how far they are, and whether somebody waits for it here |
 //! | `kept` | answers that stand in the world again the next time |
 //! | `along`, `slide` | reading an answer that is taller than the window |
+//! | `prepared` | what is painted before the first of them |
 
 mod along;
 mod attend;
@@ -29,6 +30,7 @@ mod note;
 mod numbers;
 mod parts;
 mod pictures;
+mod prepared;
 mod project;
 mod proof;
 mod question;
@@ -65,6 +67,7 @@ use crate::{
 };
 use along::Along;
 pub use kept::{on_desk, restore};
+pub use prepared::Prepared;
 pub use project::{follow, needs};
 pub use question::{found, offer, related, run};
 use way::{Drill, Here, Way};
