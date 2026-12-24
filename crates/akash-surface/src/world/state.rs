@@ -1257,13 +1257,31 @@ impl World {
 
     /// Stands something that was kept where it stood, or at the desk if that isn't free any
     /// more. Nobody goes there, and it is made once somebody comes near.
-    pub fn stand_again(&self, new: New, corner: Option<Point>, height: f64) -> Thing {
+    pub fn stand_again(
+        &self,
+        new: New,
+        corner: Option<Point>,
+        height: f64,
+        tops: &[Rect],
+    ) -> Thing {
         let desk = self.desk();
         if let Some(desk) = desk {
             self.draw_place(desk);
         }
         let mut size = new.body.size();
-        size.h = height;
+        // An answer's height is a guess until it is drawn. The next saved
+        // answer below it bounds that guess. Keep room for the heading so a
+        // collision at the corner still takes the usual way out. Once measured,
+        // stand() checks the full contents against the other things again.
+        size.h = match corner {
+            Some(Point { x, y }) => tops
+                .iter()
+                .filter(|top| top.x < x + size.w && top.right() > x)
+                .map(|top| top.y - y - GAP)
+                .filter(|room| *room >= Takes::GUESS.head)
+                .fold(height, f64::min),
+            None => height,
+        };
         let places = self.places.get_untracked();
         let loose = self.loose.get_untracked();
         let taken: Vec<Rect> = places

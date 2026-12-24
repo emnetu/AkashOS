@@ -62,7 +62,8 @@ pub fn Next(sample: bool) -> impl IntoView {
     light::follow(shell);
     let world = World::new(shell, sample);
     provide_context(world);
-    source::follow(world);
+    let measured = RwSignal::new(false);
+    source::follow(world, measured.read_only());
     look::follow(world);
     stream::follow(world);
     memory::listen(world);
@@ -70,7 +71,7 @@ pub fn Next(sample: bool) -> impl IntoView {
     live::boot(shell);
     view! {
         <Show when=live::window_open fallback=live::Reopen>
-            <Window />
+            <Window measured />
         </Show>
     }
 }
@@ -90,11 +91,16 @@ pub fn reload_when_chosen() {
 }
 
 #[component]
-fn Window() -> impl IntoView {
+fn Window(measured: RwSignal<bool>) -> impl IntoView {
     let world = World::expect();
     let sky = NodeRef::<html::Div>::new();
     let layer = NodeRef::<html::Div>::new();
-    measure::size(sky, move |size| world.fit(size));
+    measure::size(sky, move |size| {
+        world.fit(size);
+        if !measured.get_untracked() && size.w >= 1.0 && size.h >= 1.0 {
+            measured.set(true);
+        }
+    });
     Effect::new(move |_| {
         if let (Some(sky), Some(layer)) = (sky.get(), layer.get()) {
             world.view.carry(layer.into());

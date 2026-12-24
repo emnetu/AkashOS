@@ -171,9 +171,8 @@ impl World {
                 .iter()
                 .filter(|thing| thing.place == Some(place.key) && thing.kept.get_untracked())
                 .map(|thing| self.rect(*thing));
-            // Only the top of a kept answer is known before its contents are
-            // measured. If that was in view instead of the project heading,
-            // keep the original view, including its zoom.
+            // A whole heading was readable even if the middle of the window
+            // fell beside the answer or in the gutter between two columns.
             if left.zoom >= READABLE
                 && !was.touches(&heading)
                 && kept.clone().any(|rect| {
@@ -181,7 +180,7 @@ impl World {
                         h: layout::Takes::GUESS.head,
                         ..rect
                     };
-                    was.holds(&start) && rect.x <= left.x && left.x <= rect.right()
+                    was.holds(&start)
                 })
             {
                 return self.view.jump(left);

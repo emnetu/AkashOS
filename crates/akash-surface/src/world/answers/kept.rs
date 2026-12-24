@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use akash_proto::{Deed, ItemId, Placement, PlacementContent, Record, RecordKind, ViewSpec};
-use akash_space::Point;
+use akash_space::{Point, Rect};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -33,9 +33,28 @@ pub fn restore(world: World) {
         .kept
         .try_update_value(std::mem::take)
         .unwrap_or_default();
+    if kept.is_empty() {
+        return;
+    }
+    // The saved top edges are known together, regardless of the order of IDs.
+    let tops: Vec<_> = kept
+        .iter()
+        .filter(|p| {
+            p.z == HERE
+                && p.width > 0.0
+                && p.width <= room::WIDE
+                && matches!(p.content, PlacementContent::View { .. })
+        })
+        .map(|p| Rect::new(p.x, p.y, p.width, 0.0))
+        .collect();
     for placement in kept {
         let Placement {
-            x, y, z, content, ..
+            x,
+            y,
+            width,
+            z,
+            content,
+            ..
         } = placement;
         let PlacementContent::View { view } = content else {
             continue;
@@ -50,9 +69,15 @@ pub fn restore(world: World) {
             id: format!("kept-{}", view.id),
             title: said::title(&view),
             line: said::line(&view),
-            body: areas::Body::Answer(world.lasting(|| Body::there(world, view))),
+            body: areas::Body::Answer(world.lasting(|| {
+                let mut body = Body::there(world, view);
+                if z == HERE && (super::NARROW..=room::WIDE).contains(&width) {
+                    body.most = width;
+                }
+                body
+            })),
         };
-        world.stand_again(new, corner, height);
+        world.stand_again(new, corner, height, &tops);
     }
 }
 
