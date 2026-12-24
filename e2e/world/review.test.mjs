@@ -334,7 +334,7 @@ test("Copilot by name: the confirmed plan starts once and the answer leads to it
   assert.equal(await lines.locator(".add code").innerText(), "The river is quiet.");
   assert.equal(await lines.locator(".cut code").innerText(), "Teh river is quiet.");
   assert.equal(await readFile(join(project, "README.md"), "utf8"), "Teh river is quiet.\n");
-  await button(review, /Put it all into Crossing/).click();
+  await button(review, /Apply all to Crossing/).click();
   const undo = button(review, /^Undo:/);
   await undo.waitFor();
   assert.equal(await readFile(join(project, "README.md"), "utf8"), "The river is quiet.\n");
@@ -373,8 +373,8 @@ test("Even with Apply ready, repeated Enter only reads and the named choice alon
   const changes = { "times.md": "Sailing times\n", "extra.md": "Extra note\n" };
   const { page, panel, read, decisions, undo } = await review(t, changes, ["times.md"]);
   const lines = panel.getByRole("region", { name: "The lines" });
-  const extra = panel.getByRole("checkbox", { name: /Include what you didn.t ask for: extra\.md/ });
-  const apply = button(panel, "Put in what you asked for");
+  const extra = panel.getByRole("checkbox", { name: /Include additional changes: extra\.md/ });
+  const apply = button(panel, "Apply 1 change to Crossing");
   const card = page.getByRole("article").filter({ has: panel });
   assert.equal(await card.locator("button kbd:visible").filter({ hasText: /^Esc$/i }).count(), 1);
   const enter = panel.locator("button kbd:visible").filter({ hasText: /^Enter$/ });
@@ -409,13 +409,16 @@ test("Even with Apply ready, repeated Enter only reads and the named choice alon
   assert.deepEqual(await files(), ["times.md"]);
   await panel.getByText(/extra\.md Left out/).waitFor();
   await undo(true);
+  const width = await card.evaluate(el => el.offsetWidth);
   await enterTwice(page, button(panel, "Review again"));
   await apply.waitFor();
+  await window.still(page);
+  assert(await card.evaluate(el => el.offsetWidth) > width, "Reopening restores the wide review");
   assert(!await extra.isChecked());
   await extra.press("Space");
   await enterTwice(page, button(panel, "Show the lines for change 2"));
   assert.deepEqual(await files(), []);
-  await enterTwice(page, button(panel, /Put it all into/));
+  await enterTwice(page, button(panel, /Apply all to/));
   await button(panel, /^Undo:/).waitFor();
   assert.deepEqual(decisions[1], [0, 1]);
   assert.deepEqual(await files(), ["extra.md", "times.md"]);
@@ -429,8 +432,8 @@ test("Review points to the omitted lines of exactly the selected blocks", async 
   const changes = { "index.md": "Times\n", "times.md": long, "extra.md": other };
   const { page, panel, read, decisions, undo } = await review(t, changes, ["index.md", "times.md"]);
   const lines = panel.getByRole("region", { name: "The lines" });
-  const extra = panel.getByRole("checkbox", { name: /Include what you didn.t ask for: extra\.md/ });
-  const apply = button(panel, "Put in what you asked for");
+  const extra = panel.getByRole("checkbox", { name: /Include additional changes: extra\.md/ });
+  const apply = button(panel, "Apply 2 changes to Crossing");
   const more = button(panel.locator("footer"), "30 lines not shown yet");
   assert.equal(read.blocks.find(block => block.path === "times.md").more, 30);
   assert(await more.isVisible());
@@ -442,7 +445,7 @@ test("Review points to the omitted lines of exactly the selected blocks", async 
   assert.equal(await lines.locator("code").first().textContent(), "Sailing 61");
   assert(await apply.isEnabled());
   await extra.press("Space");
-  const all = button(panel, /Put it all into/);
+  const all = button(panel, /Apply all to/);
   assert(await all.isDisabled());
   await button(panel, "121 lines not shown yet").press("Enter");
   await button(panel, "61 lines not shown yet").waitFor();
@@ -470,7 +473,7 @@ test("Each file that acts later needs its own named choice, even when a sentence
   const later = read.files.filter(file => file.runs_later);
   assert.equal(later.length, 2);
   const choice = path => panel.getByRole("checkbox", { name: new RegExp(path) });
-  const apply = button(panel, /Put selected changes/);
+  const apply = button(panel, /Apply \d+ changes? to Crossing/);
   for (const file of later) {
     const box = choice(file.path);
     assert(await box.isVisible(), file.path);
@@ -537,7 +540,7 @@ for (const [width, height] of [[1280, 720], [1920, 1080], [3440, 1440]]) {
       assert(now.receipt.left > now.file.right || now.receipt.bottom < now.file.top || now.receipt.top > now.file.bottom, when);
       assert(Math.abs(now.top - was.top) <= 1, `${when}: the line is at ${now.top} and was at ${was.top}`);
     };
-    await button(panel, /Put it all into/).click();
+    await button(panel, /Apply all to/).click();
     await button(panel, /^Undo:/).waitFor();
     await isBeside("put in");
     await undo();

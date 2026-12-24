@@ -283,12 +283,12 @@ test("Enter reads each practice row without including the extra file or applying
         <section aria-label="The sentences">
           <button onclick="read(0)">Show the lines for sentence 1</button>
           <button aria-label="Show the lines for change 2" onclick="read(1)">
-            You didn't ask for this: ${changes[1].path}
+            Missing from agent report: ${changes[1].path}
           </button>
         </section>
         <section id="lines" aria-label="The lines" tabindex="0"><p></p><code></code></section>
-        <label><input id="extra" type="checkbox">Include what you didn't ask for: ${changes[1].path}</label>
-        <button id="apply">Put in what you asked for</button>
+        <label><input id="extra" type="checkbox">Include additional changes: ${changes[1].path}</label>
+        <button id="apply">Apply 1 change to AkashOS-day</button>
       </section>
       <script>
         const changes = ${JSON.stringify(changes)};
@@ -298,7 +298,7 @@ test("Enter reads each practice row without including the extra file or applying
           lines.focus();
         }
         extra.onchange = () => apply.textContent = extra.checked ?
-          "Apply: Put it all into AkashOS-day" : "Put in what you asked for";
+          "Apply all to AkashOS-day" : "Apply 1 change to AkashOS-day";
       </script>`);
     const pictures = [];
     const read = () => readChanges(page, changes, name => pictures.push(name), () => {});
