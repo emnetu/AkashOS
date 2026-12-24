@@ -1,13 +1,16 @@
 //! One agent of the day, as things happen to it.
 
 use akash_proto::{
-    MessageId, MessageState, Run, RunChange, RunMessage, RunRead, RunState, RunStep, RunStepKind,
-    RunStuck, Said,
+    MessageId, MessageState, QuestionState, Run, RunChange, RunMessage, RunRead, RunReply,
+    RunState, RunStep, RunStepKind, RunStuck, Said,
 };
 
-use crate::day::{
-    clock::Clock,
-    events::{Step, What},
+use crate::{
+    day::{
+        clock::Clock,
+        events::{Step, What},
+    },
+    question::choice_of,
 };
 
 pub struct Actor {
@@ -20,6 +23,8 @@ pub struct Actor {
     pub messages: Vec<RunMessage>,
     /// The step it is at, as its place in `steps`.
     running: Option<usize>,
+    /// What it takes up again when it goes on.
+    paused: Option<(Option<RunStuck>, Option<RunStep>)>,
     /// The scene's cursor at its last change.
     pub cursor: u64,
 }
@@ -33,14 +38,25 @@ impl Actor {
             changed: Vec::new(),
             messages: Vec::new(),
             running: None,
+            paused: None,
             cursor: 0,
         }
     }
 
     /// The step it is at, or the last one when it isn't at any.
     pub fn last(&self) -> &RunStep {
-        let running = self.running.and_then(|place| self.steps.get(place));
-        running.or(self.steps.last()).unwrap_or(&self.run.last)
+        let last = self.is_at().or(self.steps.last());
+        last.unwrap_or(&self.run.last)
+    }
+
+    pub fn is_at(&self) -> Option<&RunStep> {
+        self.running.and_then(|place| self.steps.get(place))
+    }
+
+    /// What it hasn't read yet, the oldest first.
+    pub fn waiting(&self) -> Vec<RunMessage> {
+        let waits = |message: &&RunMessage| message.state == MessageState::Queued;
+        self.messages.iter().filter(waits).cloned().collect()
     }
 
     pub fn apply(&mut self, what: &What, at_ms: i64, clock: &Clock) {
@@ -51,6 +67,7 @@ impl Actor {
                 from,
                 sent,
                 text,
+                ..
             } => self.messages.push(RunMessage {
                 message_id: MessageId(id.clone()),
                 from: from.clone(),
@@ -100,7 +117,76 @@ impl Actor {
                 self.run.report = report.clone().map(Said);
                 self.run.seen = *seen;
             }
+            What::Decided(answer) => self.decided(answer, at_ms),
+            What::Learns => {
+                let question = self.run.question.as_mut();
+                if let Some(QuestionState::Answered { read_ms, .. }) =
+                    question.map(|question| &mut question.state)
+                {
+                    *read_ms = Some(at_ms);
+                }
+            }
+            What::Stops { text, because } => {
+                self.withdraws(at_ms);
+                self.paused = Some((self.run.stuck.take(), self.is_at().cloned()));
+                self.does(&Step::new(RunStepKind::Stopped, text), at_ms);
+                self.stands(RunState::Stopped, because, at_ms);
+            }
+            What::GoesOn { text } => {
+                self.does(&Step::new(RunStepKind::Resumed, text), at_ms);
+                self.stands(RunState::Working, "It goes on from where it was.", at_ms);
+                self.run.report = None;
+                self.run.seen = false;
+                let (stuck, step) = self.paused.take().unwrap_or_default();
+                self.run.stuck = stuck;
+                if let Some(step) = step {
+                    self.running = Some(self.steps.len());
+                    let seq = self.steps.len() as u32 + 1;
+                    self.steps.push(RunStep { seq, at_ms, ..step });
+                }
+            }
+            What::Seen => self.run.seen = true,
+            What::Forgets { id } => self.messages.retain(|message| message.message_id.0 != *id),
+            What::Listens => {}
         }
+    }
+
+    fn decided(&mut self, answer: &RunReply, at_ms: i64) {
+        let text = match answer {
+            RunReply::Agent => "You left it to the agent, so its first answer counts.",
+            _ => "You chose this answer.",
+        };
+        let mut step = Step::new(RunStepKind::Answered, text);
+        if let Some(question) = &mut self.run.question {
+            let chosen = choice_of(answer).and_then(|choice| question.choices.get(choice));
+            step.said = chosen.map(|choice| choice.answer.0.clone());
+            question.state = QuestionState::Answered {
+                at_ms,
+                answer: answer.clone(),
+                read_ms: None,
+                used: None,
+            };
+        }
+        self.does(&step, at_ms);
+        let because = "It has your answer and goes on.";
+        self.stands(RunState::Working, because, at_ms);
+    }
+
+    /// Nobody waits for an answer any more when it is stopped.
+    fn withdraws(&mut self, at_ms: i64) {
+        let open = |state: &QuestionState| matches!(state, QuestionState::Open);
+        let question = self.run.question.as_mut();
+        let Some(question) = question.filter(|question| open(&question.state)) else {
+            return;
+        };
+        let why = "You stopped the agent.";
+        question.state = QuestionState::Withdrawn {
+            at_ms,
+            why: why.into(),
+            path: None,
+        };
+        let text = format!("Took its question back. {why}");
+        self.does(&Step::new(RunStepKind::Withdrawn, text), at_ms);
     }
 
     fn stands(&mut self, state: RunState, because: &str, at_ms: i64) {

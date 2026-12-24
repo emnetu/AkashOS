@@ -90,7 +90,8 @@ fn again(n: u32, stuck: &told::Stuck) -> Step {
     step
 }
 
-fn one(story: &Story, agent: &Agent, words: &[Word], written: &told::Step) -> Step {
+/// A step as the files write it.
+pub fn one(story: &Story, agent: &Agent, words: &[Word], written: &told::Step) -> Step {
     let line = written.line.as_str();
     let text = written.text.as_deref();
     let mut heard = words

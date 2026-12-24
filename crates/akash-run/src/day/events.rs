@@ -1,8 +1,8 @@
 //! What happens in the day, one thing after the other.
 
-mod steps;
+pub mod steps;
 
-use akash_proto::{RunChange, RunId, RunStepKind};
+use akash_proto::{RunChange, RunId, RunReply, RunStepKind};
 
 use super::{
     story::{Story, Word},
@@ -30,10 +30,14 @@ pub enum What {
         from: Option<RunId>,
         sent: Time,
         text: String,
+        /// How long until it listens. `None` for the files, which say themselves when it reads.
+        wakes: Option<i64>,
     },
     Reads {
         id: String,
     },
+    /// It takes up everything that it hasn't read yet.
+    Listens,
     Works {
         because: String,
     },
@@ -57,6 +61,25 @@ pub enum What {
     Answers {
         id: String,
         answer: String,
+    },
+    /// The person answers its question.
+    Decided(RunReply),
+    /// It has that answer in hand.
+    Learns,
+    /// The person stops it, or the one above it.
+    Stops {
+        text: String,
+        because: String,
+    },
+    /// The person lets it go on, from where it was stopped or after it was done.
+    GoesOn {
+        text: String,
+    },
+    /// The person has looked at its result.
+    Seen,
+    /// The person takes back what they wrote to it.
+    Forgets {
+        id: String,
     },
 }
 
@@ -103,7 +126,8 @@ impl What {
             Self::Does(_) | Self::Shows(_) => 4,
             Self::Tells(_) => 5,
             Self::Asks | Self::Stuck { .. } | Self::Ends { .. } => 6,
-            Self::Answers { .. } => 7,
+            // The files have no other kinds.
+            _ => 7,
         }
     }
 }
@@ -159,6 +183,7 @@ impl Plan<'_> {
                 from: word.from.clone(),
                 sent,
                 text: word.text.clone(),
+                wakes: None,
             };
             self.add(word.at, 0, &word.who, hears);
         }
