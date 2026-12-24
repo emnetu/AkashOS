@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use akash_proto::{QuestionState, RunId, RunMessage, RunStepKind};
+use akash_proto::{QuestionState, RunId, RunMessage, RunState, RunStepKind};
 use serde::Deserialize;
 
 use super::{
@@ -126,8 +126,8 @@ impl Now {
             What::Listens => self.listens(who, at),
             // So that it does the same thing only once.
             What::Reads { id } => {
-                let mut told = self.scene.told(id).filter(|it| it.run.run_id == *who);
-                let mut messages = told.next().into_iter().flat_map(|it| &it.messages);
+                let agent = self.scene.actor(who);
+                let mut messages = agent.into_iter().flat_map(|agent| &agent.messages);
                 if let Some(message) = messages.find(|it| it.message_id.0 == *id) {
                     let about = self.after.about(message).to_owned();
                     self.done.insert((who.clone(), about));
@@ -142,6 +142,22 @@ impl Now {
                     self.takes_up(who, &format!("choice-{choice}"), None, at);
                 }
             }
+            // Nothing came of the person's words, so it ends as it did before.
+            What::Rests { because, report } => {
+                let agent = self.scene.actor(who);
+                let idle = agent.filter(|agent| agent.is_at().is_none());
+                if idle.is_some_and(|agent| agent.run.state == RunState::Working) {
+                    let text = "Done again. Nothing has changed.";
+                    let step = Step::new(RunStepKind::Finished, text);
+                    self.does(at, who, What::Does(step));
+                    let ends = What::Ends {
+                        because: because.clone(),
+                        report: report.clone(),
+                        seen: true,
+                    };
+                    self.does(at, who, ends);
+                }
+            }
             _ => {}
         }
     }
@@ -151,20 +167,21 @@ impl Now {
         if let Some(entries) = after.arrives.get(who).and_then(|it| it.get(id)) {
             return self.plans(who, entries, None, at);
         }
+        self.plan(at, wakes, who, What::Listens);
+    }
+
+    /// It reads everything that waits for it at once, as real agents do.
+    fn listens(&mut self, who: &RunId, at: Time) {
+        let after = self.after.clone();
         let Some(agent) = self.scene.actor(who) else {
             return;
         };
         let step = agent.is_at().map(|step| &step.text);
         let deaf = step.is_some() && step == after.deaf_in.get(who);
-        if active(agent.run.state) && !deaf {
-            self.plan(at, wakes, who, What::Listens);
+        if deaf || !active(agent.run.state) {
+            return;
         }
-    }
-
-    /// It reads everything that waits for it at once, as real agents do.
-    fn listens(&mut self, who: &RunId, at: Time) {
-        let agent = self.scene.actor(who);
-        let waiting = agent.map(|agent| agent.waiting()).unwrap_or_default();
+        let waiting = agent.waiting();
         let many = |message: &RunMessage| self.scene.told(&message.message_id.0).count() > 1;
         let step = match &waiting[..] {
             [] => return,
@@ -174,7 +191,6 @@ impl Now {
                 Step::new(RunStepKind::Told, text)
             }
         };
-        let after = self.after.clone();
         for message in &waiting {
             self.takes_up(who, after.about(message), Some(message), at);
             let id = message.message_id.0.clone();
@@ -216,8 +232,8 @@ impl Now {
             (letter.to.clone(), what)
         };
         for entry in entries {
-            let mut told = entry.unless.iter().flat_map(|id| self.scene.told(id));
-            if told.any(|agent| agent.run.run_id == *who) {
+            let heard = |id| self.scene.told(id).any(|agent| agent.run.run_id == *who);
+            if entry.unless.as_deref().is_some_and(heard) {
                 continue;
             }
             let own = |what| (who.clone(), what);
@@ -246,7 +262,7 @@ impl Now {
                     };
                     let (id, answer) = (message.message_id.0.clone(), text.clone());
                     let back = message.from.as_ref().map(|asked| {
-                        let key = key.clone().unwrap_or(format!("{id}-answer"));
+                        let key = key.clone().unwrap_or_else(|| format!("{id}-answer"));
                         let (to, text) = (asked.clone(), text.clone());
                         letter(&Letter { to, key, text })
                     });

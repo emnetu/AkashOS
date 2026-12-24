@@ -1,3 +1,5 @@
+mod reacts;
+
 use std::{collections::HashMap, sync::Arc};
 
 use akash_proto::{MessageState, Run, RunId, RunState, RunStepKind};

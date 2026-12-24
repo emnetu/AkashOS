@@ -137,8 +137,8 @@ pub enum RunState {
     NeedsYou,
     /// Finished, and waiting for a review.
     Ready,
-    /// Finished, and the agent that started it has its report. The person decides about the
-    /// result of the one at the top.
+    /// Finished, with nothing left to decide here: the agent that started it has its report, or
+    /// its result went another way, such as a pull request.
     Reported,
     Applied,
     /// By the person, because the service restarted, or because the person wanted nothing of
@@ -249,6 +249,7 @@ pub enum RunStepKind {
     Started,
     /// What it thought, as far as its program shows that.
     Thought,
+    /// To the agent in `run`, or to the person.
     Said,
     Looked,
     Read,

@@ -61,7 +61,7 @@ impl Actor {
 
     pub fn apply(&mut self, what: &What, at_ms: i64, clock: &Clock) {
         match what {
-            What::Begins => {}
+            What::Begins | What::Listens | What::Rests { .. } => {}
             What::Hears {
                 id,
                 from,
@@ -147,7 +147,6 @@ impl Actor {
             }
             What::Seen => self.run.seen = true,
             What::Forgets { id } => self.messages.retain(|message| message.message_id.0 != *id),
-            What::Listens => {}
         }
     }
 
@@ -207,11 +206,15 @@ impl Actor {
     }
 
     fn does(&mut self, step: &Step, at_ms: i64) {
-        // It draws and writes to others beside what it is at.
-        let writes = step.kind == RunStepKind::Said && step.run.is_some();
+        // It draws, reads its messages and writes to others beside what it is at.
+        let beside = match step.kind {
+            RunStepKind::Told => true,
+            RunStepKind::Said => step.run.is_some(),
+            _ => !step.makes.is_empty(),
+        };
         if step.running {
             self.running = Some(self.steps.len());
-        } else if step.makes.is_empty() && !writes {
+        } else if !beside {
             self.running = None;
         }
         if step.kind == RunStepKind::Read

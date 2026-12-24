@@ -76,6 +76,11 @@ pub enum What {
     GoesOn {
         text: String,
     },
+    /// It was done before the person sent it back. When it has nothing to do, it is done again.
+    Rests {
+        because: String,
+        report: Option<String>,
+    },
     /// The person has looked at its result.
     Seen,
     /// The person takes back what they wrote to it.
