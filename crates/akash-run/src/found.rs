@@ -160,6 +160,7 @@ impl Draft {
             answer,
             read_ms: None,
             used: None,
+            seen: None,
         };
         self.keep(told);
         let step = self.step(RunStepKind::Answered, text);
