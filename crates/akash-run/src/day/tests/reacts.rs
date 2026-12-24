@@ -32,7 +32,8 @@ impl Open {
     }
 
     pub fn waits(&self, seconds: i64) {
-        self.kernel.set_now_ms(self.kernel.now_ms() + seconds * 1000);
+        self.kernel
+            .set_now_ms(self.kernel.now_ms() + seconds * 1000);
         self.day.0.play();
     }
 
@@ -113,10 +114,7 @@ async fn an_answer_sets_everyone_going_who_waited_for_it() {
     assert!(!alder.messages.iter().any(|it| waits(&it.state)));
     assert!(alder.last.text.starts_with("Plays the evening"));
     let rook = day.run("rook");
-    assert_eq!(
-        rook.last.text,
-        "Hangs a lamp at each of the fourteen doors"
-    );
+    assert_eq!(rook.last.text, "Hangs a lamp at each of the fourteen doors");
     // On its way Alder has read why Madder hears nothing.
     let madder = day.run("madder");
     assert_eq!((madder.state, madder.stuck), (RunState::Reported, None));
@@ -244,7 +242,10 @@ async fn words_to_one_agent_are_answered_beside_its_work() {
     let answered = day.heard("sorrel", &words);
     assert!(matches!(answered, MessageState::Answered { .. }));
     let newest = day.run("sorrel").newest.unwrap();
-    assert_eq!((newest.made_id.0.as_str(), newest.version), ("lighter-coats", 2));
+    assert_eq!(
+        (newest.made_id.0.as_str(), newest.version),
+        ("lighter-coats", 2)
+    );
     assert_eq!(day.run("sorrel").made, 1);
 }
 
@@ -258,9 +259,15 @@ async fn words_wake_up_an_agent_that_was_done() {
     assert_eq!(day.state("yarrow"), RunState::Working);
     day.waits(20);
     let after = day.run("yarrow");
-    assert!(matches!(day.heard("yarrow", &words), MessageState::Answered { .. }));
+    assert!(matches!(
+        day.heard("yarrow", &words),
+        MessageState::Answered { .. }
+    ));
     assert_eq!(after.state, RunState::Reported);
-    assert_eq!((after.because, after.report), (before.because, before.report));
+    assert_eq!(
+        (after.because, after.report),
+        (before.because, before.report)
+    );
 }
 
 #[tokio::test]
@@ -271,7 +278,10 @@ async fn only_a_whole_tree_goes_and_only_when_it_has_ended() {
         other => panic!("{other:?}"),
     };
     assert_eq!(refused("alder"), "Stop this agent first.");
-    assert_eq!(refused("rook"), "Rook works for Alder, so it goes when Alder goes.");
+    assert_eq!(
+        refused("rook"),
+        "Rook works for Alder, so it goes when Alder goes."
+    );
     let before = day.day.since(0).cursor;
     day.day.stop(&id("alder")).unwrap();
     day.day.remove(&id("alder")).unwrap();

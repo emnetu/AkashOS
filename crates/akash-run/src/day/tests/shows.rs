@@ -65,7 +65,10 @@ async fn the_first_window_decides_when_the_day_is() {
     kernel.set_now_ms(kernel.now_ms() + DAY / 2);
     // Nobody has seen it yet, so nothing happens.
     assert_eq!(day.0.play(), None);
-    assert_eq!(day.get(&id("teasel")).unwrap().run.state, RunState::Reported);
+    assert_eq!(
+        day.get(&id("teasel")).unwrap().run.state,
+        RunState::Reported
+    );
 
     day.opens(0);
     let came = |day: &Day| day.world().sample.unwrap().away.unwrap().came_ms;
