@@ -10,6 +10,7 @@
 
 mod files;
 mod kept;
+mod needs;
 mod project;
 mod said;
 mod search;
@@ -61,7 +62,9 @@ pub(crate) fn offers(text: &str, here: &Here, past: Past<'_>, files: Files<'_>) 
     // A written path beats a setting with the same name. Otherwise a
     // complete command comes first, then a file, then a command in progress.
     let file = || files::offers(text, here, files);
-    let mut found = if let Some(search) = search::search(text, here) {
+    let mut found = if let Some(offers) = needs::offers(text, here) {
+        offers
+    } else if let Some(search) = search::search(text, here) {
         search
     } else if files::written_in(text) {
         file().unwrap_or_else(|| settled(text, here, past, || None))

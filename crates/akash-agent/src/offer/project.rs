@@ -102,7 +102,7 @@ fn asked(
     reader: Reader<'_>,
 ) -> Option<Vec<Offer>> {
     let words = files::pieces(text);
-    if words.len() < 3 || !asks(text, &words) {
+    if words.len() < 3 || !asks(text, &words) || super::needs::about_runs(text, here) {
         return None;
     }
     let names = here.names();
