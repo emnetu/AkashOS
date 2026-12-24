@@ -60,14 +60,17 @@ enum Transfer {
     Import,
 }
 
+#[derive(Clone, Default)]
+struct Draft {
+    /// Import asks before the window even opens a file.
+    fact: Option<Remember>,
+    resume: Option<bool>,
+}
+
 #[derive(Clone)]
 enum Pending {
     Focus(Transfer),
-    Consent {
-        /// Import asks before the window even opens a file.
-        fact: Option<Remember>,
-        resume: Option<bool>,
-    },
+    Consent(Draft),
     Preview(Arc<files::Preview>),
 }
 
@@ -182,10 +185,10 @@ impl Book {
         let resume = paused(&status).then_some(status.automatic);
         self.open(
             Filter::default(),
-            Some(Pending::Consent {
+            Some(Pending::Consent(Draft {
                 fact: Some(fact),
                 resume,
-            }),
+            })),
         );
         Ok(())
     }
@@ -196,21 +199,28 @@ impl Book {
         Ok(())
     }
 
+    /// Only for the page, which says before what this means.
     fn enable(self, automatic: bool) {
-        if let Some(Pending::Consent { fact, resume }) = self.pending.get_untracked() {
-            self.consent(true, resume.unwrap_or(automatic), fact);
-        } else {
-            self.world.trouble("Say what you want to remember first.");
-        }
+        let Draft { fact, resume } = match self.pending.get_untracked() {
+            Some(Pending::Consent(draft)) => draft,
+            _ => Draft::default(),
+        };
+        self.consent(true, resume.unwrap_or(automatic), fact);
     }
 
     fn consent(self, enabled: bool, automatic: bool, pending: Option<Remember>) {
         self.write(async move {
             let choice = MemoryConsent { enabled, automatic };
             let status: MemoryStatus = live::post("/api/memory/consent", &choice, None).await?;
-            let importing = self
-                .pending
-                .with_untracked(|at| matches!(at, Some(Pending::Consent { fact: None, .. })));
+            let importing = self.pending.with_untracked(|at| {
+                matches!(
+                    at,
+                    Some(
+                        Pending::Consent(Draft { fact: None, .. })
+                            | Pending::Focus(Transfer::Import)
+                    )
+                )
+            });
             self.pending
                 .set(importing.then_some(Pending::Focus(Transfer::Import)));
             self.changed();
@@ -291,7 +301,10 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             Book::of(world).open(Filter::default(), Some(Pending::Focus(Transfer::Import)));
         }
         Deed::Remember { sentence } => input::remember(world, sentence),
-        Deed::EnableMemory => Book::of(world).enable(false),
+        Deed::EnableMemory => {
+            let book = Book::of(world);
+            book.open(Filter::default(), book.pending.get_untracked());
+        }
         Deed::ForgetMemories { target, seen } => Book::of(world).forget(target, seen),
         _ => return Some(deed),
     }

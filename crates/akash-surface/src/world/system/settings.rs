@@ -12,7 +12,7 @@ use super::{
     page::{self, refocus},
     row,
     saving::Saving,
-    sentences::{self, GROUPS, is_number, step},
+    sentences::{self, GROUPS, is_number, offered, step_among},
 };
 use crate::world::state::{Thing, World};
 
@@ -61,8 +61,7 @@ pub fn open(world: World, about: Option<SettingName>) {
     });
     Saving::of(world).leave();
     Open::of(world).0.set(about);
-    let line = "Everything you can change";
-    page::open(world, ID, "Settings", line, Body::Settings);
+    page::open(world, ID, "Settings", "", Body::Settings);
 }
 
 /// The key that shows the page closes it again.
@@ -105,9 +104,10 @@ impl Page {
     /// One further or back.
     pub fn turn(self, by: isize) {
         let name = self.at.get_untracked();
-        let settings = self.world.shell.settings;
-        let now = settings.with_untracked(|settings| settings.get(name));
-        self.change_and_go(step(&now, by));
+        let shell = self.world.shell;
+        let now = shell.settings.with_untracked(|settings| settings.get(name));
+        let offered = shell.providers.with_untracked(|all| offered(&now, all));
+        self.change_and_go(step_among(&offered, &now, by));
     }
 
     fn write(self, digit: u8) {

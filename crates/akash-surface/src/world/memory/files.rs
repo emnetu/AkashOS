@@ -9,7 +9,9 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, BlobPropertyBag, File, HtmlAnchorElement, Url};
 
-use super::{Book, Filter, Pending, Transfer, World, count, page::Reading, paused, place};
+use super::{
+    Book, Draft, Filter, Pending, Transfer, World, count, page::Reading, paused, place,
+};
 use crate::live;
 
 const INVALID: &str = "That isn't a valid AkashOS memory file.";
@@ -26,10 +28,10 @@ pub(super) fn controls(
             return book.world.trouble("Check the memory setting first.");
         };
         if !state.enabled {
-            book.pending.set(Some(Pending::Consent {
+            book.pending.set(Some(Pending::Consent(Draft {
                 fact: None,
                 resume: paused(&state).then_some(state.automatic),
-            }));
+            })));
         } else if let Some(input) = picker.get_untracked() {
             input.click();
         } else {
