@@ -5,6 +5,9 @@ Docker Engine runs in QEMU, and Windows' own virtualization runs its programs at
 speed. Where that is turned off, QEMU translates every instruction in software, which takes
 many times longer. Windows reaches it at `127.0.0.1`.
 
+A WSL2 machine starts in seconds too, but its Linux on this PC is 5.4.72 with cgroup v1. That
+is too old for a folder, and `wsl --update` would change every WSL2 machine here.
+
 From the repository's folder, this builds the current source, starts it at
 <http://127.0.0.1:7803> and opens its window:
 
