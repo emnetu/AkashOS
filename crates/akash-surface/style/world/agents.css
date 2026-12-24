@@ -346,8 +346,57 @@
   color: var(--on-action);
 }
 
+.w-agents-receipt + .w-agents-actions :is(.primary, .secondary) {
+  padding-inline: var(--space-2);
+}
+
 .w-agents-back {
   margin-inline-start: auto;
+}
+
+.w-agents-pair.w-agents-review {
+  grid-template-columns: clamp(410px, 40%, 494px) minmax(0, 1fr);
+}
+
+.w-agents-review .w-agents-roll {
+  padding: var(--w-4) var(--space-5);
+  line-height: var(--leading-body);
+}
+
+.w .w-agents-review .w-agents-stack > * + * {
+  margin-top: var(--space-2);
+}
+
+.w-agents-review .w-agents-part {
+  font-size: var(--size-control);
+}
+
+/* Unreported and explicitly out-of-scope changes are system warnings.
+   The report itself is quoted in a q element. */
+.w-agents-review .w-agents-part strong:not(:has(q)) {
+  color: var(--needs);
+}
+
+.w-agents-review .w-agents-return button:disabled {
+  background: var(--wash);
+  box-shadow: var(--stroke-inside);
+}
+
+.w-agents-review .w-agents-return button:disabled::after {
+  content: none;
+}
+
+.w-agents-review .w-agents-roll .choices {
+  margin-inline: -6px;
+}
+
+.w-agents-review .w-agents-lines {
+  background: var(--hollow);
+  border-inline-start: 1px solid var(--rule);
+}
+
+.w-agents-review .w-agents-part[aria-pressed="true"] {
+  background: var(--action-wash);
 }
 
 .w-agents-review > .w-agents-roll:only-of-type {
@@ -368,7 +417,7 @@
 }
 
 .w .w-agents-part {
-  grid-template-columns: 5.5em minmax(0, 1fr);
+  grid-template-columns: 4.1em minmax(0, 1fr);
   align-items: baseline;
   padding-block: var(--w-3);
 }

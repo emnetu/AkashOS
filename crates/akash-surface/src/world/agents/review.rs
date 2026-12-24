@@ -59,7 +59,15 @@ pub(super) fn open(crew: Crew, id: &RunId) {
             id: format!("agents/review/{}", id.0),
             title: format!("{} · {}", in_short(&run.task), crew.label(&run)),
             line: format!("{} · Result", run.project),
-            body: areas::Body::Agents(Body::Review(id.clone())),
+            body: areas::Body::Agents(Body::Review {
+                id: id.clone(),
+                // Use a clear column when one can hold the review. This keeps the
+                // editor in view on wide displays, including when the receipt replaces it.
+                width: crew
+                    .world
+                    .widest()
+                    .clamp(crate::world::layout::READING, 1320.0),
+            }),
         },
     );
 }
@@ -97,7 +105,7 @@ impl Desk {
         // The receipt is a few lines, so it stands beside the work instead of hiding it.
         let width = match page {
             Page::Receipt(..) => RECEIPT,
-            _ => super::Body::Review(self.id.get_value()).size().w,
+            _ => self.thing.body.with_value(|body| body.size().w),
         };
         if self.page.try_set(page).is_none() {
             self.crew.world.becomes(self.thing, width);
