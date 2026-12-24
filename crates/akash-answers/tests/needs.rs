@@ -21,6 +21,8 @@ fn run(name: &str, state: RunState, changed: u32, since_ms: i64) -> Worked {
         text: "Did something.".into(),
         path: None,
         said: None,
+        run: None,
+        shows: None,
     };
     let run = Run {
         run_id: RunId(name.to_lowercase()),
@@ -28,7 +30,13 @@ fn run(name: &str, state: RunState, changed: u32, since_ms: i64) -> Worked {
         project_id: None,
         project: "crossing".into(),
         task: format!("Paint the {name} boat."),
+        under: None,
+        shares: None,
         about: None,
+        others: 0,
+        messages: Vec::new(),
+        made: 0,
+        newest: None,
         may_change: MayChange::Everything,
         by: RunAgent::Model {
             provider: ProviderId::Copilot,
@@ -36,6 +44,7 @@ fn run(name: &str, state: RunState, changed: u32, since_ms: i64) -> Worked {
         },
         state,
         cut_off: false,
+        stuck: None,
         since_ms,
         because: "It is so.".into(),
         started_ms: since_ms,
