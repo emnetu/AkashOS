@@ -98,7 +98,7 @@ pub async fn take_back(world: World, saving: Saving, which: Which) -> Said {
                 }
             };
             after_refresh(refresh, || match history {
-                Some(next) if !saving.is_waiting() => agents::next_answer(world, next.as_ref()),
+                Some(next) if !saving.is_waiting() => agents::next_undo(world, next.as_ref()),
                 // An unavailable history cannot establish whether an answer comes next.
                 _ => agents::NextAnswer::History,
             })

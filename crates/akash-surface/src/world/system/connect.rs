@@ -125,6 +125,15 @@ pub(super) fn open(world: World, provider: ProviderId) {
     );
 }
 
+pub(super) fn is_changing(world: World) -> bool {
+    !world.sample && !live::preview() && Flow::of(world).busy.with_untracked(Option::is_some)
+}
+
+/// Removing a connection already recorded its own way back before it cleared the choice.
+pub(super) fn just_disconnected(world: World, previous: Option<ProviderId>) -> bool {
+    previous.is_some() && Flow::of(world).signed_out.get_untracked() == previous
+}
+
 pub(super) fn remove(world: World, id: ProviderId) {
     if world.sample || live::preview() {
         world.trouble("Connections are off in this sample.");
