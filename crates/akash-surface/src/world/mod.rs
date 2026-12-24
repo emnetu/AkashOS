@@ -12,6 +12,7 @@
 //! | `deeds.rs`, `flag.rs` | doing something with a way back, and what needs the person |
 //! | `help.rs` | the page about keys |
 //! | `icon.rs` | the signs |
+//! | `paints.rs` | every kind of paint, prepared while nobody waits |
 //! | `source.rs`, `stream.rs` | the service: how everything stands, and what changes by itself |
 //! | `areas.rs` | the only file that knows the areas |
 //! | `system/`, `agents/`, `work/`, `memory/` | the areas |
@@ -33,6 +34,7 @@ mod layout;
 mod look;
 mod measure;
 mod memory;
+mod paints;
 mod place;
 mod rail;
 mod sample;
@@ -63,6 +65,7 @@ pub fn Next(sample: bool) -> impl IntoView {
     look::follow(world);
     stream::follow(world);
     memory::listen(world);
+    paints::prepare(world);
     live::boot(shell);
     view! {
         <Show when=live::window_open fallback=live::Reopen>

@@ -1,0 +1,127 @@
+/* One small element of every kind of paint, drawn once after the window has opened and gone a
+   moment later. `src/world/paints.rs` says why. What counts is how something is filled, rounded,
+   cut off, blurred and faded, never its color. */
+
+/* Too faint to change a single pixel. As a layer of its own it's drawn in full all the same, and
+   fades only on its way to the screen. */
+.w-paints {
+  position: fixed;
+  inset: 0;
+  contain: strict;
+  opacity: 0.001;
+  will-change: opacity;
+  pointer-events: none;
+  --half: rgb(128 128 128 / 0.5);
+  --shade: linear-gradient(130deg, var(--half), rgb(90 90 90 / 0.3));
+  color: var(--half);
+  font: 14px sans-serif;
+}
+
+.w-paints * {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 48px;
+  height: 32px;
+}
+
+.w-paints .round {
+  border-radius: 6px;
+}
+
+.w-paints .cut {
+  border-radius: 6px;
+  overflow: clip;
+}
+
+.w-paints .off {
+  top: 3px;
+  left: 3px;
+}
+
+/* Only its shadow is inside. */
+.w-paints .above {
+  top: -56px;
+}
+
+.w-paints .fade {
+  background: var(--shade);
+}
+
+/* A wide shadow is blurred in another way than a narrow one, and on a small box in another way
+   than on a large one. */
+.w-paints .lift {
+  background: var(--half);
+  box-shadow: 0 8px 28px var(--half), inset 0 1px var(--half), inset 0 0 0 1px var(--half);
+}
+
+.w-paints .near {
+  background: var(--half);
+  box-shadow: 0 1px 3px var(--half);
+}
+
+.w-paints .large {
+  width: 200px;
+  height: 200px;
+  border-radius: 20px;
+}
+
+.w-paints path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.w-paints .full path {
+  fill: currentColor;
+  stroke: none;
+}
+
+.w-paints .full.large {
+  width: 280px;
+  height: 280px;
+}
+
+.w-paints .loose {
+  background: var(--half);
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='23' height='19'%3E%3Cpath stroke='black' stroke-width='1.5' d='M2 1h.1M8 3h.1'/%3E%3C/svg%3E") 0 0 / 23px 19px,
+    linear-gradient(#000, transparent 10px 20px, #000),
+    linear-gradient(90deg, #000, transparent 10px 20px, #000);
+  mask-composite: intersect, add;
+}
+
+.w-paints .layer {
+  will-change: transform, opacity;
+}
+
+.w-paints .dim {
+  opacity: 0.9;
+}
+
+.w-paints .less {
+  transform: scale(0.83);
+}
+
+.w-paints .tall {
+  height: 80px;
+}
+
+.w-paints .whole {
+  width: 100vw;
+  height: 100vh;
+  background: var(--shade);
+}
+
+.w-paints .big {
+  font-size: 20px;
+}
+
+.w-paints .huge {
+  font-size: 170px;
+}
+
+.w-paints img {
+  width: 8px;
+  height: 8px;
+}
