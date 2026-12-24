@@ -48,14 +48,20 @@ pub struct Window {
     pub days: u16,
     /// 0 when the window ends today, 1 when it ended yesterday.
     pub ended_days_ago: u16,
+    /// How many days earlier the days are that a change is measured against. Without it, they
+    /// are the ones just before the window.
+    pub against: Option<u16>,
     pub now: Now,
 }
 
 impl Window {
     /// What a card asks for: 30 days unless it says otherwise.
     pub fn of(card: &Card, now: Now) -> Self {
-        Self::last(card.window_days.unwrap_or(30), now)
-            .ending(card.window_ended_days_ago.unwrap_or(0))
+        Self {
+            against: card.window_against,
+            ..Self::last(card.window_days.unwrap_or(30), now)
+                .ending(card.window_ended_days_ago.unwrap_or(0))
+        }
     }
 
     /// The last `days` days, today included.
@@ -63,6 +69,7 @@ impl Window {
         Self {
             days: days.max(1),
             ended_days_ago: 0,
+            against: None,
             now,
         }
     }
@@ -77,6 +84,16 @@ impl Window {
     pub fn ending(self, days_ago: u16) -> Self {
         Self {
             ended_days_ago: days_ago,
+            ..self
+        }
+    }
+
+    /// Measured against the same days that much earlier. For 1 to 23 December, 30 makes that 1
+    /// to 23 November. A day that would fall into the window itself has none to be held against:
+    /// December is one day longer than November.
+    pub fn against(self, days_earlier: u16) -> Self {
+        Self {
+            against: Some(days_earlier.max(1)),
             ..self
         }
     }

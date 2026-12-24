@@ -174,7 +174,7 @@ fn metric_windows_use_sum_mean_and_last_instead_of_retyping_values() {
     assert_eq!(view.cards[0].kind, CardKind::Chart);
     assert_eq!(view.cards[0].window_days, Some(14));
     assert!(view.summary.unwrap().contains("329"));
-    let view = compose("How much sleep this week?", hits.clone());
+    let view = compose("How much sleep in the last 7 days?", hits.clone());
     assert_eq!(view.cards[0].kind, CardKind::Metric);
     assert!(view.summary.unwrap().contains("27 h of sleep"));
     let view = compose("Compare sleep and subscribers over 7 days", hits);

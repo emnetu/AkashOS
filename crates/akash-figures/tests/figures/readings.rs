@@ -76,6 +76,28 @@ fn a_change_says_when_it_covers_less_than_the_total_beside_it() {
 }
 
 #[test]
+fn a_month_is_held_against_the_same_days_of_the_one_before() {
+    let one_to_ninety = sales((1..=90).map(f64::from));
+    // The nine finished days read 81 to 89, and 51 to 59 thirty days earlier.
+    let so_far = read(&one_to_ninety, last(10).against(30)).change.unwrap();
+    assert_eq!((so_far.now, so_far.before, so_far.days), (765.0, 495.0, 9));
+
+    // The 31st day has none before it that isn't in the month itself.
+    let whole = read(&one_to_ninety, last(31).ending(1).against(30));
+    let of_it = whole.change.unwrap();
+    assert_eq!((of_it.now, of_it.before), (2_205.0, 1_305.0));
+    assert_eq!((of_it.days, whole.recorded), (30, 31));
+
+    // A shorter one is held against as many days of the longer one before it.
+    let shorter = read(&one_to_ninety, last(28).ending(1).against(31));
+    assert_eq!(shorter.change.unwrap().days, 28);
+    assert_eq!(
+        change(&one_to_ninety, last(31).ending(1).against(60)),
+        "TooShort"
+    );
+}
+
+#[test]
 fn one_recording_is_a_value_and_nothing_more() {
     let reading = read(&sales([7.0]), last(1));
     assert_eq!(reading.text.to_string(), "7");

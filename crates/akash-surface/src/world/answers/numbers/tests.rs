@@ -47,6 +47,7 @@ fn asked(rollup: Rollup, days: u16, values: &[Option<f64>], said: Option<&str>) 
         }],
         window_days: Some(days),
         window_ended_days_ago: None,
+        window_against: None,
         drill: None,
     };
     let around = Around {

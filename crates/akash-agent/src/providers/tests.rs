@@ -1122,6 +1122,34 @@ fn sample_agent() -> Agent {
     Agent::new(fs, kernel).unwrap()
 }
 
+/// Added up by hand, as of Wednesday 23 December.
+#[test]
+fn a_month_comes_with_the_same_days_of_the_one_before() {
+    let agent = sample_agent();
+    let day = Day {
+        now: agent.kernel.now_ms(),
+        offset: 0,
+    };
+    let ask = Ask::Request {
+        request: "How are preorders going this month?".into(),
+    };
+    let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
+    let input = prepared(&mut selection);
+    let [december, november] = [0, 1].map(|at| &input["items"][0]["facts"]["windows"][at]);
+    assert_eq!(
+        (&december["window_days"], &december["value"]),
+        (&json!(23), &json!(539.0))
+    );
+    assert_eq!(
+        (&november["window_days"], &november["value"]),
+        (&json!(23), &json!(245.0))
+    );
+    assert_eq!(
+        december["like_for_like"],
+        json!({"change":"up 107%", "over":"22 days", "now":494.0, "before":239.0})
+    );
+}
+
 #[test]
 fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
     let agent = sample_agent();
@@ -1130,7 +1158,7 @@ fn a_week_supports_its_previous_total_but_not_a_peak_from_the_whole_history() {
         offset: 0,
     };
     let ask = Ask::Request {
-        request: "How are preorders going this week?".into(),
+        request: "How have preorders gone in the last 7 days?".into(),
     };
     let mut selection = Selection::gather(&agent.fs, &ask, day).unwrap().unwrap();
     let input = prepared(&mut selection);

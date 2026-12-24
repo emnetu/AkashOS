@@ -163,9 +163,10 @@ impl Asked {
         if change.over.is_some() {
             return None;
         }
-        let before = match self.window.days {
-            1 => "the day before".into(),
-            days => format!("the {days} days before"),
+        let before = match (self.window.days, self.window.against) {
+            (_, Some(days)) => same_days(days),
+            (1, None) => "the day before".into(),
+            (days, None) => format!("the {days} days before"),
         };
         Some(match change.direction {
             Direction::Level => format!("About the same as {before}."),
@@ -204,6 +205,18 @@ impl Asked {
             _ => format!("{date} {}", &month[..3]),
         }
     }
+}
+
+/// The days that a calendar month and the like is held against, so many days earlier.
+pub fn same_days(earlier: u16) -> String {
+    let before = match earlier {
+        7 => "week",
+        28..=31 => "month",
+        89..=92 => "quarter",
+        365..=366 => "year",
+        _ => return format!("the same days {earlier} days earlier"),
+    };
+    format!("the same days the {before} before")
 }
 
 /// "1 h 20 min short of the goal of 7 h 30 min."

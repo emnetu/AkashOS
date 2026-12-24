@@ -379,6 +379,7 @@ struct Fields<'a> {
     note: Option<&'a str>,
     window_days: Option<u16>,
     window_ended_days_ago: Option<u16>,
+    window_against: Option<u16>,
     drill: Option<&'a DrillTarget>,
 }
 
@@ -482,6 +483,14 @@ impl<'a> Check<'a> {
                 "Needs a window, and at most 366 days.",
             );
         }
+        if let Some(earlier) = fields.window_against
+            && (fields.window_days.is_none() || !(1..=MAX_WINDOW_DAYS).contains(&earlier))
+        {
+            self.fault(
+                format!("{at}.window_against"),
+                "Needs a window, and 1-366 days.",
+            );
+        }
         let target = match fields.drill {
             Some(DrillTarget::Ask { request }) => {
                 let at = format!("{at}.drill.request");
@@ -564,6 +573,7 @@ pub fn check_plan_about(plan: &ViewPlan, items: &[&Item]) -> Result<(), Vec<Faul
                 note: card.note.as_deref(),
                 window_days: card.window_days,
                 window_ended_days_ago: card.window_ended_days_ago,
+                window_against: card.window_against,
                 drill: card.drill.as_ref(),
             },
             card.items.iter().map(|key| (key, None)),
@@ -640,6 +650,7 @@ pub fn check_view(view: &ViewSpec) -> Result<(), Vec<Fault>> {
                 note: card.note.as_deref(),
                 window_days: card.window_days,
                 window_ended_days_ago: card.window_ended_days_ago,
+                window_against: card.window_against,
                 drill: card.drill.as_ref(),
             },
             card.items.iter().map(|item| (&item.id, Some(item))),

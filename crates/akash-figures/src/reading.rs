@@ -20,8 +20,8 @@ pub struct Reading {
     pub short: Written,
     /// The total can still grow, because today is not over.
     pub unfinished: bool,
-    /// Against the same number of days just before the window, or why there is nothing
-    /// fair to say.
+    /// Against the same number of days just before the window, or against the days it names, or
+    /// why there is nothing fair to say.
     pub change: Result<Change, NoChange>,
     pub goal: Option<Goal>,
     /// The best and the worst day, by whether higher is better. `None` when there is
@@ -204,15 +204,20 @@ impl Change {
             let before = before.ok_or(NoChange::Gaps)?;
             (newest.value, before.value, asked, None)
         } else {
-            if oldest > view.first - view.length {
+            if oldest > view.first - view.back {
                 return Err(NoChange::TooShort);
             }
+            let earlier = |c: &Cell| {
+                let then = c.slot - view.back;
+                (then < view.first).then(|| series.at(then)).flatten()
+            };
             let pairs: Vec<(&Cell, &Cell)> = series
                 .between(view.first, last)
                 .iter()
-                .filter_map(|c| Some((c, series.at(c.slot - view.length)?)))
+                .filter_map(|c| Some((c, earlier(c)?)))
                 .collect();
-            if (pairs.len() as i64) * 4 < (last - view.first + 1) * 3 {
+            let possible = (last - view.first + 1).min(view.back);
+            if (pairs.len() as i64) * 4 < possible * 3 {
                 return Err(NoChange::Gaps);
             }
             (

@@ -14,6 +14,7 @@ use crate::{
     gather::{Answer, Group},
     intent::{
         Asks, Clause, Order, Part, Shape, When,
+        when::{Calendar, Stretch},
         words::{self, stem},
     },
 };
@@ -30,6 +31,17 @@ struct Days<'a> {
     when: Option<&'a When>,
 }
 
+impl Days<'_> {
+    fn calendar(self) -> Option<Calendar> {
+        self.when?.calendar
+    }
+
+    /// Whether more days will be added to them: "in December", in December.
+    fn goes_on(self) -> bool {
+        self.calendar().is_some_and(|it| it.goes_on() && it.to > 0)
+    }
+}
+
 /// How a metric moved, in pieces.
 #[derive(Clone)]
 struct Moved {
@@ -37,7 +49,8 @@ struct Moved {
     size: Option<String>,
     /// "over the six finished days", when that is not all of them.
     cover: Option<String>,
-    /// "the week before", or the days themselves for something that is only counted now.
+    /// "the week before", or "1 to 22 November" when not all of the month is compared. The days
+    /// themselves for something that is only counted now.
     before: String,
     /// Two totals held against each other, rather than one number that grew.
     held: bool,
@@ -48,7 +61,7 @@ impl Moved {
         self.size.as_deref().unwrap_or("about the same")
     }
 
-    /// "Over the six finished days, preorders down 7% on the week before"
+    /// "Over the six finished days, preorders down 7% on the same days the week before"
     fn sentence(&self, noun: &str) -> String {
         let cover = self.cover.as_ref().map(|c| format!("{c}, "));
         let noun = if noun.is_empty() {
@@ -59,6 +72,9 @@ impl Moved {
         let than = match (self.held, &self.size) {
             (false, _) => " ",
             (true, Some(_)) => " on ",
+            // "About the same as on 1 to 22 November", but "as the week before".
+            (true, None) if self.before.contains(" same ") => " as on ",
+            (true, None) if self.before.starts_with(|c: char| c.is_ascii_digit()) => " as on ",
             (true, None) => " as ",
         };
         let size = self.size();
@@ -82,10 +98,9 @@ impl Moved {
 }
 
 impl Answer {
-    /// How many days a number covers, and how long ago they ended.
-    pub(super) fn window(&self, group: &Group, metric: &Metric) -> (u16, u16) {
-        let days = self.days(group, metric);
-        (days.days, days.ago)
+    /// The days a number covers.
+    pub(super) fn window(&self, group: &Group, metric: &Metric) -> Window {
+        self.over_days(self.days(group, metric))
     }
 
     fn days<'a>(&self, group: &'a Group, metric: &Metric) -> Days<'a> {
@@ -119,7 +134,9 @@ impl Answer {
             ms: self.day.now,
             offset_min: self.day.offset,
         };
-        Window::last(days.days, now).ending(days.ago)
+        let window = Window::last(days.days, now).ending(days.ago);
+        let asked = days.when.and_then(|when| when.over(now));
+        asked.unwrap_or(window)
     }
 
     fn reading(&self, metric: &Metric, days: Days<'_>) -> Option<Reading> {
@@ -135,9 +152,25 @@ impl Answer {
         }
     }
 
-    /// "yesterday", "in the last 7 days", "last week, 14 to 20 December"
+    /// "yesterday", "in the last 7 days", "last week, 14 to 20 December", "in December"
     fn over(&self, item: &Item, days: Days<'_>, reading: Option<&Reading>) -> String {
         let (n, ago) = (days.days, i64::from(days.ago));
+        if let Some(calendar) = days.calendar() {
+            let (from, going_on) = (calendar.from, calendar.goes_on());
+            let year = || self.day.year(from).to_string();
+            let missing = reading.filter(|r| r.recorded < r.asked);
+            let name = match calendar.stretch {
+                Stretch::Month if going_on => self.day.month_name(from).into(),
+                Stretch::Year => year(),
+                _ => days.when.map_or(String::new(), |when| when.said.clone()),
+            };
+            match (missing, calendar.stretch) {
+                (Some(r), _) => return format!("in the {} days of {name} on record", r.recorded),
+                (None, Stretch::Month | Stretch::Year) if going_on => return format!("in {name}"),
+                (None, _) if going_on => return name,
+                _ => {}
+            }
+        }
         if n == 1 {
             // Sleep is recorded on the morning after.
             return if ago == 0 && self.beat(item) == "night" {
@@ -196,7 +229,20 @@ impl Answer {
         let over = self.over(item, days, Some(reading));
         let value = reading.text.to_string();
         let figure = self.figure(item, metric, &value);
-        let so_far = if reading.unfinished { " so far" } else { "" };
+        let going_on = days.calendar().filter(|calendar| calendar.goes_on());
+        let since = match going_on {
+            // On the first of a month there is only that day.
+            Some(_) if days.days == 1 => match self.beat(item) {
+                "night" => ", and that's only last night".to_owned(),
+                _ => ", and that's only today".to_owned(),
+            },
+            Some(it) if it.stretch == Stretch::Quarter => {
+                format!(", since {}", self.day.date(it.from))
+            }
+            _ => String::new(),
+        };
+        let grows = reading.unfinished || days.goes_on();
+        let so_far = format!("{}{since}", if grows { " so far" } else { "" });
         match (metric.rollup, &metric.unit) {
             (Rollup::Last, _) if days.ago == 0 => format!("{figure} now"),
             (Rollup::Mean, Unit::Hours | Unit::Minutes) if days.days > 1 => {
@@ -216,7 +262,10 @@ impl Answer {
                 ago: days.ago + 1,
                 when: None,
             };
-            let over = format!("over the {} days before today", finished.days);
+            let over = match days.calendar() {
+                Some(_) => format!("{}, without today", self.over(item, days, Some(&whole))),
+                None => format!("over the {} days before today", finished.days),
+            };
             (self.reading(metric, finished)?, over)
         } else {
             let over = self.over(item, days, Some(&whole));
@@ -230,7 +279,8 @@ impl Answer {
         Some(format!("About {figure} a {} {over}", self.beat(item)))
     }
 
-    /// Against the days before. A comparison that leaves out today has to say so.
+    /// Against the days before. A comparison that leaves out today has to say so, and it leaves
+    /// out the same day before: whoever adds up the chart must get the same number.
     fn moved(
         &self,
         item: &Item,
@@ -251,29 +301,66 @@ impl Answer {
             });
         }
         // One day against another two days earlier says nothing about either.
-        if change.days == 1 && n > 1 && metric.step_ms == DAY {
+        if change.days == 1 && n > 1 && metric.step_ms == DAY && days.calendar().is_none() {
             return None;
         }
         let missing = usize::from(n) - change.days.min(n.into());
         let left_out = missing > 0 && metric.step_ms == DAY;
-        let beats = format!("{}s", self.beat(item));
+        let beats = match change.days {
+            1 => self.beat(item).to_owned(),
+            _ => format!("{}s", self.beat(item)),
+        };
+        // A month of the calendar can be longer than the one before it.
+        let calendar = days.calendar();
+        let all = calendar.is_some_and(|it| change.days as i64 == it.before);
+        let compared = number(change.days);
         Some(Moved {
             size,
             cover: left_out.then(|| {
+                if all && missing > usize::from(reading.unfinished) {
+                    return format!("over the first {compared} {beats}");
+                }
                 let which = if missing == 1 && days.ago == 0 {
                     "finished"
                 } else {
                     "recorded"
                 };
-                format!("over the {} {which} {beats}", number(change.days))
+                match change.days {
+                    1 => format!("over the one {which} {beats}"),
+                    _ => format!("over the {compared} {which} {beats}"),
+                }
             }),
-            before: match n {
-                1 => format!("the {} before", self.beat(item)),
-                7 => "the week before".into(),
-                _ => format!("the {n} days before"),
+            before: match (calendar, n) {
+                (Some(it), _) => self.one_before(days, it, change.days as i64, &beats),
+                (None, 1) => format!("the {} before", self.beat(item)),
+                (None, 7) if left_out => format!("the same {beats} the week before"),
+                (None, 7) => "the week before".into(),
+                (None, _) if left_out => format!("the same {beats} {n} days earlier"),
+                (None, _) => format!("the {n} days before"),
             },
             held: true,
         })
+    }
+
+    /// "1 to 22 November", or "November" when all of it is compared. Where days are missing, only
+    /// "the same days of November".
+    fn one_before(&self, days: Days<'_>, calendar: Calendar, compared: i64, beats: &str) -> String {
+        let all = compared == calendar.before;
+        let first = calendar.from - calendar.before;
+        let name = match calendar.stretch {
+            Stretch::Week if all => return "the week before".into(),
+            Stretch::Week => return format!("the same {beats} the week before"),
+            Stretch::Month => self.day.month_name(first).into(),
+            Stretch::Quarter => "the quarter before".into(),
+            Stretch::Year => self.day.year(first).to_string(),
+        };
+        // Today can be left out, and nothing else.
+        let unbroken = i64::from(days.days) - compared < 2;
+        match (all, calendar.stretch) {
+            (true, _) => name,
+            (_, Stretch::Month) if unbroken => self.day.dates(first, first + compared - 1),
+            _ => format!("the same {beats} of {name}"),
+        }
     }
 
     pub(super) fn metrics(&self, group: &Group, items: &[&Item]) -> Said {
@@ -564,7 +651,7 @@ impl Answer {
             .map(|(item, metric, r)| self.figure(item, metric, &r.text.to_string()))
             .collect();
         let values = list(&values);
-        let unfinished = readings.iter().any(|(.., r)| r.unfinished);
+        let unfinished = days.goes_on() || readings.iter().any(|(.., r)| r.unfinished);
         let so_far = if unfinished { " so far" } else { "" };
         let over = format!("{}{so_far}", self.over(lead, days, Some(first)));
         // Only what was measured over the same days belongs in one sentence.
@@ -578,8 +665,8 @@ impl Answer {
         let moves: Vec<(String, Moved)> = moves
             .into_iter()
             .map(|(noun, m)| {
-                let cover = m.cover.map(|c| c.replace("nights", "days"));
-                let before = m.before.replace("the night", "the day");
+                let cover = m.cover.map(|c| c.replace("night", "day"));
+                let before = m.before.replace("night", "day");
                 (noun, Moved { cover, before, ..m })
             })
             .collect();
@@ -714,11 +801,13 @@ fn did(noun: &str, many: bool, what: &str) -> String {
 }
 
 /// What all of it was measured over. Nights and days are the same stretch, and days say more.
+/// Most of all it has to be said when only some of them are finished.
 fn first_frame(moves: &[Move]) -> Option<String> {
-    let frames = || moves.iter().map(|it| it.moved.frame());
-    frames()
-        .find(|frame| frame.contains(" days"))
-        .or_else(|| frames().next())
+    let days = |it: &&Move| it.moved.before.contains(" day");
+    let covered = |it: &&Move| it.moved.cover.is_some();
+    let first = moves.iter().filter(days).find(covered);
+    let first = first.or_else(|| moves.iter().find(days));
+    first.or(moves.first()).map(|it| it.moved.frame())
 }
 
 /// "sleep numbers", "numbers for Moth preorders"

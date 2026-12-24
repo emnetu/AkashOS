@@ -18,6 +18,7 @@ fn plan() -> ViewPlan {
             items: vec!["note-one".into()],
             window_days: None,
             window_ended_days_ago: None,
+            window_against: None,
             drill: Some(DrillTarget::Item {
                 id: "note-one".into(),
             }),
@@ -81,6 +82,14 @@ fn rejects_non_text_copy_and_invalid_windows() {
     p.cards[0].window_days = None;
     p.cards[0].window_ended_days_ago = Some(1);
     assert_eq!(check_plan(&p).unwrap_err()[0].at, at);
+    p.cards[0].window_ended_days_ago = None;
+    p.cards[0].window_against = Some(30);
+    let at = "cards[0].window_against";
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, at);
+    p.cards[0].window_days = Some(23);
+    assert!(check_plan(&p).is_ok());
+    p.cards[0].window_against = Some(0);
+    assert_eq!(check_plan(&p).unwrap_err()[0].at, at);
 }
 
 fn note_view() -> ViewSpec {
@@ -113,6 +122,7 @@ fn note_view() -> ViewSpec {
             items: vec![item],
             window_days: None,
             window_ended_days_ago: None,
+            window_against: None,
             drill: None,
         }],
         evidence: None,

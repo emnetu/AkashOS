@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use akash_cards::MAX_WINDOW_DAYS;
+use akash_figures::{Now, Window};
 
 use super::words::Word;
 
@@ -70,6 +71,39 @@ impl Day {
         WEEKDAYS[self.weekday(day) as usize]
     }
 
+    /// "December"
+    pub fn month_name(self, day: i64) -> &'static str {
+        let (_, month, _) = civil(self.today() + day);
+        MONTHS[month as usize - 1]
+    }
+
+    pub fn year(self, day: i64) -> i64 {
+        civil(self.today() + day).0
+    }
+
+    /// The week, month, quarter or year that is `step` after the one of today.
+    fn calendar(self, stretch: Stretch, step: i64) -> Calendar {
+        let (year, month, _) = civil(self.today());
+        let start = |step: i64| {
+            let after = |month: i64| {
+                let first = days(year + month.div_euclid(12), month.rem_euclid(12) + 1, 1);
+                first - self.today()
+            };
+            match stretch {
+                Stretch::Week => step * 7 - self.weekday(0),
+                Stretch::Month => after(month - 1 + step),
+                Stretch::Quarter => after((month - 1) / 3 * 3 + step * 3),
+                Stretch::Year => after(step * 12),
+            }
+        };
+        Calendar {
+            stretch,
+            from: start(step),
+            to: start(step + 1) - 1,
+            before: start(step) - start(step - 1),
+        }
+    }
+
     /// "31 December"
     pub fn date(self, day: i64) -> String {
         let (_, month, date) = civil(self.today() + day);
@@ -125,6 +159,45 @@ fn days(year: i64, month: i64, date: i64) -> i64 {
 type Span = (i64, i64);
 const EVER: i64 = 100_000;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stretch {
+    /// From Monday.
+    Week,
+    Month,
+    Quarter,
+    Year,
+}
+
+impl Stretch {
+    fn named(text: &str) -> Option<Self> {
+        Some(match unit(text)? {
+            7 => Self::Week,
+            30 => Self::Month,
+            90 => Self::Quarter,
+            365 => Self::Year,
+            _ => return None,
+        })
+    }
+}
+
+/// A week, month, quarter or year of the calendar: "this month", "last week", "in November".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Calendar {
+    pub stretch: Stretch,
+    /// Its first and its last day, which can be still to come.
+    pub from: i64,
+    pub to: i64,
+    /// How many days the one before it has. That many days earlier lies the same day of it.
+    pub before: i64,
+}
+
+impl Calendar {
+    /// Whether it is the one that today belongs to.
+    pub fn goes_on(self) -> bool {
+        self.from <= 0 && self.to >= 0
+    }
+}
+
 /// A stretch of days. "On Friday" is the last one for a message and the next one for a
 /// meeting, so both readings are kept.
 #[derive(Debug, Clone, PartialEq)]
@@ -148,6 +221,7 @@ pub(crate) struct When {
     pub shift: i8,
     /// "The last 30 days" rather than "this month": a stretch to look along.
     pub rolling: bool,
+    pub calendar: Option<Calendar>,
     /// Whether it is after an event rather than before it, and when that ends or starts:
     /// "after my call" is the rest of the day too.
     pub edge: Option<(bool, i64)>,
@@ -172,8 +246,30 @@ impl When {
             beside: false,
             shift: 0,
             rolling: false,
+            calendar: None,
             edge: None,
         }
+    }
+
+    /// The days a number is read over, and which ones a change is measured against.
+    pub fn over(&self, now: Now) -> Option<Window> {
+        let (days, ago) = self.window?;
+        let window = Window::last(days, now).ending(ago);
+        Some(match self.calendar {
+            Some(calendar) => window.against(calendar.before.min(MAX_WINDOW_DAYS.into()) as u16),
+            None => window,
+        })
+    }
+
+    /// How many days say more than "this month" does on the first day of it.
+    pub fn has_just_begun(&self) -> Option<i64> {
+        let calendar = self.calendar.filter(|it| it.from == 0)?;
+        Some(match calendar.stretch {
+            Stretch::Week => 7,
+            Stretch::Month => 30,
+            Stretch::Quarter => 90,
+            Stretch::Year => 365,
+        })
     }
 
     /// From when these days end: "from Friday" for "until Friday".
@@ -202,17 +298,28 @@ impl When {
         Self::new((from, to), (from, to), said)
     }
 
-    /// The same number of days just before some others: "and the week before?"
+    /// The same number of days just before some others: "and the week before?" Before a month of
+    /// the calendar comes a whole month.
     pub fn before(&self, day: Day) -> Option<Self> {
         let (days, ago) = self.window?;
         let to = -i64::from(ago) - i64::from(days);
-        let span = (to + 1 - i64::from(days), to);
+        let calendar = self.calendar.and_then(|it| {
+            let mut earlier = (1..=60).map(|n| day.calendar(it.stretch, -n));
+            earlier.find(|one| one.to < it.from)
+        });
+        let span = match calendar {
+            Some(calendar) => (calendar.from, calendar.to),
+            None => (to + 1 - i64::from(days), to),
+        };
         let said = if days == 1 {
             day.name(to)
         } else {
             format!("from {}", day.dates(span.0, span.1))
         };
-        Some(Self::new(span, span, said))
+        Some(Self {
+            calendar,
+            ..Self::new(span, span, said)
+        })
     }
 
     /// "Before the launch", for something `n` days away.
@@ -243,25 +350,33 @@ impl When {
         Self::new(span, span, said)
     }
 
-    /// The stretch as long as this one that ends today, if this one is over. It is what
-    /// "than last week" is held against.
-    pub fn as_baseline(&self) -> Option<Self> {
+    /// The stretch like this one that today belongs to, if this one is over: "better than last
+    /// week" is about this week.
+    pub fn as_baseline(&self, day: Day) -> Option<Self> {
         let (days, ago) = self.window?;
-        let round = match days {
-            28..=31 => 30,
-            n => n,
+        let current = |stretch: Stretch| {
+            let name = match stretch {
+                Stretch::Week => "week",
+                Stretch::Month => "month",
+                Stretch::Quarter => "quarter",
+                Stretch::Year => "year",
+            };
+            Self::current(day.calendar(stretch, 0), name)
         };
+        if let Some(calendar) = self.calendar {
+            return (ago > 0).then(|| current(calendar.stretch));
+        }
         // "Since last week" starts there and ends now.
         let whole = match self.said.strip_prefix("since ") {
-            Some("last week") => 7,
-            Some("last month") => 30,
+            Some("last week") => return Some(current(Stretch::Week)),
+            Some("last month") => return Some(current(Stretch::Month)),
             Some("yesterday") => 1,
             // "Versus a month ago"
             _ if self.said.ends_with(" days ago") => {
                 let n = self.said.split(' ').next()?.parse().ok()?;
                 return Some(Self::last(n));
             }
-            _ if ago > 0 => round,
+            _ if ago > 0 => days,
             _ => return None,
         };
         Some(Self::last(whole.into()))
@@ -281,6 +396,19 @@ impl When {
         Self {
             rolling: n > 1,
             ..Self::new((1 - n, 0), (1 - n, 0), said)
+        }
+    }
+
+    /// "This month": the days of it until today for whatever looks back, and the rest of it for
+    /// plans. On a Sunday nobody asks about a week that is over, so for plans it has seven days.
+    fn current(calendar: Calendar, name: &str) -> Self {
+        let ahead = match calendar.stretch {
+            Stretch::Week => (0, 6),
+            _ => (0, calendar.to),
+        };
+        Self {
+            calendar: Some(calendar),
+            ..Self::new((calendar.from, 0), ahead, format!("this {name}"))
         }
     }
 
@@ -491,10 +619,10 @@ impl Reader<'_> {
             "since" => {
                 let (end, mut p) = point(i + 1)?;
                 p.look_back();
-                Some((
-                    end,
-                    When::new((p.back.0, 0), (p.back.0, 0), named("since", &p)),
-                ))
+                let since = When::new((p.back.0, 0), (p.back.0, 0), named("since", &p));
+                // "Since the start of the month" is this month.
+                let calendar = p.calendar.filter(|it| it.goes_on() && it.from == p.back.0);
+                Some((end, When { calendar, ..since }))
             }
             "until" | "till" | "til" | "by" => {
                 let (end, p) = point(i + 1)?;
@@ -748,22 +876,25 @@ impl Reader<'_> {
         if matches!(word, "start" | "beginning") && next == "of" {
             // The month on the calendar, and not the last thirty days.
             let j = i + 2 + usize::from(matches!(self.at(i + 2), "the" | "this" | "our"));
-            let (year, _, date) = civil(day.today());
-            let first = match self.at(j) {
-                "week" => Some(-today),
-                "month" => Some(1 - date),
-                "year" => Some(days(year, 1, 1) - day.today()),
-                _ => None,
-            };
-            if let Some(first) = first {
+            if let Some(stretch) = Stretch::named(self.at(j)) {
+                let calendar = day.calendar(stretch, 0);
+                let first = (calendar.from, calendar.from);
                 let said = format!("the start of the {}", self.at(j));
-                return Some((j + 1, When::new((first, first), (first, first), said)));
+                let when = When {
+                    calendar: Some(calendar),
+                    ..When::new(first, first, said)
+                };
+                return Some((j + 1, when));
             }
             let (end, whole) = self.point(i + 2)?;
-            let first = whole.back.0;
+            let first = (whole.back.0, whole.back.0);
             let said = whole.said.trim_start_matches("in ").to_owned();
             let said = format!("the start of {}", said.replace("this ", "the "));
-            return Some((end, When::new((first, first), (first, first), said)));
+            let when = When {
+                calendar: whole.calendar,
+                ..When::new(first, first, said)
+            };
+            return Some((end, when));
         }
         if word == "weekend" {
             return Some((i + 1, self.weekend(0)));
@@ -783,8 +914,16 @@ impl Reader<'_> {
                 when.vague = true;
                 return Some((i + 1, when));
             }
+            // "The week so far" began on Monday. "My week" is any seven days.
+            "week" | "month" | "quarter" | "year"
+                if alone && matches!((next, self.at(i + 2)), ("so", "far") | ("to", "date")) =>
+            {
+                return Some((i + 3, self.period(0, word)?));
+            }
             "week" | "month" if alone => {
-                let mut when = self.period(0, word)?;
+                let days = unit(word)?;
+                let said = format!("this {word}");
+                let mut when = When::new((1 - days, 0), (0, days - 1), said);
                 when.vague = true;
                 return Some((i + 1, when));
             }
@@ -835,32 +974,29 @@ impl Reader<'_> {
         Some((i + 2, self.period(step, next)?))
     }
 
-    /// "This week" is the seven days around today that matter for the thing in question:
-    /// the last seven for messages and numbers, the next seven for plans.
+    /// "This", "next" and "last" go by the calendar.
     fn period(&self, step: i64, name: &str) -> Option<When> {
         let days = unit(name).filter(|n| *n > 1)?;
-        let today = self.day.weekday(0);
-        let (year, month, _) = civil(self.day.today());
-        let from = |months: i64| {
-            let m = month - 1 + months;
-            days_since(year + m.div_euclid(12), m.rem_euclid(12) + 1, self.day)
-        };
-        let (span, said) = match (step, days) {
-            (0, _) => {
-                return Some(When::new(
-                    (1 - days, 0),
-                    (0, days - 1),
-                    format!("this {name}"),
-                ));
+        let calendar = Stretch::named(name).map(|stretch| self.day.calendar(stretch, step));
+        let said = format!(
+            "{} {name}",
+            match step {
+                0 => "this",
+                1.. => "next",
+                _ => "last",
             }
-            (_, 7) => ((step * 7 - today, step * 7 - today + 6), name),
-            (_, 30) => ((from(step), from(step + 1) - 1), name),
-            _ if step > 0 => ((days, 2 * days - 1), name),
-            _ => ((1 - 2 * days, -days), name),
+        );
+        let (from, to) = match calendar {
+            Some(calendar) if step == 0 => return Some(When::current(calendar, name)),
+            Some(calendar) => (calendar.from, calendar.to),
+            None if step == 0 => return Some(When::new((1 - days, 0), (0, days - 1), said)),
+            None if step > 0 => (days, 2 * days - 1),
+            None => (1 - 2 * days, -days),
         };
-        let said = format!("{} {said}", if step > 0 { "next" } else { "last" });
-        let when = When::new(span, span, said);
-        Some(when)
+        Some(When {
+            calendar,
+            ..When::new((from, to), (from, to), said)
+        })
     }
 
     fn weekend(&self, step: i64) -> When {
@@ -954,14 +1090,19 @@ impl Reader<'_> {
             None => format!("in {}", MONTHS[month? as usize - 1]),
         };
         let mut when = When::new((back.0, back.1.min(0)), ahead, said);
+        when.calendar = date.is_none().then(|| {
+            let (_, _, last) = civil(today + back.0 - 1);
+            Calendar {
+                stretch: Stretch::Month,
+                from: back.0,
+                to: back.1,
+                before: last,
+            }
+        });
         let other = date.is_some() && back.0 != ahead.0;
         when.was = other.then(|| format!("on {}", self.day.date(back.0)));
         Some((end, when))
     }
-}
-
-fn days_since(year: i64, month: i64, day: Day) -> i64 {
-    days(year, month, 1) - day.today()
 }
 
 #[cfg(test)]

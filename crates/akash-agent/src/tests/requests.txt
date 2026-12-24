@@ -68,7 +68,7 @@ theo's last message => email:#brass-delay
 newest message => email:#venue-headcount
 has saoirse been in touch? => email:#press-embargo | Yes
 did priya write to me => email:from=priya | Yes
-did noor email this week => email:from=noor&day=-6..0 | Yes
+did noor email this week => email:from=noor&day=-1..0 | Yes
 what does kenji want => email:#venue-headcount | headcount
 what did saoirse want? => email:#press-embargo | three images
 what's theo asking me => email:#brass-delay | 40
@@ -257,7 +257,7 @@ what was i doing 24 days ago => agenda:#moth-shoot || ~ agenda:#moth-shoot
 preorders => metric:#preorders || chart:#preorders
 how many preorders do we have => metric:#preorders
 how are preorders doing => metric:#preorders || chart:#preorders
-how many preorders this week => metric:#preorders | 7 days
+how many preorders this week => metric:#preorders | 87 Moth preorders this week so far; the same day the week before
 preorders today => metric:#preorders || chart:#preorders | today
 how many preorders did we get yesterday => metric:#preorders || chart:#preorders | yesterday
 Preorders yesterday => metric:#preorders | 42; yesterday
@@ -419,7 +419,7 @@ Our credentials deck => file:#studio-deck
 what files did theo make => file:#hinge-drawing
 brand guidelines => file:#brand-notes
 pictures and facts for journalists => file:#press-kit
-which files did i touch this week => file:day=-6..0
+which files did i touch this week => file:day=-1..0
 how many people fit in the hall => file:#kura-floorplan || ~ file:#kura-floorplan | 80
 how much have we set aside => file:#launch-budget || ~ file:#launch-budget
 
@@ -440,7 +440,7 @@ dad's birthday => note:#dad-birthday || agenda:#dad-birthday || ~ note:#dad-birt
 gift ideas for dad => note:#dad-birthday
 notes from the hall visit => note:#kura-visit
 latest note => note:#launch-talk || note:#press-quote
-notes from this week => note:day=-6..0
+notes from this week => note:day=-1..0
 what did i write yesterday => note:day=-1
 What did I write after visiting the hall? => note:#kura-visit
 notes on pricing => note:#pricing
@@ -601,7 +601,7 @@ kenji's headcount email >> when is it due? => todo:#headcount || ~ todo:#headcou
 which emails need a reply? >> just the unread ones => email:reply&unread
 which emails need a reply? >> only the one from theo => email:#brass-delay
 preorders this week >> and last month? => metric:#preorders || chart:#preorders | last month
-preorders this week >> what about revenue => metric:#revenue || chart:#revenue | 7 days
+preorders this week >> what about revenue => metric:#revenue || chart:#revenue | this week so far
 preorders this week >> as a chart => chart:#preorders
 preorders this week >> and the week before? => metric:#preorders || chart:#preorders
 my tasks >> just the overdue ones => todo:overdue
@@ -945,7 +945,7 @@ how many orders came in over the past seven days => metric:#preorders
 
 ## some of those
 what's due this week, just the ones for today => todo:today
-my emails from this week, only the unread ones => email:unread&day=-6..0
+my emails from this week, only the unread ones => email:unread&day=-1..0
 show me what's on this week, just thursday => agenda:day=2
 
 ## where something was written down
@@ -1070,8 +1070,8 @@ what happened on the 5th => nothing | 5 December
 what's planned for the last day of the year => agenda:#moth-launch
 is something due at noon tomorrow => todo:#care-card-proof
 what comes after the check-in with Noor => ~ agenda:#theo-call | Call with Theo
-preorders since the 1st => metric:#preorders | since 1 December; 22 days before
-sleep since the start of the month => metric:#sleep | since the start of the month; 21 finished nights
+preorders since the 1st => metric:#preorders | since 1 December; the same days 22 days earlier
+sleep since the start of the month => metric:#sleep | in December; 21 finished nights; 1 to 21 November
 
 ## a view for a question that a model says more about
 summarise what needs a reply => email:reply
