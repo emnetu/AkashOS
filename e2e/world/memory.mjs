@@ -47,7 +47,8 @@ export function memory({ text = 15, change = () => {}, runs = () => [], lines = 
 
 export const minute = 60_000;
 
-/// An agent as the service would tell about it, ready with its work or still at it.
+/// An agent as the service would tell about it: still at its work, ready with it, or with all
+/// of it put in.
 export function agent(place, name, state, said) {
   const now = Date.now();
   return {
@@ -67,14 +68,14 @@ export function agent(place, name, state, said) {
     question: null,
     earlier: [],
     saying: state === "working" ? said : null,
-    report: state === "ready" ? said : null,
+    report: state === "working" ? null : said,
     seen: false,
     last: { seq: 7, at_ms: now - minute, kind: "said", text: "Said something", path: null, said },
     steps: 7,
     read: 5,
     changed: 2,
     left_out: 0,
-    can_undo: false,
+    can_undo: state === "applied",
   };
 }
 

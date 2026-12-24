@@ -13,7 +13,9 @@ use crate::{
     world::icon::{Icon, Sign},
 };
 
-/// As many commits as tell what was done last, however much room there is.
+/// As many files as one takes in at a glance, and as many commits as tell what was done last,
+/// however much room there is.
+const FILES: usize = 8;
 const COMMITS: usize = 8;
 /// What happens within this time leads to one more look, not to many.
 const GATHER_MS: i32 = 400;
@@ -232,8 +234,9 @@ pub fn Brief(
     });
     let shown = move || {
         let mut changes = changes.get();
-        if !all.get() && changes.len() > room.get() {
-            changes.truncate(room.get().saturating_sub(1).max(1));
+        let most = room.get().min(FILES);
+        if !all.get() && changes.len() > most {
+            changes.truncate(most.saturating_sub(1).max(1));
         }
         changes
     };
@@ -284,7 +287,7 @@ pub fn Brief(
     };
     let commits = Memo::new(move |_| {
         let room = room.get();
-        let files = changes.with(Vec::len).min(room);
+        let files = changes.with(Vec::len).min(room).min(FILES);
         let some = room - files + (room / 2).max(1);
         start
             .now
