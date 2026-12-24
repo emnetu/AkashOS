@@ -42,7 +42,7 @@ pub struct Runs(pub(crate) Arc<Office>);
 
 impl Drop for Runs {
     fn drop(&mut self) {
-        self.0.interrupt_all();
+        self.close();
     }
 }
 
@@ -65,6 +65,12 @@ impl Runs {
             .runtime
             .spawn(look_after_questions(Arc::downgrade(&runs.0)));
         Ok(runs)
+    }
+
+    /// Ends every agent at once, and none starts after that. Nothing is stored about it, so
+    /// the next start finds them cut off.
+    pub fn close(&self) {
+        self.0.close_down();
     }
 
     fn recover(&self) -> Result<()> {
