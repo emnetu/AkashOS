@@ -94,7 +94,7 @@ fn does_what(plan: &PullPlan, pull: &PullRequest) -> Vec<Part> {
             continue;
         };
         let name = match [&pull.into, &pull.branch].contains(&about) {
-            true => Part::Branch(about.0.clone()),
+            true => Part::Code(about.0.clone()),
             false => Part::Name(about.0.clone()),
         };
         parts.extend([own(format!("{says} ")), name, own(". ")]);
@@ -148,7 +148,7 @@ mod tests {
         let offer = offer(act, stops, plan, went.as_ref());
         let plain = |part: &Part| match part {
             Part::Own(text) => text.clone(),
-            Part::Name(name) | Part::Branch(name) => format!("<{name}>"),
+            Part::Name(name) | Part::Code(name) => format!("<{name}>"),
         };
         (offer.can, offer.says.iter().map(plain).collect())
     }

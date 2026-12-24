@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use akash_proto::{FileDiff, PullFiles};
+use akash_proto::PullFiles;
 use js_sys::Array;
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::Closure};
@@ -16,8 +16,6 @@ use crate::world::work::{diff, head::parts, spot::quantity};
 
 /// So many rows fill the tallest window. They are there at once.
 const ROWS: usize = 80;
-/// A file never shows more of them at first.
-const MOST: usize = 100;
 /// Someone this near to the beginning of a file is at its beginning.
 const SLACK: i32 = 8;
 
@@ -59,7 +57,7 @@ fn all(view: View, changes: Changes, read: &Arc<PullFiles>) -> AnyView {
         .skip(changes.at.get_untracked())
     {
         near.set(true);
-        filled += rows(file);
+        filled += diff::rows_for(file);
         if filled > ROWS {
             break;
         }
@@ -83,7 +81,7 @@ fn one(read: Arc<PullFiles>, at: usize, near: RwSignal<bool>) -> impl IntoView {
     let was = file.old_path.clone().filter(|was| *was != path);
     let was = was.map(|was| view! { <small>"from " <code>{was}</code></small> });
     let signs = words::signs(file);
-    let room = format!("--rows:{}", rows(file));
+    let room = format!("--rows:{}", diff::rows_for(file));
     let lines = move || match near.get() {
         true => diff::file_for(&read.files[at]),
         false => view! { <div class="source w-work-room" style=room.clone()></div> }.into_any(),
@@ -98,12 +96,6 @@ fn one(read: Arc<PullFiles>, at: usize, near: RwSignal<bool>) -> impl IntoView {
             {lines}
         </section>
     }
-}
-
-/// About as many rows as a file shows at first.
-fn rows(file: &FileDiff) -> usize {
-    let rows = file.hunks.iter().map(|hunk| hunk.lines.len() + 1);
-    rows.sum::<usize>().clamp(1, MOST)
 }
 
 struct Watch {

@@ -7,7 +7,7 @@ use akash_proto::{
 };
 
 use super::{
-    rows::{Did, Row},
+    rows::{Did, Done, Row},
     says::{Part, number, own},
 };
 
@@ -36,10 +36,11 @@ pub fn can_go_in(pull: &PullRequest, ways: &[MergeWay]) -> bool {
     !ways.is_empty() && stops(pull).is_none() && pull.standing.turn == PullTurn::Yours
 }
 
-/// All there is to press for this one. Empty as soon as it was decided.
+/// All there is to press for this one. Empty once it was decided, until that is taken back.
 pub fn acts(row: &Row, ways: &[MergeWay], places: &PullPlaces, did: Option<&Did>) -> Vec<Act> {
     let pull = &row.pull;
-    if row.is_gone || did.is_some() {
+    let is_back = did.is_some_and(|did| did.what == Done::Reopened);
+    if (row.is_gone && !is_back) || did.is_some_and(Did::is_settled) {
         return Vec::new();
     }
     let merge = ways.first().map(|way| merge(pull, *way));
@@ -68,7 +69,7 @@ fn merge(pull: &PullRequest, way: MergeWay) -> Act {
         label: format!("Merge {}", pull.number),
         waits: stops.is_some(),
         says: stops.unwrap_or_else(|| {
-            let into = Part::Branch(pull.into.0.clone());
+            let into = Part::Code(pull.into.0.clone());
             let count = pull.size.commits;
             let (does, how) = match way {
                 MergeWay::Squash => ("Adds it to ".to_owned(), " as one commit."),
@@ -90,7 +91,7 @@ fn stops(pull: &PullRequest) -> Option<Vec<Part>> {
         _ if pull.draft => "Once it isn't a draft any more.",
         PullMerging::Conflicts => "Once nothing conflicts any more.",
         PullMerging::Behind => {
-            let into = Part::Branch(pull.into.0.clone());
+            let into = Part::Code(pull.into.0.clone());
             return Some(vec![own("Once it has caught up with "), into, own(".")]);
         }
         _ if waits.any(|check| check.required != Some(false)) => "Once all checks have passed.",
@@ -157,7 +158,7 @@ mod tests {
     use akash_proto::PullVerdict;
 
     use super::super::{
-        rows::{Done, after},
+        rows::after,
         samples::{checks, list, pull, review, went_in},
     };
     use super::*;
@@ -177,7 +178,7 @@ mod tests {
     fn told(pull: PullRequest, ways: &[MergeWay], places: &PullPlaces) -> Vec<String> {
         let plain = |part: &Part| match part {
             Part::Own(text) => text.clone(),
-            Part::Name(name) | Part::Branch(name) => format!("<{name}>"),
+            Part::Name(name) | Part::Code(name) => format!("<{name}>"),
         };
         let one = |act: Act| {
             let says: String = act.says.iter().map(plain).collect();
@@ -269,16 +270,19 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_leaves_nothing_to_press() {
-        let row = row(pull(31));
-        let did = Did {
-            number: 31,
-            head: "a1".into(),
-            what: Done::Closed,
-            at_ms: 0,
-            back: None,
+    fn a_decision_leaves_nothing_to_press_until_it_is_taken_back() {
+        let mut row = row(pull(31));
+        row.is_gone = true;
+        let after = |what| {
+            let did = Did {
+                number: 31,
+                head: "a1".into(),
+                what,
+                at_ms: 0,
+                back: None,
+            };
+            acts(&row, &[MergeWay::Squash], &PullPlaces::default(), Some(&did)).len()
         };
-        let ways = [MergeWay::Squash];
-        assert!(acts(&row, &ways, &PullPlaces::default(), Some(&did)).is_empty());
+        assert_eq!((after(Done::Closed), after(Done::Reopened)), (0, 3));
     }
 }

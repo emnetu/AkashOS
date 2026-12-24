@@ -124,7 +124,7 @@ struct Shown {
     current: Option<(File, Span, Option<Top>)>,
     comparing: bool,
     pull: Option<Seen>,
-    picked: Option<u64>,
+    picked: Option<pull::rows::Which>,
 }
 
 impl PartialEq for File {

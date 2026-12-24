@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    AllowGitHub, ProjectRef, PullFiles, PullRequest, PullRequests, PullTurn, ReadPullFiles,
+    AllowGitHub, ProjectRef, PullFiles, PullRequest, PullRequests, PullTurn, PullWaiting,
+    ReadPullFiles,
 };
 use leptos::{prelude::*, task::spawn_local};
 use serde::Serialize;
@@ -21,17 +22,18 @@ mod facts;
 mod offer;
 pub mod page;
 mod places;
-mod rows;
+pub mod rows;
 #[cfg(test)]
 mod samples;
 mod says;
+mod speaks;
 mod talk;
 pub mod words;
 
 use self::{
     decide::Tried,
     offer::Plan,
-    rows::{Did, Row},
+    rows::{Did, Row, Which, find},
 };
 use super::{
     super::state::{Place, Thing, World},
@@ -59,9 +61,12 @@ pub struct Pulls {
     pub now: RwSignal<Option<PullRequests>>,
     /// Every one of them, in the order someone sees them.
     pub rows: Memo<Vec<Row>>,
-    /// The one beside the rows. As long as there is a row, one is chosen.
+    /// What stands beside the rows. As long as there is something to choose, one is chosen.
+    pub which: Memo<Option<Which>>,
+    /// The chosen one, if GitHub has it already, and if not.
     pub chosen: Memo<Option<Row>>,
-    pub picked: RwSignal<Option<u64>>,
+    pub waiting: Memo<Option<PullWaiting>>,
+    pub picked: RwSignal<Option<Which>>,
     /// What was decided here, until GitHub's list says the same.
     pub did: RwSignal<Vec<Did>>,
     plans: RwSignal<Vec<Plan>>,
@@ -116,9 +121,25 @@ impl Pulls {
             let after = |now: &PullRequests| rows::after(was, now, is_here);
             now.with(|now| now.as_ref().map(after).unwrap_or_default())
         });
-        let chosen = Memo::new(move |_| {
+        let which = Memo::new(move |_| {
             let picked = picked.get();
-            rows.with(|rows| rows::chosen(rows, picked).cloned())
+            let next = now.with(|now| now.as_ref().map(|now| now.next.clone()));
+            let next = next.unwrap_or_default();
+            rows.with(|rows| rows::chosen(rows, &next, picked.as_ref()))
+        });
+        let chosen = Memo::new(move |_| {
+            let Some(Which::Pull(number)) = which.get() else {
+                return None;
+            };
+            let is_it = |row: &&Row| row.pull.number == number;
+            rows.with(|rows| rows.iter().find(is_it).cloned())
+        });
+        let waiting = Memo::new(move |_| {
+            let Some(Which::Next(run)) = which.get() else {
+                return None;
+            };
+            let is_it = |next: &&PullWaiting| next.run.run_id == run;
+            now.with(|now| now.as_ref()?.next.iter().find(is_it).cloned())
         });
         let open = RwSignal::new(None::<Seen>);
         let shown = Memo::new(move |was: Option<&Option<PullRequest>>| {
@@ -129,7 +150,9 @@ impl Pulls {
         Self {
             now,
             rows,
+            which,
             chosen,
+            waiting,
             picked,
             did: RwSignal::new(Vec::new()),
             plans: RwSignal::new(Vec::new()),
@@ -258,11 +281,6 @@ impl Changes {
     }
 }
 
-fn find(list: &PullRequests, number: u64) -> Option<&PullRequest> {
-    let mut all = list.mine.iter().chain(&list.to_review);
-    all.find(|pull| pull.number == number)
-}
-
 fn seen(pull: &PullRequest) -> Seen {
     Seen {
         number: pull.number,
@@ -277,21 +295,21 @@ impl Work {
     pub fn open_pull(&self, number: u64) {
         self.area.world.draw_place(self.place);
         let pulls = self.pulls;
-        let is_it = |row: &Option<Row>| row.as_ref().is_some_and(|row| row.pull.number == number);
-        if !untrack(|| self.is_empty()) || !pulls.chosen.with_untracked(is_it) {
+        let which = Which::Pull(number);
+        if !untrack(|| self.is_empty()) || pulls.which.get_untracked().as_ref() != Some(&which) {
             self.step();
             self.current.set(None);
             self.reading.open.set(false);
             pulls.open.set(None);
         }
-        self.show_pull(number);
+        self.show_pull(which);
         self.go_in();
     }
 
     /// The same for whoever is at the rows already. Where the project shares its width, the
     /// other things make room, and `Esc` gives them theirs back.
-    pub fn show_pull(&self, number: u64) {
-        self.pick_pull(number);
+    pub fn show_pull(&self, which: Which) {
+        self.pick_pull(which);
         if let Some(thing) = self.thing().filter(|_| !self.has_room_beside()) {
             self.area.world.set_wide(thing, true);
         }
@@ -303,16 +321,18 @@ impl Work {
     }
 
     /// Another row. Nothing else changes, so `Esc` doesn't lead back through all of them.
-    pub fn pick_pull(&self, number: u64) {
+    pub fn pick_pull(&self, which: Which) {
         self.pulls.forget_refusals();
-        self.pulls.picked.set(Some(number));
+        self.pulls.picked.set(Some(which));
         self.read_ahead();
     }
 
-    /// One step closer: every line it changes.
+    /// One step closer: every line it changes. What somebody can do there is the same, so it is
+    /// the chosen one as well.
     pub fn open_lines(&self, number: u64) {
         self.area.world.draw_place(self.place);
         let pulls = self.pulls;
+        pulls.picked.set(Some(Which::Pull(number)));
         let is_it = |open: &Option<Seen>| open.as_ref().is_some_and(|open| open.number == number);
         let is_open = self.current.get_untracked().is_none() && pulls.open.with_untracked(is_it);
         if !is_open {
