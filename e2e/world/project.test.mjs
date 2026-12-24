@@ -66,8 +66,10 @@ async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, 
       await page.route(/\/api\/boot/, async route => {
         const response = await route.fetch();
         const boot = await response.json();
-        for (const one of boot.providers.filter(({ id }) => models.includes(id))) {
-          one.state = { state: "connected", model: "A script", account: null, method: "sign_in" };
+        for (const one of boot.providers) {
+          one.state = models.includes(one.id)
+            ? { state: "connected", model: "A script", account: null, method: "sign_in" }
+            : { state: "disconnected" };
         }
         boot.settings.provider = chosen;
         await route.fulfill({ response, json: boot });
@@ -252,15 +254,21 @@ test("F9 stops the reading, and F9 goes on with it", async () => {
   await done(page);
 });
 
-test("Nothing is read before someone who works without a model has said yes", async () => {
-  const page = await desk(usual, { chosen: null });
-  await ask(page, "What comes first?");
-  await page.locator("[data-testid=notice]").filter({ hasText: "You work without one." }).waitFor();
-  assert.deepEqual(page.sent, []);
-  await page.getByRole("button", { name: "Ask Copilot" }).click();
-  await heading(page, "It puts the earliest first.");
-  await done(page);
-});
+for (const [chosen, why] of [
+  [null, "You work without one."],
+  ["claude", "Claude isn\u2019t connected."],
+]) {
+  test(`Copilot waits for permission to read the project: ${why}`, async () => {
+    const page = await desk(usual, { chosen });
+    await ask(page, "What comes first?");
+    await page.getByTestId("notice").filter({ hasText: why }).waitFor();
+    assert.deepEqual(page.sent, []);
+    await page.getByRole("button", { name: "Ask Copilot" }).click();
+    await heading(page, "It puts the earliest first.");
+    assert.deepEqual(page.sent.map(body => body.with), [{ agent: "model", provider: "copilot" }]);
+    await done(page);
+  });
+}
 
 test("It may ask back first, and answers once it knows", async () => {
   const back = { doing: "Finding out what is meant.", sentence: "It's about the one ___.", waiting: "I read nothing until I know." };
