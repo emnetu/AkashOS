@@ -498,6 +498,15 @@ async fn a_cut_stream_explains_which_words_are_missing_beside_the_local_view() {
     }
 }
 
+#[test]
+fn an_invalid_reply_after_a_sentence_only_disclaims_the_rest() {
+    let notice = Problem::InvalidOutput.stopped(ProviderId::Claude, true);
+    assert_eq!(
+        notice.detail,
+        "The rest of what Claude wrote couldn't be checked, so it isn't shown."
+    );
+}
+
 #[tokio::test]
 async fn bad_lines_are_left_out_without_losing_the_good_ones_or_asking_again() {
     for id in [ProviderId::Gpt, ProviderId::Claude] {

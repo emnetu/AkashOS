@@ -147,7 +147,8 @@ impl Problem {
         let name = status(provider, ProviderState::Disconnected).label;
         let detail = match self {
             Self::InvalidOutput => {
-                format!("What {name} wrote couldn't be checked, so it isn't shown.")
+                let what = if spoke { "The rest of what" } else { "What" };
+                format!("{what} {name} wrote couldn't be checked, so it isn't shown.")
             }
             Self::Offline | Self::Interrupted if spoke => {
                 format!("The rest of {name}'s answer didn't come through.")

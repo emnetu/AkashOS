@@ -104,6 +104,14 @@ impl Identity {
 
 fn cli_command(home: Option<&Path>) -> Command {
     let mut command = Command::new("copilot");
+    // Ctrl+C must reach AkashOS without killing the CLI before it can delete.
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    {
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
     command.env_clear();
     let inherit = |key| env::var_os(key).map(|value| (key, value));
     command.envs(
