@@ -8,18 +8,22 @@ const actions = (page, n) => page.locator(`.w-work-one[aria-label="Pull request 
 const widths = [1280, 1366, 1120, 1024, 820, 720, 1440, 1920];
 const normal = { width: 1280, height: 720 };
 
-async function review(chrome, t, size, decide) {
+async function review(chrome, t, { size, decide, viaAsk = false }) {
   const sent = [];
   const page = await open(chrome, {
     hash: "#next", ...normal,
     before: async page => {
       await first(page);
-      await page.route("**/api/boot?*", async route => {
-        const response = await route.fetch();
-        const boot = await response.json();
-        boot.settings.text_size = size;
-        await route.fulfill({ response, json: boot });
-      });
+      if (viaAsk) {
+        await page.emulateMedia({ colorScheme: "light" });
+      } else {
+        await page.route("**/api/boot?*", async route => {
+          const response = await route.fetch();
+          const boot = await response.json();
+          boot.settings.text_size = size;
+          await route.fulfill({ response, json: boot });
+        });
+      }
       await page.route(/\/api\/(run\/say|live\/pulls\/do)$/, route => {
         const path = new URL(route.request().url()).pathname;
         sent.push(path);
@@ -32,6 +36,15 @@ async function review(chrome, t, size, decide) {
   await ready(page);
   await page.getByTestId("sample-day").waitFor();
   await page.locator('[data-testid="flag"][data-count="5"]').waitFor();
+  if (viaAsk) {
+    // Changing the size here leaves a receipt above the field, reducing the visible height.
+    await page.keyboard.press("Control+k");
+    await page.getByTestId("ask").fill(`text size ${size}`);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(n => document.querySelector(".w").style.getPropertyValue("--w-size") === String(n), size);
+    await page.getByTestId("said").getByRole("button", { name: /Undo/ }).waitFor();
+    await still(page);
+  }
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press("F8");
     await still(page);
@@ -47,10 +60,13 @@ async function geometry(footer, count, at) {
   const result = await footer.evaluate(foot => {
     const buttons = [...foot.querySelectorAll("button")];
     const box = foot.getBoundingClientRect();
+    const sky = foot.closest(".w-sky").getBoundingClientRect();
+    const inside = r => r.left >= sky.left && r.right <= sky.right && r.top >= sky.top && r.bottom <= sky.bottom;
     const problems = [];
     const rects = buttons.map(button => button.getBoundingClientRect());
     for (const [i, r] of rects.entries()) {
       const button = buttons[i];
+      if (!inside(r)) problems.push(`action ${i} is outside the window`);
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       for (const [px, py] of [[r.left + 2, y], [r.right - 2, y], [x, r.top + 2], [x, r.bottom - 2]]) {
         if (document.elementFromPoint(px, py)?.closest("button") !== button) {
@@ -63,7 +79,7 @@ async function geometry(footer, count, at) {
       }
       const effect = document.getElementById(button.getAttribute("aria-describedby"));
       const text = effect.getBoundingClientRect();
-      if (Math.abs(text.left - r.left) > 1 || text.top < r.bottom || text.bottom > box.bottom + 1
+      if (!inside(text) || Math.abs(text.left - r.left) > 1 || text.top < r.bottom || text.bottom > box.bottom + 1
           || text.right > box.right + 1 || effect.scrollWidth > effect.clientWidth + 1) {
         problems.push(`action ${i} has a clipped or misplaced explanation`);
       }
@@ -85,7 +101,7 @@ if (process.env.AKASH_SAMPLE_DAY === "15:20") {
 
   for (const size of [15, 22]) {
     test(`Review buttons and their explanations stay separate at text size ${size}`, async t => {
-      const { page, sent } = await review(chrome, t, size);
+      const { page, sent } = await review(chrome, t, { size });
       for (const [n, count] of [[31, 3], [32, 3], [1183, 2], [1176, 2]]) {
         if (n === 1183) await page.keyboard.press("F8");
         else if (n !== 31) await row(page, n).click();
@@ -117,9 +133,78 @@ if (process.env.AKASH_SAMPLE_DAY === "15:20") {
     });
   }
 
+  test("A fitted review stays at reading size when a narrow window grows", async t => {
+    const { page, sent } = await review(chrome, t, { size: 22, viaAsk: true });
+    const check = async n => {
+      await still(page);
+      const at = `pull ${n} at ${page.viewportSize().width}`;
+      const selected = row(page, n);
+      assert(await selected.evaluate(el => el.matches('[aria-current="true"]:focus')), at);
+      const footer = actions(page, n);
+      await geometry(footer, 3, at);
+      const fit = await footer.evaluate(foot => {
+        const sky = document.querySelector(".w-sky").getBoundingClientRect();
+        const margin = parseFloat(foot.closest(".w").style.getPropertyValue("--beside"));
+        const { left, right } = foot.closest(".w-full").getBoundingClientRect();
+        const zoom = new DOMMatrix(getComputedStyle(foot.closest(".w-world")).transform).a;
+        return { zoom, left: left - sky.left, right: sky.right - right, margin };
+      });
+      assert.equal(fit.zoom, 1, at);
+      assert(Math.abs(fit.left - fit.margin) <= 1 && fit.right >= fit.margin - 1, `${at} ${JSON.stringify(fit)}`);
+    };
+    // Moving focus to a button can bring it back into view and conceal the failure.
+    const resize = async width => {
+      await page.setViewportSize({ width, height: 720 });
+      await check(31);
+    };
+    for (const width of [1024, 1120, 1366, 1280, 1366]) await resize(width);
+    // The unlabeled slice of Close 31 used to be actionable at this point.
+    assert(await page.evaluate(() => !document.elementFromPoint(1351, 388)?.closest("button")));
+    for (const [key, n] of [["Enter", 31], ["ArrowDown", 32], ["ArrowUp", 31]]) {
+      await page.keyboard.press(key);
+      await check(n);
+    }
+    for (const n of [32, 31]) {
+      await row(page, n).click();
+      await check(n);
+    }
+    for (const width of [1120, 1024, 1280]) await resize(width);
+    assert.deepEqual(sent, []);
+    await page.getByTestId("said").getByRole("button", { name: /Undo/ }).click();
+    await still(page);
+    clean(page);
+  });
+
+  test("A hand-positioned review keeps its pan and zoom through a resize", async t => {
+    const { page, sent } = await review(chrome, t, { size: 22 });
+    const camera = () => page.locator(".w-world").evaluate(layer => {
+      const { a, e } = new DOMMatrix(getComputedStyle(layer).transform);
+      return { zoom: a, left: e };
+    });
+    const start = await camera();
+    await page.mouse.move(8, 300);
+    await page.mouse.wheel(60, 0);
+    await still(page);
+    assert(Math.abs((await camera()).left - start.left) > 30);
+    await page.keyboard.press("=");
+    await still(page);
+    const chosen = await camera();
+    assert(chosen.zoom > 1);
+    await page.setViewportSize({ width: 1024, height: 720 });
+    await still(page);
+    assert((await camera()).zoom > 1);
+    await page.setViewportSize(normal);
+    await still(page);
+    const back = await camera();
+    assert.equal(back.zoom, chosen.zoom);
+    assert(Math.abs(back.left - chosen.left) <= 1);
+    assert.deepEqual(sent, []);
+    clean(page);
+  });
+
   test("A click near the right edge of Merge 31 cannot send it back", async t => {
     const pending = Promise.withResolvers();
-    const { page, sent } = await review(chrome, t, 22, route => pending.resolve(route));
+    const { page, sent } = await review(chrome, t, { size: 22, decide: route => pending.resolve(route) });
     const footer = actions(page, 31);
     const merge = footer.locator("button.primary");
     await merge.focus();
@@ -157,7 +242,7 @@ if (process.env.AKASH_SAMPLE_DAY === "15:20") {
 
   test("Closing 1183 keeps the other button in place and offers Undo once", async t => {
     const pending = Promise.withResolvers();
-    const { page, sent } = await review(chrome, t, 22, route => pending.resolve(route));
+    const { page, sent } = await review(chrome, t, { size: 22, decide: route => pending.resolve(route) });
     await page.keyboard.press("F8");
     const footer = actions(page, 1183);
     const send = footer.locator("button").first();

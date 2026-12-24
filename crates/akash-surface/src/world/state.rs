@@ -603,7 +603,7 @@ impl World {
             self.arrange(place);
             if self.trail.is(Why::Needs) && self.is_in(place) {
                 self.show(self.needs(place));
-            } else if let Some(level) = level.filter(|level| level.thing.is_none()) {
+            } else if let Some(level) = level {
                 self.go_back_to(level);
             }
         }
@@ -1165,11 +1165,24 @@ impl World {
         self.room.with_untracked(Room::margin)
     }
 
-    /// Whoever sees all of a place still does after something in it has grown. Not while
-    /// they are in one of its things: that stays where they are looking.
+    /// Keep a fitted place or review fitted after the heading wraps. Following the
+    /// review's vertical shift alone would turn it into a custom view on the next
+    /// resize. Other things keep the spot the person was reading.
     fn go_back_to(&self, level: At) {
+        if self.at.get_untracked() != level {
+            return;
+        }
+        if let Some(key) = level.thing
+            && !self.thing(key).is_some_and(|thing| {
+                thing
+                    .body
+                    .with_value(|body| matches!(body, Body::Work(super::work::Body::Pulls(_))))
+            })
+        {
+            return;
+        }
         let to = self.camera_for(level);
-        if self.at.get_untracked() == level && !self.view.is_at(to) {
+        if !self.view.is_at(to) {
             self.view.fly(to);
         }
     }
