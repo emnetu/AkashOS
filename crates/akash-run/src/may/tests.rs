@@ -24,6 +24,7 @@ fn start_held(runs: &Runs, may_change: MayChange, with: RunWith) -> crate::Resul
         task: "Correct the opening hours.".into(),
         about: None,
         may_change,
+        others: 0,
         with,
     })
 }

@@ -128,6 +128,7 @@ impl Lab {
             may_change: Default::default(),
             project_id: ProjectId("shop".into()),
             task: "Open later on Saturdays.".into(),
+            others: 0,
             with: RunWith::Model {
                 provider: ProviderId::Copilot,
             },

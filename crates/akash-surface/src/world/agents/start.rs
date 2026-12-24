@@ -234,6 +234,7 @@ impl Form {
             project_id,
             with: Some(with),
             may_change,
+            others: 0,
             about: if self.include.get() {
                 self.about.get_value()
             } else {
@@ -322,6 +323,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             project_id,
             about,
             may_change,
+            others,
             with: Some(with),
         }) = plan.get_untracked()
         else {
@@ -338,6 +340,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             task,
             about,
             may_change,
+            others,
             with,
         };
         pending.set(true);

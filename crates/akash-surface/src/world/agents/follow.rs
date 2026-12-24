@@ -21,7 +21,7 @@ fn status(run: &Run) -> &'static str {
         RunState::Applied => "Applied",
         _ if run.last.kind == RunStepKind::Undone => "Undone",
         RunState::Ready if run.changed == 0 => "No changes",
-        RunState::Ready => "Finished",
+        RunState::Ready | RunState::Reported => "Finished",
         RunState::Stopped => "Stopped",
         RunState::Failed => "Failed",
     }
