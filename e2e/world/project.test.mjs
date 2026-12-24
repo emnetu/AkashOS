@@ -146,7 +146,7 @@ async function around(page) {
   const { place: { path, line }, project: project_id } = page;
   const { text } = await told(page, "/api/live/read", { project_id, path });
   const from = Math.max(line - 2, 1);
-  let rows = text.split("\n").slice(from - 1, line + 2).map((text, at) => ({ at: from + at, text }));
+  let rows = text.split(/\r?\n/).slice(from - 1, line + 2).map((text, at) => ({ at: from + at, text }));
   while (!rows[0].text.trim()) rows.shift();
   while (!rows.at(-1).text.trim()) rows.pop();
   const aside = Math.min(...rows.filter(({ text }) => text.trim()).map(({ text }) => text.search(/\S/)));
