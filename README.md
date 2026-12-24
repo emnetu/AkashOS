@@ -35,16 +35,17 @@ the first request and the first pin can make the picture hesitate for a moment.
 3. **Windows:** double-click `akash.cmd`. **Mac or Linux:** open a terminal in the
    folder and type `./akash`.
 
-The first start builds AkashOS on your computer, which takes a while. After that it
-opens in its own window. Just start typing, or press **Ctrl+Space**, and ask *What needs a
-reply?* On a Mac, typing is the sure way: macOS keeps Cmd+Space for its own search.
+The first start builds AkashOS on your computer. That took seven and a half minutes when we
+tried it on a fast one. Later starts take less than five seconds. AkashOS opens in its own
+window. Just start typing, or press **Ctrl+Space**, and ask *What needs a reply?* On a Mac,
+typing is the sure way: macOS keeps Cmd+Space for its own search.
 
 To stop it, type `akash.cmd stop` or `./akash stop` in that folder. Everything you
 pinned is there the next time.
 
-*What has been tried:* `akash.cmd` on Windows 11, with Docker running on an emulated
-Linux computer. A pinned view came back unchanged after the container was deleted and
-made again. Docker Desktop itself, and `./akash` on a Mac, have not been tried yet.
+*What has been tried:* `akash.cmd` on Windows 11 and `./akash` on Linux, with Docker on a
+virtual Linux computer. A pinned view came back unchanged after the container was deleted
+and made again. Docker Desktop itself, and `./akash` on a Mac, have not been tried yet.
 
 ## How it stays trustworthy
 
