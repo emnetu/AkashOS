@@ -15,13 +15,14 @@ use akash_proto::{
 };
 
 use crate::{
-    Error, Result, Runs,
+    Error, Result,
     blocks::{Compared, Data, Edits, Stands, ended_like},
     copy::{FILE_BYTES, Found, look, now_in_applied},
     handover::Places,
     office::Draft,
     review::{Looked, not_now},
-    standing::name,
+    runs::Runs,
+    standing::named,
     store::{Applied, AppliedFile, Record, Side},
     tools::clean,
 };
@@ -314,7 +315,7 @@ impl Runs {
         let checkpoints = &self.0.checkpoints;
         let paths: Vec<String> = parts.iter().map(|part| part.file.path.clone()).collect();
         let task = record.task.split_whitespace().collect::<Vec<_>>().join(" ");
-        let who = name(record);
+        let who = named(&record.by, &record.name);
         let note = format!("Before the work of {who} went in: {}", clean(&task, NOTE));
         let checkpoint = checkpoints.keep(project, &paths, &note).map_err(|error| {
             let why = "Nothing was applied, because there would be no way back.";

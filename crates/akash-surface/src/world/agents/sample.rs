@@ -457,6 +457,7 @@ pub(super) fn kite() -> Run {
     Run {
         run_id: RunId("sample-Kite".into()),
         name: "Kite".into(),
+        part: None,
         project_id: None,
         project: "Skerry".into(),
         task: "People whose boat is cancelled can swap their ticket.".into(),
@@ -476,6 +477,7 @@ pub(super) fn kite() -> Run {
         earlier: Vec::new(),
         messages: Vec::new(),
         saying: None,
+        summary: None,
         report: None,
         seen: false,
         last: RunStep {

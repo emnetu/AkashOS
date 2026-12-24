@@ -254,11 +254,6 @@ fn gap(sentence: &str) -> Option<(&str, &str)> {
     (said_something && !after.contains(GAP)).then_some((before, after))
 }
 
-/// The sentence with its gap.
-pub(crate) fn sentence(question: &RunQuestion) -> String {
-    format!("{}…{}", question.before.0, question.after.0)
-}
-
 /// Equal for questions of any run that the same answer fits. Whatever differs in what the
 /// person sees of the answers, even the line, makes it another one.
 pub(crate) fn cause(project: &str, question: &RunQuestion) -> String {

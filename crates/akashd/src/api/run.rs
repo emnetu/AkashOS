@@ -1,15 +1,18 @@
 //! What the person does with agents. An agent itself can't reach any of this.
 
 use akash_proto::{
-    ChangeRules, ProjectRef, Run, RunAnswer, RunApply, RunCursor, RunDetail, RunFile, RunPath,
-    RunPlan, RunPreview, RunRef, RunResult, RunResume, RunReview, RunRules, RunStart, RunUpdates,
-    StreamEvent, ViewSpec,
+    ChangeRules, MadeList, MadePage, MadeQuery, PageOf, PictureOf, ProjectRef, Run, RunAnswer,
+    RunApply, RunCursor, RunDetail, RunFile, RunNews, RunPath, RunPlan, RunPreview, RunRef,
+    RunResult, RunResume, RunReview, RunRules, RunSaid, RunSay, RunSince, RunStart, RunUnsay,
+    RunUpdates, StreamEvent, ViewSpec,
 };
 use akash_run::Error;
 use axum::{
     Json,
+    body::Body as Bytes,
     extract::{DefaultBodyLimit, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
     routing::post,
 };
 use futures_util::stream::{self, BoxStream, StreamExt};
@@ -44,6 +47,12 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/run/apply", post(apply).layer(LARGE))
         .route("/api/run/undo", post(undo).layer(SMALL))
         .route("/api/run/remove", post(remove).layer(SMALL))
+        .route("/api/run/say", post(say).layer(SMALL))
+        .route("/api/run/unsay", post(unsay).layer(SMALL))
+        .route("/api/run/made", post(made).layer(SMALL))
+        .route("/api/run/picture", post(picture).layer(SMALL))
+        .route("/api/run/page", post(page).layer(SMALL))
+        .route("/api/run/since", post(since).layer(SMALL))
 }
 
 impl From<Error> for Fault {
@@ -126,6 +135,35 @@ async fn undo(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<RunResult
 async fn remove(State(s): Shared, Body(run): Body<RunRef>) -> Reply<StatusCode> {
     wait(s, move |s| Ok(s.runs.remove(&run.run_id)?)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn say(State(s): Shared, Body(words): Body<RunSay>) -> Reply<Json<RunSaid>> {
+    wait(s, move |s| Ok(Json(s.runs.say(words)?))).await
+}
+
+async fn unsay(State(s): Shared, Body(words): Body<RunUnsay>) -> Reply<Json<RunSaid>> {
+    wait(s, move |s| Ok(Json(s.runs.unsay(&words)?))).await
+}
+
+async fn made(State(s): Shared, Body(asked): Body<MadeQuery>) -> Reply<Json<MadeList>> {
+    wait(s, move |s| Ok(Json(s.runs.made(&asked)?))).await
+}
+
+async fn picture(State(s): Shared, Body(asked): Body<PictureOf>) -> Reply<Response> {
+    wait(s, move |s| {
+        let drawn = s.runs.picture(&asked)?;
+        let kind = [(header::CONTENT_TYPE, drawn.mime)];
+        Ok((kind, Bytes::from(drawn.bytes)).into_response())
+    })
+    .await
+}
+
+async fn page(State(s): Shared, Body(asked): Body<PageOf>) -> Reply<Json<MadePage>> {
+    wait(s, move |s| Ok(Json(s.runs.page(&asked.made_id)?))).await
+}
+
+async fn since(State(s): Shared, Body(asked): Body<RunSince>) -> Reply<Json<RunNews>> {
+    wait(s, move |s| Ok(Json(s.runs.news(asked)))).await
 }
 
 /// Answers at once, so that a window also learns that there are no runs.
