@@ -14,7 +14,7 @@ use leptos::{html, prelude::*};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::KeyboardEvent;
 
-use super::{Body, Crew, New, Thing, areas, question, sample};
+use super::{Crew, Decision, Thing, areas, question, sample};
 use crate::{
     live,
     world::keys::{self, Keys},
@@ -27,9 +27,6 @@ fn in_text(event: &KeyboardEvent) -> bool {
     let tag = event_target::<web_sys::Element>(event).tag_name();
     matches!(tag.as_str(), "TEXTAREA" | "INPUT")
 }
-
-/// How wide a receipt is, as wide as preparing an agent.
-const RECEIPT: f64 = 534.0;
 
 pub(super) fn available(run: &Run) -> bool {
     match run.state {
@@ -68,22 +65,8 @@ pub(super) fn open(crew: Crew, id: &RunId) {
     if super::reader::only_reads(&run) || !available(&run) {
         return crew.follow(id);
     }
-    crew.open(
-        crew.project(&run),
-        New {
-            id: format!("agents/review/{}", id.0),
-            title: format!(
-                "{} · {}",
-                super::task_words(&run, &in_short(&run.task)),
-                crew.label(&run)
-            ),
-            line: format!("{} · Result", run.project),
-            body: areas::Body::Agents(Body::Review {
-                id: id.clone(),
-                width: crew.world.widest().max(928.0),
-            }),
-        },
-    );
+    let title = format!("{} · {}", crew.label(&run), super::task_words(&run, &in_short(&run.task)));
+    crew.decide(&run, title, Decision::Review(id.clone()));
 }
 
 enum Page {
@@ -99,6 +82,10 @@ enum Action {
     Undo,
 }
 
+pub(super) async fn undo(run_id: RunId) -> Result<RunResult, live::Refused> {
+    live::post("/api/run/undo", &RunRef { run_id }, None).await
+}
+
 #[derive(Clone, Copy)]
 struct Desk {
     crew: Crew,
@@ -109,6 +96,14 @@ struct Desk {
 }
 
 impl Desk {
+    fn current(self) -> bool {
+        !self.page.is_disposed()
+            && self.crew.world.thing(self.thing.key).is_some()
+            && self.crew.current.with_untracked(|open| {
+                matches!(open, Some(Decision::Review(id)) if self.id.with_value(|own| own == id))
+            })
+    }
+
     fn pending(self) -> bool {
         self.crew
             .pending
@@ -116,9 +111,12 @@ impl Desk {
     }
 
     fn show(self, page: Page) {
-        // The receipt is a few lines, so it stands beside the work instead of hiding it.
+        if !self.current() {
+            return;
+        }
+        // A receipt beside a file gives the file its place back.
         let width = match page {
-            Page::Receipt(..) => RECEIPT,
+            Page::Receipt(..) => 534.0,
             _ => self.thing.body.with_value(areas::Body::size).w,
         };
         if self.page.try_set(page).is_none() {
@@ -165,11 +163,20 @@ impl Desk {
             Action::Decide(take, _) => Some(*take),
             _ => None,
         };
+        let turn = crew.world.key();
+        let said = crew.world.said.get_untracked();
         spawn_local(async move {
             let run_id = id.clone();
+            let mut before = None;
             let result = match action {
-                Action::Decide(_, request) => live::post("/api/run/apply", &request, None).await,
-                Action::Undo => live::post("/api/run/undo", &RunRef { run_id }, None).await,
+                Action::Decide(_, request) => {
+                    let (head, result) = futures_util::future::join(
+                        super::messages::head(), live::post("/api/run/apply", &request, None)
+                    ).await;
+                    before = Some(head);
+                    result
+                }
+                Action::Undo => undo(run_id).await,
                 Action::SendBack(words) => {
                     let request = RunResume {
                         run_id,
@@ -188,19 +195,22 @@ impl Desk {
                 crew.received(&id, &reply.run)?;
                 Ok(reply)
             });
-            let here = crew.world.thing(self.thing.key).is_some();
+            let here = self.current();
             match result {
                 Ok(reply) => {
+                    if decision.is_some() && crew.world.said.get_untracked() == said {
+                        crew.world.said.set(None);
+                    }
+                    crew.mail.applied(&reply.run, turn, before);
                     crew.send_back.update_value(|drafts| {
                         drafts.remove(&id);
                     });
                     if here && decision != Some(Take::Nothing) {
                         self.refusal.set(None);
                         self.show(Page::Receipt(Box::new(reply), decision));
+                    } else if here {
+                        crew.back(self.thing);
                     } else {
-                        if here {
-                            crew.world.close(self.thing);
-                        }
                         crew.world.say(reply.run.because, None);
                     }
                 }
@@ -225,7 +235,7 @@ impl Desk {
     fn back(self, class: &'static str) -> impl IntoView {
         view! {
             <button class=class class:w-agents-back=true aria-keyshortcuts=keys::spoken("Esc")
-                on:click=move |_| self.crew.world.close(self.thing)>
+                on:click=move |_| self.crew.back(self.thing)>
                 <Keys of="Esc" attr:aria-hidden="true" /> "Back to your line"
             </button>
         }
@@ -233,7 +243,8 @@ impl Desk {
 
     fn again(self) -> impl IntoView {
         view! {
-            <button class="secondary" disabled=move || self.pending() on:click=move |_| self.load()>
+            <button class="secondary" disabled=move || self.pending()
+                on:click=move |e| if e.detail() < 2 { self.load(); }>
                 "Review again"
             </button>
         }
@@ -278,12 +289,24 @@ pub(super) fn Review(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
             event.prevent_default();
         } else if question::trusted(&event) && keys::pressed("Esc", &event) {
             event.prevent_default();
-            crew.world.close(thing);
-        } else if keys::pressed("Ctrl Z", &event) && !in_text(&event) && untrack(|| desk.can_undo())
-        {
+            crew.back(thing);
+        } else if keys::pressed("Ctrl Z", &event) && !in_text(&event) {
             event.prevent_default();
-            if question::trusted(&event) && !event.repeat() {
-                desk.send(Action::Undo);
+            if question::trusted(&event) && !event.repeat() && !untrack(|| desk.pending()) {
+                let here = move |run: &RunId| {
+                    if !desk.current() || !desk.id.with_value(|id| id == run) {
+                        return false;
+                    }
+                    desk.send(Action::Undo);
+                    true
+                };
+                if !crew.mail.take_back(crew, here) {
+                    if crew.world.said.with_untracked(|said| said.as_ref().is_some_and(|s| s.undo.is_some())) {
+                        crew.world.undo();
+                    } else if untrack(|| desk.can_undo()) {
+                        desk.send(Action::Undo);
+                    }
+                }
             }
         }
     };
@@ -360,12 +383,14 @@ fn receipt(desk: Desk, result: &RunResult, decision: Option<Take>) -> AnyView {
         .collect_view();
     view! {
         <div class="w-agents-roll w-agents-stack w-agents-receipt" tabindex="0" data-first>
-            <p role="status"><strong>{message}</strong></p>
+            <div class="w-agents-confirmed">
+                <p role="status"><strong>{message}</strong></p>
+                {desk.undo("secondary")}
+            </div>
             {sent}
             {(!result.files.is_empty()).then(|| view! { <ul aria-label="What changed">{rows}</ul> })}
         </div>
         <footer class="w-agents-actions">
-            {desk.undo("secondary")}
             <Show when=move || desk.refusal.with(Option::is_none)>
                 {desk.again()}
             </Show>
@@ -407,7 +432,7 @@ fn ready(desk: Desk, run: &Run, read: Arc<Reading>) -> AnyView {
                 <p role="status">"The run changed. Look again."</p> {desk.again()}
             </Show>
             <Show when=move || desk.pending()><span role="status">"Waiting for the service…"</span></Show>
-            {desk.undo("primary")} {desk.error()} {desk.back("secondary")}
+            {run.can_undo.then(|| desk.undo("primary"))} {desk.error()} {desk.back("secondary")}
         </footer>
     }.into_any()
 }
@@ -580,7 +605,7 @@ fn decisions(
         <button class=move || if selection.with(|s| s.request.blocks.is_empty()) { "primary" } else { "secondary" }
             disabled=move || desk.pending()
             on:click=move |e| if e.is_trusted() && e.detail() < 2 { decide.run(Take::Nothing); }>
-            "Put nothing in, and close it"
+            "Close without applying"
         </button>
         {(!accept && !read.review.blocks.is_empty()).then(|| desk.again())}
     }
