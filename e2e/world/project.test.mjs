@@ -44,7 +44,7 @@ function told(page, address, body) {
 
 /// The desk of someone who has these models. `script` is handed a line of the project.
 async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, ...options } = {}) {
-  let place;
+  let place, project;
   const sent = [];
   const page = await open(chrome, {
     hash: "#next",
@@ -52,15 +52,17 @@ async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, 
       await page.waitForFunction(() => document.body.innerText.length > 40);
       await page.waitForLoadState("networkidle");
       const { places } = await told(page, "/api/world");
-      const project = places.find(place => place.project)?.project;
-      assert.ok(project, "These tests need a project");
-      const lines = { project_id: project, kind: "regex", query: "^\\w.{10,60}$" };
-      // It may be busy with another test.
+      const projects = places.map(({ project }) => project).filter(Boolean);
+      assert.ok(projects.length, "These tests need a project");
+      const lines = { kind: "regex", query: "^\\w.{10,60}$" };
+      // It may be busy with another test, and not every project has lines of text.
       for (let tries = 0; !place && tries < 40; tries += 1) {
-        const { matches } = await told(page, "/api/live/search", lines);
+        project = projects[tries % projects.length];
+        const { matches } = await told(page, "/api/live/search", { ...lines, project_id: project });
         place = matches?.find(({ line }) => line > 1) ?? matches?.[0];
         if (!place) await page.waitForTimeout(100);
       }
+      assert.ok(place, "These tests need a project with a few lines of text");
       page.wrong.length = 0;
       await first(page);
       await page.route(/\/api\/boot/, async route => {
@@ -92,7 +94,7 @@ async function desk(script, { models = ["copilot"], chosen = models[0] ?? null, 
   });
   await ready(page);
   await still(page);
-  return Object.assign(page, { place, sent });
+  return Object.assign(page, { place, project, sent });
 }
 
 async function ask(page, words) {
@@ -122,9 +124,7 @@ function shown(page) {
 /// What the file says there: two lines before and after, without what all of them are indented
 /// by and without empty ones at the ends.
 async function around(page) {
-  const { path, line } = page.place;
-  const { places } = await told(page, "/api/world");
-  const project_id = places.find(place => place.project).project;
+  const { place: { path, line }, project: project_id } = page;
   const { text } = await told(page, "/api/live/read", { project_id, path });
   const from = Math.max(line - 2, 1);
   let rows = text.split("\n").slice(from - 1, line + 2).map((text, at) => ({ at: from + at, text }));

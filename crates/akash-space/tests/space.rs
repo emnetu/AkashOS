@@ -63,7 +63,7 @@ fn zooming_keeps_what_is_under_the_pointer() {
 
 #[test]
 fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
-    let stays = Size { w: 120.0, h: 40.0 };
+    let inside = Rect::new(120.0, 40.0, SCREEN.w - 300.0, SCREEN.h - 200.0);
     let things = [
         Rect::new(400.0, 300.0, 300.0, 200.0),
         Rect::new(900.0, 300.0, 300.0, 700.0),
@@ -84,10 +84,10 @@ fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
                 },
                 SCREEN,
             );
-            from.x <= SCREEN.w - stays.w + 1e-6
-                && to.x >= stays.w - 1e-6
-                && from.y <= SCREEN.h - stays.h + 1e-6
-                && to.y >= stays.h - 1e-6
+            from.x <= inside.right() + 1e-6
+                && to.x >= inside.x - 1e-6
+                && from.y <= inside.bottom() + 1e-6
+                && to.y >= inside.y - 1e-6
         };
         things.iter().any(part)
     };
@@ -98,7 +98,7 @@ fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
                 x: f64::from(across) * 120.0 + 30.0,
                 y: f64::from(down) * 75.0 + 30.0,
             };
-            let most = DAY.closest_about(pointer, things, SCREEN, stays);
+            let most = DAY.closest_about(pointer, things, SCREEN, inside);
             assert!(most >= DAY.zoom);
             let limits = 0.2..=most.min(8.0);
             let near = DAY.zoomed_about(pointer, 1e6, &limits, SCREEN);
@@ -113,7 +113,7 @@ fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
     }
     assert!(stopped > 40, "{stopped}");
     assert_eq!(
-        DAY.closest_about(Point::default(), [], SCREEN, stays),
+        DAY.closest_about(Point::default(), [], SCREEN, inside),
         DAY.zoom
     );
 }
@@ -161,25 +161,65 @@ fn a_movement_sets_off_at_once_and_settles() {
 }
 
 #[test]
-fn moving_away_from_everything_stops_at_the_last_thing() {
-    let stays = Size { w: 120.0, h: 72.0 };
-    let things = [
-        Rect::new(400.0, 300.0, 300.0, 200.0),
-        Rect::new(6000.0, 300.0, 300.0, 700.0),
-    ];
-    assert_eq!(DAY.with_one_in_sight(things, SCREEN, stays), DAY);
-    let away = DAY
-        .dragged(0.0, 4000.0)
-        .with_one_in_sight(things, SCREEN, stays);
-    assert_eq!(away.x, DAY.x, "It moves only where it has to");
-    let top = away.to_screen(Point { x: 400.0, y: 300.0 }, SCREEN).y;
-    assert!(close(top, SCREEN.h - stays.h), "{top}");
-    // Between the two, whichever is nearer.
-    for (x, near) in [(3000.0, things[0]), (4000.0, things[1])] {
-        let seen = Camera { x, ..DAY }.with_one_in_sight(things, SCREEN, stays);
-        assert!(seen.eye(SCREEN).touches(&near), "{seen:?}");
+fn a_hand_that_moves_away_from_everything_keeps_one_thing_whole() {
+    let small = Rect::new(400.0, 300.0, 300.0, 200.0);
+    let things = [small, Rect::new(9000.0, 300.0, 300.0, 700.0)];
+    let on = Camera {
+        x: small.x + small.w / 2.0,
+        y: small.y + small.h / 2.0,
+        zoom: 1.0,
+    };
+    let go = |from: Camera, dx: f64, dy: f64| from.as_far_as(from.dragged(dx, dy), things, SCREEN);
+    assert_eq!(go(on, 40.0, -30.0), on.dragged(40.0, -30.0));
+    for (dx, dy) in [
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, 1.0),
+        (0.0, -1.0),
+        (0.6, -0.8),
+    ] {
+        let view = go(on, dx * 4000.0, dy * 4000.0);
+        assert!(view.eye(SCREEN).grown(1e-6).holds(&small), "{view:?}");
+        assert!((view.x - on.x) * dx <= 0.0 && (view.y - on.y) * dy <= 0.0);
+        assert_ne!(view, on, "It goes as far as it can");
+        assert_eq!(go(view, dx * 9.0, dy * 9.0), view, "And no further");
+        assert_eq!(
+            go(view, -dx * 9.0, -dy * 9.0),
+            view.dragged(-dx * 9.0, -dy * 9.0)
+        );
     }
-    assert_eq!(DAY.with_one_in_sight([], SCREEN, stays), DAY);
+    // Where nothing is whole, it doesn't jump to something that is.
+    let cut = on.dragged(-SCREEN.w / 2.0, 0.0);
+    assert_eq!(go(cut, -9.0, 0.0), cut);
+    assert_eq!(go(cut, 9.0, 0.0), cut.dragged(9.0, 0.0));
+    assert_eq!(go(cut, 0.0, 9.0), cut.dragged(0.0, 9.0));
+    let nothing = on.as_far_as(cut, [], SCREEN);
+    assert_eq!(nothing, cut);
+}
+
+#[test]
+fn a_hand_gets_from_one_large_thing_to_the_next() {
+    let things = [
+        Rect::new(0.0, 0.0, 1116.0, 704.0),
+        Rect::new(1156.0, 0.0, 540.0, 704.0),
+        Rect::new(0.0, 744.0, 1696.0, 132.0),
+    ];
+    let start = Camera {
+        x: 300.0,
+        y: 200.0,
+        zoom: 2.0,
+    };
+    let through = |by: [f64; 2], times: u32| {
+        (0..times).fold(start, |view, _| {
+            let to = view.dragged(by[0], by[1]);
+            let next = view.as_far_as(to, things, SCREEN);
+            let seen = |thing: &Rect| view.eye(SCREEN).shared(thing);
+            assert!(things.iter().any(|thing| seen(thing).is_some()));
+            next
+        })
+    };
+    assert!(through([-60.0, 0.0], 60).eye(SCREEN).right() > things[1].right());
+    assert!(through([0.0, -60.0], 40).eye(SCREEN).bottom() > things[2].bottom());
 }
 
 #[test]
