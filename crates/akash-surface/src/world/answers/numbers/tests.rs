@@ -103,6 +103,28 @@ fn things_are_grains_only_if_each_of_them_has_room() {
 }
 
 #[test]
+fn labels_above_a_pile_stay_inside_the_plot_at_both_widths() {
+    // Only the last six days of a quarter are on record. The first pile holds 12 of 39.
+    let values = [12., 9., 5., 4., 4., 5.].map(Some);
+    let asked = asked(Rollup::Sum, 92, &values, None);
+    let picture = drawn(&asked).picture;
+    let Form::Piles { wide, narrow, each } = picture.form else {
+        panic!("each preorder has a grain");
+    };
+    assert!(over(&asked).contains("The most was 12"));
+    assert_eq!(picture.told[0].text, "12");
+    assert_eq!(picture.told[1].text, "5");
+    for label in &picture.told {
+        let day = &picture.days[label.at];
+        for (row, lift) in [wide, narrow].into_iter().zip(label.over.unwrap()) {
+            // The window puts the label one whole row above the pile.
+            let bottom = picture.base - (day.value + f64::from(row)) * each - lift;
+            assert!(bottom >= 24., "{} has only {bottom}px", label.text);
+        }
+    }
+}
+
+#[test]
 fn a_day_nobody_recorded_is_not_a_day_with_nothing() {
     let mut values = TEN;
     values[9] = None;
