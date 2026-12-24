@@ -416,7 +416,8 @@ impl Mail {
                 .trouble("That message receipt isn’t here any more.");
         };
         if waiting == 0 {
-            self.forget(&Action::Words(message_id.clone()));
+            // Reading ends the chance to withdraw, but the send still precedes
+            // any newer change and must keep an older Undo out of reach.
             self.show(message_id, false);
             return;
         }
@@ -438,21 +439,26 @@ impl Mail {
             }
             match result {
                 Ok(said) if said.message_id == request.message_id => {
-                    self.receipts.update(|all| {
-                        if let Some(receipt) = all.iter_mut().find(|r| r.id == said.message_id) {
-                            receipt.withdrew(&said);
-                        }
-                    });
+                    self.record_withdrawal(&said);
                     for run in &said.runs {
                         super::reader::heard(crew.world, run);
                     }
-                    self.forget(&Action::Words(said.message_id.clone()));
                     self.show(said.message_id, false);
                 }
                 Ok(_) => crew
                     .world
                     .trouble("The receipt was for a different message."),
                 Err(e) => crew.world.trouble(e.message),
+            }
+        });
+    }
+
+    fn record_withdrawal(self, said: &RunSaid) {
+        self.receipts.update(|all| {
+            if let Some(receipt) = all.iter_mut().find(|r| r.id == said.message_id)
+                && receipt.withdrew(said)
+            {
+                self.forget(&Action::Words(said.message_id.clone()));
             }
         });
     }
