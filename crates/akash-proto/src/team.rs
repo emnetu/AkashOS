@@ -119,6 +119,9 @@ pub struct RunMessage {
     /// With `from` an agent's words, and untrusted: show them as a quotation.
     pub text: String,
     pub state: MessageState,
+    /// The number of the [pull request](crate::PullRequest) the person sent back with these words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -74,6 +74,7 @@ impl Actor {
                 at_ms: sent.map_or(at_ms, |sent| clock.real(sent)),
                 text: text.clone(),
                 state: MessageState::Queued,
+                pull: None,
             }),
             What::Reads { id } => self.message(id, |_| MessageState::Read { at_ms }),
             What::Answers { id, answer } => self.message(id, |before| MessageState::Answered {

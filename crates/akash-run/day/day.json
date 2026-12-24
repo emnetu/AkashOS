@@ -138,7 +138,7 @@
         }
       ],
       "line": "In one step for 89 minutes. 5 messages are waiting.",
-      "summary": "Joins what five agents made into one evening. Four of them changed the same file, and 2 of 6 places in it still don't fit. It has read nothing since 13:51.",
+      "summary": "Joins what five agents made into one evening. Four of them changed the same file, and 2 of 6 places in it still don't fit.",
       "messages_waiting": 5,
       "steps": [
         {
@@ -628,7 +628,7 @@
         }
       ],
       "line": "Asks how dark the last night should be. Waiting 45 minutes.",
-      "summary": "Night falls with every letter. For the last one there are two pictures and two different games: search for a lit window, or row home by moonlight. Alder and Rook wait for your answer.",
+      "summary": "Night falls with every letter. For the last one there are two pictures and two different games: search for a lit window, or row home by moonlight.",
       "messages_waiting": 0,
       "question": {
         "asked": { "day": 0, "time": "14:35" },
@@ -929,7 +929,7 @@
         }
       ],
       "line": "Stuck: the same check 14 times in 76 minutes, always silent.",
-      "summary": "Oars and water can be heard. The foghorn can't, and Madder doesn't see why. The same line stands in all 14 results. It asked Alder for help at 14:41, and Alder hasn't read that yet.",
+      "summary": "Oars and water can be heard. The foghorn can't, and Madder doesn't see why. The same line stands in all 14 results.",
       "messages_waiting": 0,
       "stuck": {
         "since": { "day": 0, "time": "14:01" },
@@ -1218,7 +1218,7 @@
         }
       ],
       "line": "Done. 1176 waits for a review, 1169 isn't needed any more.",
-      "summary": "Two fixes, two pull requests. A maintainer wants to look at the stop button tomorrow. The long names were solved by somebody else at 22:14, and Umber asked you whether to close its own.",
+      "summary": "Two fixes, two pull requests. A maintainer wants to look at the stop button tomorrow. The long names were solved by somebody else at 22:14.",
       "messages_waiting": 1,
       "steps": [
         {
@@ -1286,7 +1286,7 @@
         }
       ],
       "line": "Stuck: finished 2 hours ago, but there's no free place.",
-      "summary": "The fix is ready and passed every check. It can't be opened, because Tinwave allows three pull requests per person and three are open. If you close 1169, it goes in.",
+      "summary": "The fix is ready and passed every check.",
       "messages_waiting": 0,
       "stuck": {
         "since": { "day": 0, "time": "13:20" },
