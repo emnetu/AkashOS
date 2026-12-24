@@ -119,7 +119,7 @@ fn collect(world: World, history: bool) -> Vec<(Need, Key)> {
 pub fn next(world: World, backwards: bool) {
     let all = untrack(|| collect(world, backwards));
     if all.is_empty() {
-        world.say("Nothing needs you right now.", None);
+        world.say("Nothing in your projects needs you right now.", None);
         return;
     }
     // Going through them again starts at the most urgent.
@@ -210,22 +210,14 @@ pub fn show(world: World, place: Place, need: &Need) {
     focus::to_offer(world, place, need.id.clone());
 }
 
-/// In the middle at the top: how much needs someone, and the key that leads there.
+/// In the middle at the top: how much needs someone, and the key that leads there. It knows of
+/// projects and agents but not of mail and tasks, so without a need it says nothing at all.
 #[component]
 pub fn Mark() -> impl IntoView {
     let world = World::expect();
     let all = Memo::new(move |_| needs(world));
     view! {
-        <Show
-            when=move || !all.with(Vec::is_empty)
-            fallback=move || {
-                view! {
-                    <Show when=move || world.ready.get()>
-                        <span class="w-flag">"Nothing needs you."</span>
-                    </Show>
-                }
-            }
-        >
+        <Show when=move || !all.with(Vec::is_empty)>
             <button
                 class="flag w-flag"
                 data-testid="flag"
