@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FileDiff, MadeId, NamedRun, ProjectId, Said};
+use crate::{Deed, FileDiff, MadeId, NamedRun, Need, NeedFrom, Offer, ProjectId, RunId, Said};
 
 /// Somebody else's words from GitHub: a title, a comment, a branch, the name of a check.
 ///
@@ -559,4 +559,321 @@ pub struct PullBack {
     /// It works until then, and before that nobody takes the place it freed. `None`: nobody
     /// waits for the place, so it stays possible.
     pub until_ms: Option<i64>,
+}
+
+/// What is asked, as the [id](Need::id) of a need names it.
+const SOLVED: &str = "solved";
+const READY: &str = "merge";
+
+impl PullRequests {
+    /// What waits for the person, each as one [`Need`] of the project. Made from what was read
+    /// last, so it never asks GitHub. The sentences leave out the titles, because somebody else
+    /// wrote those.
+    pub fn needs(&self) -> Vec<Need> {
+        let mine = yours(&self.mine).map(|pull| {
+            let (what, says) = pull.waits_for_you(!self.merges.is_empty());
+            self.need(pull, what, &says)
+        });
+        let to_review =
+            yours(&self.to_review).map(|pull| self.need(pull, "review", "waits for your review."));
+        mine.chain(to_review).collect()
+    }
+
+    /// Puts [these](Self::needs) among the other needs of the project.
+    ///
+    /// One piece of work is one need: while a pull request waits for the person, the agent that
+    /// made it doesn't also ask them to look at its result. A question of its own stays.
+    pub fn add_needs(&self, needs: &mut Vec<Need>) {
+        let agents: Vec<&RunId> = yours(&self.mine)
+            .filter_map(|pull| Some(&pull.agent.as_ref()?.run_id))
+            .collect();
+        needs.retain(|need| match &need.from {
+            NeedFrom::Run { run } => !(need.is_finished_work() && agents.contains(&run)),
+            _ => true,
+        });
+        needs.extend(self.needs());
+        needs.sort_by_key(Need::urgency);
+    }
+
+    fn need(&self, pull: &PullRequest, what: &str, says: &str) -> Need {
+        let number = pull.number;
+        let place = match &self.repository {
+            Some(at) => format!("{}/{}", at.owner, at.name),
+            None => self.project_id.0.clone(),
+        };
+        let full = self
+            .places
+            .most
+            .is_some_and(|most| self.places.taken >= most);
+        let next = self.next.iter().find(|next| next.ready);
+        let holds_up = next.filter(|_| full && what == SOLVED);
+        Need {
+            id: format!("pull:{place}:{number}:{what}"),
+            asks: format!("{number} {says}"),
+            since_ms: pull.standing.since_ms.unwrap_or(pull.changed_ms),
+            by_ms: None,
+            holds_up: holds_up
+                .map(|next| next.run.name.clone())
+                .into_iter()
+                .collect(),
+            from: NeedFrom::PullRequest {
+                project: self.project_id.clone(),
+                number,
+                title: pull.title.clone(),
+                ready: what == READY,
+            },
+            offers: vec![Offer {
+                label: "Look at it".into(),
+                effect: "Shows what it changes, and what you can do about it.".into(),
+                way_back: true,
+                deed: Deed::ShowPulls {
+                    project: Some(self.project_id.clone()),
+                    number: Some(number),
+                },
+            }],
+        }
+    }
+}
+
+fn yours(pulls: &[PullRequest]) -> impl Iterator<Item = &PullRequest> {
+    let waits = |pull: &&PullRequest| pull.standing.turn == PullTurn::Yours;
+    pulls.iter().filter(waits)
+}
+
+impl PullRequest {
+    /// Why it is the person's turn: a word for the id, and what follows after the number.
+    fn waits_for_you(&self, may_merge: bool) -> (&'static str, String) {
+        let failed = |check: &&PullCheck| check.state == PullCheckState::Failed;
+        let failed = self.checks.iter().filter(failed).count();
+        let asks_for_changes = |review: &PullReview| {
+            review.verdict == PullVerdict::ChangesRequested && !review.earlier
+        };
+
+        if self.same_work.iter().any(|other| other.merged) {
+            let says = "can be closed. Another fix for the same issue went in.";
+            return (SOLVED, says.into());
+        }
+        if self.merging == PullMerging::Conflicts {
+            let other = self.conflicts.iter().find_map(|it| it.with.as_ref());
+            let with = other.map(|other| format!(" with {}", other.number));
+            let says = format!("has a conflict{}.", with.unwrap_or_default());
+            return ("conflict", says);
+        }
+        if failed > 0 {
+            let says = match failed {
+                1 => "failed one check.".into(),
+                many => format!("failed {many} checks."),
+            };
+            return ("checks", says);
+        }
+        if !self.unanswered.is_empty() {
+            let says = match self.unanswered.len() {
+                1 => "has a comment without an answer.".into(),
+                many => format!("has {many} comments without an answer."),
+            };
+            return ("answer", says);
+        }
+        if self.reviews.iter().any(asks_for_changes) {
+            return ("changes", "has a review that asks for changes.".into());
+        }
+        if may_merge && !self.draft && self.merging == PullMerging::Clean {
+            let fine = |check: &PullCheck| {
+                matches!(
+                    check.state,
+                    PullCheckState::Passed | PullCheckState::Skipped
+                )
+            };
+            let says = match self.checks.is_empty() || !self.checks.iter().all(fine) {
+                true => "is ready.",
+                false => "is ready. Every check passed.",
+            };
+            return (READY, says.into());
+        }
+        ("you", "needs you.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn pull(number: u64, turn: PullTurn, merging: PullMerging) -> PullRequest {
+        let passed = json!({
+            "name": "test",
+            "group": null,
+            "state": "passed",
+            "required": null,
+            "at_ms": null,
+            "address": null,
+        });
+        let pull = json!({
+            "number": number,
+            "title": "Paint the pier",
+            "by": { "name": "mara", "program": false },
+            "about": "",
+            "branch": "pier",
+            "into": "main",
+            "head": "a1",
+            "opened_ms": 10,
+            "changed_ms": 20,
+            "draft": false,
+            "address": "",
+            "standing": { "line": "", "turn": turn, "since_ms": 30 },
+            "merging": merging,
+            "checks": [passed],
+            "reviews": [],
+            "waits_for": [],
+            "unanswered": [],
+            "size": { "commits": 1, "files": 1, "added": 1, "removed": 1 },
+            "issues": [],
+            "same_work": [],
+            "shortened": false,
+        });
+        serde_json::from_value(pull).unwrap()
+    }
+
+    fn list(mine: Vec<PullRequest>) -> PullRequests {
+        PullRequests {
+            project_id: ProjectId("harbour".into()),
+            version: 1,
+            line: String::new(),
+            repository: None,
+            account: None,
+            as_of_ms: None,
+            looking: false,
+            trouble: None,
+            places: PullPlaces::default(),
+            merges: vec![MergeWay::Squash],
+            mine,
+            to_review: vec![],
+            left_out: 0,
+            next: vec![],
+        }
+    }
+
+    fn agent(name: &str) -> NamedRun {
+        NamedRun {
+            run_id: RunId(name.to_lowercase()),
+            name: name.into(),
+            task: "Paint it".into(),
+        }
+    }
+
+    #[test]
+    fn each_one_that_waits_for_the_person_is_a_need_in_our_own_words() {
+        use PullMerging::{Clean, Conflicts};
+        let yours = |number, merging| pull(number, PullTurn::Yours, merging);
+        let mut failed = yours(12, Clean);
+        failed.checks[0].state = PullCheckState::Failed;
+        let mut crossed = yours(13, Conflicts);
+        crossed.conflicts = vec![PullConflict {
+            with: Some(PullMerged {
+                number: 9,
+                title: Foreign("Paint the wall".into()),
+                by: crossed.by.clone(),
+                at_ms: 5,
+                address: String::new(),
+            }),
+            files: vec![],
+        }];
+        let mut solved = yours(14, Clean);
+        solved.same_work = vec![PullForSame {
+            issue: 3,
+            number: 10,
+            title: Foreign("Paint the pier too".into()),
+            by: solved.by.clone(),
+            merged: true,
+            at_ms: 5,
+            address: String::new(),
+        }];
+        let checked = pull(15, PullTurn::Checks, Clean);
+
+        let mut pulls = list(vec![yours(11, Clean), failed, crossed, solved, checked]);
+        pulls.to_review = vec![yours(16, Clean)];
+        pulls.places = PullPlaces {
+            taken: 5,
+            most: Some(5),
+        };
+        let waiting = |name: &str, ready| PullWaiting {
+            run: agent(name),
+            title: Said("Paint the boat".into()),
+            what: None,
+            pictures: vec![],
+            line: String::new(),
+            ready,
+            since_ms: None,
+        };
+        pulls.next = vec![waiting("Teal", false), waiting("Finch", true)];
+
+        let needs = pulls.needs();
+        let said = needs.iter().map(|need| (&*need.id, &*need.asks));
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [
+                ("pull:harbour:11:merge", "11 is ready. Every check passed."),
+                ("pull:harbour:12:checks", "12 failed one check."),
+                ("pull:harbour:13:conflict", "13 has a conflict with 9."),
+                (
+                    "pull:harbour:14:solved",
+                    "14 can be closed. Another fix for the same issue went in."
+                ),
+                ("pull:harbour:16:review", "16 waits for your review."),
+            ]
+        );
+        let finished = needs.iter().filter(|need| need.is_finished_work());
+        assert_eq!(finished.collect::<Vec<_>>(), [&needs[0]]);
+        // The one that can be closed frees the place that Finch's finished work waits for.
+        let holds_up = needs.iter().map(|need| need.holds_up.len());
+        assert_eq!(holds_up.collect::<Vec<_>>(), [0, 0, 0, 1, 0]);
+        assert_eq!(needs[3].holds_up, ["Finch"]);
+
+        // Where somebody else decides about it, a yes of the person isn't what is missing.
+        pulls.merges.clear();
+        assert!(!pulls.needs()[0].is_finished_work());
+    }
+
+    #[test]
+    fn a_result_and_the_pull_request_it_became_are_one_need() {
+        let question = |name: &str| Need {
+            id: format!("{name} asks"),
+            asks: "Which blue?".into(),
+            since_ms: 1,
+            by_ms: None,
+            holds_up: vec![],
+            from: NeedFrom::Run {
+                run: agent(name).run_id,
+            },
+            offers: vec![],
+        };
+        let result = |name: &str| Need {
+            id: format!("{name} is finished"),
+            offers: vec![Offer {
+                label: "Look at it".into(),
+                effect: "Shows every change.".into(),
+                way_back: true,
+                deed: Deed::ReviewRun {
+                    run: agent(name).run_id,
+                },
+            }],
+            ..question(name)
+        };
+        let of_the_agents = [result("Finch"), result("Kite"), question("Kite")];
+        let with = |turn| {
+            let mut by_kite = pull(11, turn, PullMerging::Clean);
+            by_kite.agent = Some(agent("Kite"));
+            let mut needs = of_the_agents.to_vec();
+            list(vec![by_kite]).add_needs(&mut needs);
+            needs.into_iter().map(|need| need.id).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            with(PullTurn::Yours),
+            ["pull:harbour:11:merge", "Finch is finished", "Kite asks"]
+        );
+        assert_eq!(
+            with(PullTurn::Checks),
+            ["Finch is finished", "Kite is finished", "Kite asks"]
+        );
+    }
 }

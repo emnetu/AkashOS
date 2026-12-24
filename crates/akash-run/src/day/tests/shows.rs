@@ -119,7 +119,8 @@ async fn what_helps_a_stuck_agent_is_offered_and_does_help() {
     let Some(Deed::SayToRuns { to, text }) = offers.next().map(|offer| offer.deed) else {
         panic!("nothing to say to it");
     };
-    open.day.say(RunSay { to, text }).unwrap();
+    let pull = None;
+    open.day.say(RunSay { to, text, pull }).unwrap();
     open.waits(40);
     assert!(about("madder").is_none());
     assert_eq!(open.run("madder").state, RunState::Reported);
