@@ -122,16 +122,19 @@ pub async fn serve(
         result = &mut server => return Ok(result?),
         () = stop => {}
     }
-    // Deleting conversations takes priority over finishing a model's answer.
-    // Give it and the last HTTP responses a single deadline.
+    // Stop generation first. An open window can keep HTTP busy for the
+    // whole deadline even when every conversation has been deleted.
     let _ = stop_accepting.send(());
-    let drain = async {
-        let ((), served) = tokio::join!(biased; agent.close_questions(), server);
-        served
-    };
-    match timeout(PATIENCE, drain).await {
-        Ok(result) => result?,
-        Err(_) => tracing::warn!("AkashOS stopped before all requests and cleanup finished"),
+    let (closed, served) = tokio::join!(
+        biased;
+        timeout(PATIENCE, agent.close_questions()),
+        timeout(PATIENCE, server),
+    );
+    if closed.is_err() {
+        tracing::warn!("Copilot didn't confirm in time that its conversations were deleted.");
+    }
+    if let Ok(result) = served {
+        result?;
     }
     Ok(())
 }

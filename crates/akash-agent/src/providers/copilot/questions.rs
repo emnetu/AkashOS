@@ -78,14 +78,14 @@ impl Agent {
     /// Dropping this wait at the service's deadline aborts any stuck programs.
     pub async fn close_questions(&self) {
         let questions = &self.providers.questions;
-        let running = {
+        let mut running = {
             let mut programs = questions.programs();
             programs.closed = true;
             questions.closing.notify_waiters();
             programs.warm = None;
             std::mem::take(&mut programs.running)
         };
-        running.join_all().await;
+        while running.join_next().await.is_some() {}
     }
 }
 
@@ -264,7 +264,7 @@ impl Service {
         };
         self.requests.close();
         // Keep the CLI and its private home until all used sessions are gone.
-        busy.join_all().await;
+        while busy.join_next().await.is_some() {}
         runtime.program.kill().await?;
         if let Some(home) = runtime.home {
             home.close().map_err(|_| Problem::Scratch)?;

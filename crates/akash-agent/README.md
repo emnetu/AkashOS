@@ -93,7 +93,8 @@ cancellation. An unconfirmed deletion is reported to a listening window, even
 alongside another failure. The conversation can still remain if the CLI or
 AkashOS is killed during a request. On an ordinary shutdown AkashOS stops
 generation and waits for deletion of both used and empty conversations within
-the same three seconds as the last HTTP responses.
+the same three seconds as the last HTTP responses. The CLI runs in its own
+process group so that Ctrl+C lets AkashOS finish that cleanup.
 
 ## What is sent and checked
 
