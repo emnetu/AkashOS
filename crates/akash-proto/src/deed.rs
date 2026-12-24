@@ -83,6 +83,10 @@ pub enum Deed {
     ShowMemories {
         words: String,
     },
+    /// Focus the download button. Opening the page never saves a file.
+    ShowMemoryExport,
+    /// Focus the import button. Only a separate press can choose a file.
+    ShowMemoryImport,
     /// The exact words after the instruction in the person's typed submission.
     Remember {
         sentence: String,

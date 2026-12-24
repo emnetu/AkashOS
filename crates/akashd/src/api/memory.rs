@@ -36,6 +36,10 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/memory/search", post(search).layer(SMALL))
         .route("/api/memory/recall", post(recall).layer(SMALL))
         .route("/api/memory/export", post(export).layer(SMALL))
+        .route(
+            "/api/memory/import/preview",
+            post(preview_import).layer(WHOLE_ITEMS),
+        )
         .route("/api/memory/import", post(import).layer(WHOLE_ITEMS))
         .route("/api/memory/forget/preview", post(preview).layer(SMALL))
         .route("/api/memory/forget", post(forget).layer(SMALL))
@@ -48,6 +52,7 @@ impl From<Error> for Fault {
             Error::Exists | Error::Changed | Error::Off | Error::NotAGuess => StatusCode::CONFLICT,
             Error::Secret
             | Error::Invalid
+            | Error::InvalidFile
             | Error::InvalidQuestion
             | Error::Expired
             | Error::Full => StatusCode::UNPROCESSABLE_ENTITY,
@@ -154,6 +159,10 @@ async fn export(State(s): Shared, _: Body<Empty>) -> Reply<Response> {
         Ok((file, Json(m.export()?)))
     })
     .await
+}
+
+async fn preview_import(State(s): Shared, Body(file): Body<Vec<Memory>>) -> Reply<Response> {
+    access(s, move |m| m.preview_import(&file).map(Json)).await
 }
 
 async fn import(State(s): Shared, Body(file): Body<Vec<Memory>>) -> Reply<Response> {

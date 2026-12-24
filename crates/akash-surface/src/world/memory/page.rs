@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    ConfirmGuess, Deed, Forget, Memory, MemoryQuery, MemorySource, MemoryStatus, Offer, Remembered,
+    ConfirmGuess, Deed, Forget, Memory, MemoryQuery, MemorySource, MemoryStatus, Offer, Remember,
+    Remembered,
 };
 use leptos::{
     html,
@@ -14,7 +15,7 @@ use leptos::{
 use serde::{Serialize, de::DeserializeOwned};
 use web_sys::AbortController;
 
-use super::{Book, Filter, Pending, TITLE, paused, place};
+use super::{Book, Filter, Pending, TITLE, Transfer, files, paused, place};
 use crate::{
     canvas::cards::format::Clock,
     live,
@@ -25,7 +26,7 @@ use crate::{
     },
 };
 
-type Reading<T> = ReadSignal<Option<Result<Arc<T>, String>>>;
+pub(super) type Reading<T> = ReadSignal<Option<Result<Arc<T>, String>>>;
 
 #[component]
 pub fn SettingLine() -> impl IntoView {
@@ -118,26 +119,43 @@ pub(super) fn draw(book: Book, thing: Thing) -> AnyView {
     view! {
         <div class="w-system-changes">
             {move || match book.pending.get() {
-                Some(fact) => consent(book, thing, fact),
-                None => list(book),
+                Some(Pending::Consent { fact, resume }) => consent(book, thing, fact, resume),
+                Some(Pending::Preview(file)) => files::review(book, file),
+                Some(Pending::Focus(first)) => list(book, Some(first)),
+                None => list(book, None),
             }}
         </div>
     }
     .into_any()
 }
 
-fn consent(book: Book, thing: Thing, pending: Pending) -> AnyView {
+fn consent(book: Book, thing: Thing, fact: Option<Remember>, resume: Option<bool>) -> AnyView {
     let world = book.world;
-    let Pending { fact, resume } = pending;
     let first = resume.is_none();
+    let question = match (first, fact.is_some()) {
+        (true, true) => "Turn on memory and remember this?",
+        (false, true) => "Resume memory and remember this?",
+        (true, false) => "Turn on memory to import a file?",
+        (false, false) => "Resume memory to import a file?",
+    };
+    let yes = match (first, fact.is_some()) {
+        (true, _) => "Only when I say so",
+        (false, true) => "Resume and remember",
+        (false, false) => "Resume memory",
+    };
     view! {
         <div class="w-system-lines">
             <section class="w-system-row" aria-labelledby="remember-question">
-                <strong id="remember-question">
-                    {if first { "Turn on memory and remember this?" } else { "Resume memory and remember this?" }}
-                </strong>
-                <p dir="auto" style:overflow-wrap="anywhere">{fact.sentence}</p>
-                <small>{move || place(world, &fact.scope)}</small>
+                <strong id="remember-question">{question}</strong>
+                {match fact {
+                    Some(fact) => view! {
+                        <p dir="auto" style:overflow-wrap="anywhere">{fact.sentence}</p>
+                        <small>{move || place(world, &fact.scope)}</small>
+                    }.into_any(),
+                    None => view! {
+                        <p>"Then choose Import to pick a file. You can review it before saving anything."</p>
+                    }.into_any(),
+                }}
                 <p class="w-system-beside">
                     "AkashOS keeps your words, the date and the project encrypted on this computer. Nothing "
                     "leaves it unless you use a connected AI, which may see relevant memories when it answers."
@@ -170,7 +188,7 @@ fn consent(book: Book, thing: Thing, pending: Pending) -> AnyView {
                         on:keydown=move |event| if event.repeat() { event.prevent_default(); }
                         on:click=move |_| world.run(Deed::EnableMemory)
                     >
-                        {if first { "Only when I say so" } else { "Resume and remember" }}
+                        {yes}
                     </button>
                     <button class="link" disabled=move || book.saving.get() on:click=move |_| world.close(thing)>
                         "Not now"
@@ -182,7 +200,7 @@ fn consent(book: Book, thing: Thing, pending: Pending) -> AnyView {
     .into_any()
 }
 
-fn list(book: Book) -> AnyView {
+fn list(book: Book, first: Option<Transfer>) -> AnyView {
     let status: Reading<MemoryStatus> = read(book, "/api/memory/status", || serde_json::json!({}));
     let rows: Reading<Vec<Memory>> = read(book, "/api/memory/search", move || MemoryQuery {
         words: book.filter.with(|filter| filter.words.clone()),
@@ -232,7 +250,7 @@ fn list(book: Book) -> AnyView {
     view! {
         <input
             class="field"
-            data-first
+            data-first=first.is_none()
             data-field="memories"
             type="text"
             autocomplete="off"
@@ -285,6 +303,7 @@ fn list(book: Book) -> AnyView {
                 <button class="link" on:click=reset>"Show all memories"</button>
             </Show>
         </div>
+        {files::controls(book, first, status)}
         <div class="w-system-lines" aria-label="Memories">
             {reading}
             {move || {
@@ -305,8 +324,8 @@ fn origin(source: &MemorySource) -> &'static str {
         MemorySource::Correction => "You corrected this",
         MemorySource::Noticed { .. } => "A guess from your words",
         MemorySource::ConfirmedGuess => "You confirmed this",
-        MemorySource::Import { guessed: true } => "Imported guess",
-        MemorySource::Import { guessed: false } => "Imported",
+        MemorySource::Import { guessed: true } => "A guess from a file",
+        MemorySource::Import { guessed: false } => "From a file",
     }
 }
 

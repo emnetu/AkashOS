@@ -1900,3 +1900,30 @@ go back to yesterday => nothing
 [harbor] an hour ago => nothing
 [harbor] don't go back to an earlier version => nothing
 what did it look like this morning => nothing
+
+## memory as a file
+export my memory => export memory
+export my memories => export memory
+Export your memory => export memory
+can you export my memories please? => export memory
+how do I export my memory? => export memory
+save my memories to a file => export memory
+download my memory => export memory
+back up my memory => export memory
+exprot my memory => export memory
+export my mem... => export memory
+import my memory => import memory
+import memories => import memory
+import my memories from a file => import memory
+restore my memory from another computer => import memory
+load my memories => import memory
+improt my memories => import memory
+
+## only sounds like it
+save memory => nothing
+what's in my memory => nothing
+export my notes => nothing
+export the memories table to csv => nothing
+import memory from the old crate => nothing
+download the photos of our best memories => nothing
+back up the project => nothing
