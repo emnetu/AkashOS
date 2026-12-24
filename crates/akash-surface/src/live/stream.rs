@@ -219,10 +219,6 @@ mod tests {
         push(&mut stream, view(true)).unwrap();
         push(&mut stream, format!("{SAID}\n")).unwrap();
         push(&mut stream, format!("{NOTICE}\n")).unwrap();
-        assert!(
-            push(&mut stream, format!("{SAID}\n")).is_err(),
-            "it stopped"
-        );
         push(&mut stream, format!("{DONE}\n")).unwrap();
         assert_eq!(steps, ["view, more to come", "said", "stopped"]);
         let Ok(Answer::View(view, None)) = stream.finish() else {
@@ -249,5 +245,14 @@ mod tests {
         let mut stream = Stream::default();
         stream.push(view(false).as_bytes(), |_| {}).unwrap();
         assert!(stream.push(format!("{SAID}\n").as_bytes(), |_| {}).is_err());
+        let mut stopped = Stream::default();
+        for line in [view(true), format!("{NOTICE}\n")] {
+            stopped.push(line.as_bytes(), |_| {}).unwrap();
+        }
+        assert!(
+            stopped
+                .push(format!("{SAID}\n").as_bytes(), |_| {})
+                .is_err()
+        );
     }
 }
