@@ -35,6 +35,7 @@ struct Asked {
     folder: bool,
     verb: Option<Verb>,
     kinds: Vec<description::Kind>,
+    compare: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,11 +62,55 @@ struct Found<'a> {
 }
 
 pub(super) fn offers(text: &str, here: &Here, files: Files<'_>) -> Option<Vec<Offer>> {
+    if written_in(text)
+        && let Some(diff) = comparison(text, here)
+    {
+        return matching(diff, false, here, files);
+    }
     whole(text, here, files).or_else(|| {
         // "Open lib.rs ag" is still about the same, until it can't be "again" any more.
         let (before, last) = text.rsplit_once(' ')?;
         let goes_on = said::tiny().any(|word| word.starts_with(&last.to_lowercase()));
         (goes_on && !last.is_empty()).then(|| whole(before, here, files))?
+    })
+}
+
+/// A saved file against the last commit. Dates, authors, branches and
+/// comparing two named files all ask for something else.
+fn comparison(text: &str, here: &Here) -> Option<Asked> {
+    let pieces = pieces(text);
+    let words = said::read(&pieces, &here.names());
+    let mut place = None;
+    let mut name = None;
+    let mut difference = false;
+    let mut what = false;
+    for word in words {
+        if let Some(at) = word.place {
+            if place.replace(at).is_some() {
+                return None;
+            }
+        } else if written(&word.text) && word.text.contains(['/', '.']) {
+            if name.replace(word.text).is_some() {
+                return None;
+            }
+        } else {
+            match word.text.as_str() {
+                "what" => what = true,
+                "diff" | "differences" | "changes" | "edits" => difference = true,
+                "changed" | "change" if what => difference = true,
+                "please" | "show" | "see" | "compare" | "the" | "file" | "for" | "in" | "to"
+                | "of" | "my" | "me" | "i" | "did" | "has" | "is" | "local" => {}
+                _ => return None,
+            }
+        }
+    }
+    let name = name?;
+    difference.then(|| Asked {
+        name: vec![name],
+        file: true,
+        place,
+        compare: true,
+        ..Asked::default()
     })
 }
 
@@ -143,18 +188,19 @@ fn matching<'a>(asked: Asked, open: bool, here: &'a Here, files: Files<'_>) -> O
     let (project, place, folder) = (first.project.clone(), first.place, first.folder);
     let all = found.iter().filter(|it| it.project == project).count();
     // Several files are called "mod.rs". The likeliest come first, and then a way to all.
-    let more = (all > MOST_OFFERS && !folder && asked.kinds.is_empty()).then(|| {
-        let name = asked.name.join(" ");
-        let label = format!("Show all {all} files that fit “{name}”");
-        offer(
-            label,
-            called(place),
-            Deed::Find {
-                project: Some(project),
-                words: format!("file {name}"),
-            },
-        )
-    });
+    let more =
+        (all > MOST_OFFERS && !folder && !asked.compare && asked.kinds.is_empty()).then(|| {
+            let name = asked.name.join(" ");
+            let label = format!("Show all {all} files that fit “{name}”");
+            offer(
+                label,
+                called(place),
+                Deed::Find {
+                    project: Some(project),
+                    words: format!("file {name}"),
+                },
+            )
+        });
     let most = MOST_OFFERS - usize::from(more.is_some());
     let elsewhere = |place: &Place| here.at.as_ref() != Some(&place.id);
     found.truncate(most);
@@ -169,6 +215,16 @@ fn matching<'a>(asked: Asked, open: bool, here: &'a Here, files: Files<'_>) -> O
         let name = apart(&it.path, others);
         let place = elsewhere(it.place).then(|| format!(" in {}", called(it.place)));
         let place = place.unwrap_or_default();
+        if asked.compare {
+            return offer(
+                format!("Compare changes in {name}{place}"),
+                "Compares the saved file with the last commit.",
+                Deed::Compare {
+                    project: it.project.clone(),
+                    path: Some(it.path.clone()),
+                },
+            );
+        }
         if it.folder {
             let words = format!("file {}/", it.path);
             let project = Some(it.project.clone());
@@ -402,7 +458,8 @@ fn looked(asked: &Asked, open: bool, files: &[String]) -> Vec<(Fit, String, bool
         found
     };
     let found = look(&fit::words(&asked.name, open));
-    if !found.is_empty()
+    if asked.compare
+        || !found.is_empty()
         || files.len() > MOST_WITH_SLIPS
         || asked.name.iter().any(|word| word.contains('/'))
     {

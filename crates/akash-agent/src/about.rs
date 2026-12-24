@@ -304,7 +304,16 @@ fn uses(request: &str, beside: Option<&Beside>) -> Option<Question> {
         "where do we call",
         "calls to",
     ];
-    const AFTER: &[&str] = &["used", "called", "referenced", "imported", "needed"];
+    const AFTER: &[&str] = &[
+        "used",
+        "called",
+        "referenced",
+        "imported",
+        "needed",
+        "defined",
+        "declared",
+        "implemented",
+    ];
     let request = request.trim().trim_end_matches(['?', '.', '!', ' ']);
     let lower = request.to_lowercase();
     let (at, phrase) = BEFORE

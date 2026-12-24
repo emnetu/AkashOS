@@ -165,6 +165,13 @@ fn project_search_keeps_literal_text_and_project_scope() {
     )
     .unwrap();
     for (query, project, text) in [
+        ("Where is BranchPoint defined?", "harbor", "BranchPoint"),
+        (
+            "Where is nextDock declared in Paper Boats?",
+            "paper boats",
+            "nextDock",
+        ),
+        ("What does BalanceRows.ts do?", "harbor", "BalanceRows.ts"),
         ("Search files for \"Edge Weight\"", "harbor", "Edge Weight"),
         ("Which files contain GlowTint?", "harbor", "GlowTint"),
         (
@@ -205,6 +212,68 @@ fn project_search_keeps_literal_text_and_project_scope() {
             "{query}"
         );
     }
+}
+
+#[test]
+fn a_file_comparison_needs_one_actual_path_and_the_right_project() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    for (query, project, path) in [
+        ("What did I change in src/lib.rs?", "harbor", "src/lib.rs"),
+        (
+            "Show the diff for notes/index.md in akash-notes",
+            "akash-notes",
+            "notes/index.md",
+        ),
+        (
+            "What changed in tests/checkout.rs?",
+            "harbor",
+            "tests/checkout.rs",
+        ),
+    ] {
+        let offers = routes(&agent, here("harbor"), query, &files).offers;
+        assert_eq!(
+            offers.first().map(|o| &o.deed),
+            Some(&Deed::Compare {
+                project: ProjectId(project.into()),
+                path: Some(path.into())
+            }),
+            "{query}"
+        );
+    }
+    for query in [
+        "What changed in missing.rs?",
+        "What changed in src/lib.rs yesterday?",
+        "Who changed src/lib.rs?",
+        "Compare src/lib.rs and src/main.rs",
+        "Show diff for src/lib.rs in akash-notes",
+        "Show diff for readem.md",
+    ] {
+        let offers = routes(&agent, here("harbor"), query, &files).offers;
+        assert!(
+            !offers
+                .iter()
+                .any(|offer| matches!(offer.deed, Deed::Compare { .. })),
+            "{query}"
+        );
+    }
+    let scope = |project: &ProjectId| {
+        let path = match project.0.as_str() {
+            "harbor" => "src/ledger.rs",
+            "paper boats" => "src/reconcile.rs",
+            _ => return None,
+        };
+        Some(vec![path.into()].into())
+    };
+    let ask = |query| routes(&agent, here(""), query, &scope).offers;
+    let only = ask("How does ledger.rs reconcile?");
+    assert!(
+        matches!(&only.first().unwrap().deed, Deed::Find {project: Some(id), ..} if id.0 == "harbor")
+    );
+    assert!(ask("How does ledger.rs call reconcile.rs?").is_empty());
 }
 
 #[test]
