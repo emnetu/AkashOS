@@ -166,7 +166,13 @@ impl Answer {
         }
         let mut asked = words::read(&self.request).into_iter();
         let counts = clause.asks(Asks::HowMany) && asked.any(|w| w.stem == "word");
-        if counts || clause.asks(Asks::HowLong) || clause.asks(Asks::HowBig) {
+        // "What size are Dad's gloves" is not about how long the note is that mentions them.
+        let measures = clause.asks(Asks::HowLong) || clause.asks(Asks::HowBig);
+        let itself = clause.kinds().next().is_some()
+            || clause
+                .topics()
+                .all(|p| self.world.heads(group.items[0], &p.echoes));
+        if counts || measures && itself {
             let words = note.text.split_whitespace();
             let words = words.filter(|w| w.contains(char::is_alphanumeric)).count();
             return Said::new(count(words, "word"), from);
