@@ -574,9 +574,9 @@ pub fn check_plan_about(plan: &ViewPlan, items: &[&Item]) -> Result<(), Vec<Faul
 }
 
 /// Things that one sentence can be about.
-const MAX_ABOUT: usize = 4;
+pub const MAX_ABOUT: usize = 4;
 /// More than fit into the longest room.
-const MAX_SENTENCES: usize = 24;
+pub const MAX_SENTENCES: usize = 24;
 
 /// Checks what a model says about `known` things, before anyone sees it. It says nothing
 /// about whether it is true.

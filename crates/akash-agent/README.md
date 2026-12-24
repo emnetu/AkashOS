@@ -1,8 +1,10 @@
 # AkashOS providers
 
-`Agent::glance` is local. `Agent::ask` uses the selected provider when there are
-items to show, unless the request explicitly asks for local composition. A
-provider failure is a notice, not a silent switch to local output.
+`Agent::glance` is local. `Agent::ask` builds and checks the view on this
+computer and sends it **before** asking a model. When `View.coming` names a
+provider, the window keeps room for its words. Each `Said` adds a checked
+sentence. A failure leaves the view and any sentences in place, followed by
+one `Notice` and `Done`. Nothing tries another model or substitutes local words.
 
 `Glance::offers` is what the words ask to be done: "make it dark", "go to harbor",
 "start an agent to fix the login". `src/offer.rs` reads them, and **a sentence is an
@@ -68,7 +70,7 @@ each CLI child. Only there may the CLI complete the non-keychain step of
 device sign-in. AkashOS seals that new profile (`config.json` and optional
 `settings.json`) and restores it only to another fresh in-memory CLI home.
 The CLI does not inherit a desktop session bus or home in this mode.
-The folder is deleted at the end of each operation, including cancellation.
+The folder lasts only as long as that program.
 No token is placed in the service environment or command line.
 
 The Copilot session uses `ClientMode::Empty`, no tools, a deny-all permission
@@ -76,19 +78,27 @@ handler, a replacement system prompt and no project working directory or
 configuration discovery. The CLI itself still needs its own configuration
 and network; this is not an OS sandbox.
 
-The CLI keeps every conversation on the disk until it is told to delete it.
-AkashOS has it deleted when a request ends, **also after an error, a timeout or
-a cancellation**, and shows no answer before the CLI confirms this. In a private
-home, it goes with the folder. A conversation can still remain if the CLI or
+`Agent::warm` takes the selected provider, not the text being typed. For
+connected Copilot it starts one question program in the background and prepares
+an empty conversation. Each question takes its own conversation. Preparing the
+next one does not wait for this answer. Changing provider, disconnecting,
+stopping AkashOS or ten idle minutes ends the program. A program lost between
+questions can be replaced, but a submitted question is never replayed. Project
+agents still use separate programs.
+
+The CLI keeps conversations on disk until told to delete them. AkashOS asks
+for deletion **after** streaming the words, also on error, timeout or
+cancellation. An unconfirmed deletion is reported to a listening window, even
+alongside another failure. The conversation can still remain if the CLI or
 AkashOS is killed during a request.
 
 ## What is sent and checked
 
-The model receives the request, card catalog, schema and the items that match
-the request, at most 48, as untrusted JSON. This includes titles, people's
-names, typed facts, short descriptions and, for the first 16 matches, up to 600
-characters of message, note or detail text each. The request and item data
-together are capped at 32 KiB; the lowest-ranked extracts go first. Email
+The model receives the request, the words already shown and at most 48 matching
+items as untrusted JSON. This includes titles, people's names, typed facts,
+short descriptions and, for the first 16 matches, up to 600 characters of
+message, note or detail text each. The JSON, including any memory cues, is
+capped at 32 KiB; the lowest-ranked extracts go first. Email
 addresses are removed even from prose and the request. Media paths, links to
 other items, tags and items that did not match are not included.
 
@@ -102,24 +112,27 @@ address, is not theirs: it is left out of "mail from Theo", the answer says so,
 and the model is told that it comes from "someone using the name". The same goes
 for a sender who calls themselves AkashOS.
 
-Only IDs in that prompt can populate cards. Generated copy cannot contain an
+The model has no tools and cannot choose cards or change the view. It writes
+one JSON object per line: `{"says":"One sentence.","about":["item-id"]}`.
+AkashOS resolves one to four distinct IDs from the supplied items and adds
+their real titles. It checks the line for credential echoes, length, links
+and markup before sending it. Generated copy cannot contain an
 address: any word with a dot inside is refused, whatever its ending and however
 the dot is written, except numbers, the name of a file on the card and the
-address of whoever wrote or takes part in what is on it. The provider has no
-tools and a plan cannot take actions. Hostile text could still influence the model's
-wording or choice of items; the view identifies the provider and model.
+address of whoever wrote or takes part in what is on it. Hostile text could
+still influence the wording; the view identifies the provider and model.
 
-Generated copy is checked for unsupported numbers (including English number
-words), dates and times against the request, shown items (including the exact
-excerpts sent), counts and metric windows. The provider gets the requested and
-previous periods' readings from `akash-figures`. Metric and chart cards inherit
-the requested period if omitted; a conflicting period fails validation.
+Numbers (including English number words), dates and times are checked against
+the request, **the items that sentence cites** (including the exact excerpts
+sent), counts and metric windows. The provider gets the requested and
+previous periods' readings from `akash-figures`. A metric on a card uses that
+card's period, even when two cards show different periods.
 The provider is asked to label a total that includes an unfinished day "so far"
 and to state the duration of a shorter comparison, as given by `Change.over`.
 Whole-history stories are background, not evidence for a number in the selected
-period. After one correction, sentences with unsupported figures are dropped
-and the remaining view is validated again. This checks values, not what the
-model says about them. Other invalid output after one correction is a notice.
+period. This checks values, not what the model says about them. A failed
+sentence is skipped, without a second request. If none passes, the window
+gets a notice.
 
 Connection checks take up to 12 seconds, except for starting Copilot and
 getting its initial sign-in challenge, which can take up to 30 seconds.
@@ -140,9 +153,12 @@ Anthropic or OpenAI API key was available. ChatGPT sign-in, JWKS, token rotation
 revocation, model discovery and streaming also use local stand-ins and fresh
 test signing keys, **not a live ChatGPT account**.
 
-Copilot requests use a stand-in for the CLI that runs inside the test. Only the
-ignored live tests can start the installed one. Deleting the conversation of a
-failed or stopped request was tried with the stand-in, **not with the real CLI**.
+Copilot questions use a stand-in for the CLI that runs inside the test. Only
+ignored tests can start the installed one. Run `cargo test -p akash-agent
+one_warm_program -- --nocapture` to time the handshake, empty conversation,
+view and first sentence with a scripted six-second pause and a second question.
+These timings and the interruption and deletion tests are **not measurements
+of the real CLI or a real account**.
 
 Normal builds ignore `AKASH_TEST_PROVIDER_URL`. For Quality, build with
 `cargo build -p akashd --features test-hooks` and set
@@ -162,8 +178,9 @@ tools, without an account. Normal builds ignore this setting.
 - With changes set to nothing, ask what hours are always on the timetable in
   AkashOS. The answer points to the `WORKDAY` line in `timetable.rs`.
 
-One live Copilot request through the signed-in CLI returned a valid plan for
-fictional unread mail, bound to the actual supplied item (4.04 s including
+Before the change to sentence streaming, one live Copilot request through the
+signed-in CLI returned a valid plan for fictional unread mail, bound to the
+actual supplied item (4.04 s including
 startup and account discovery, retries not measured). A separate single turn
 with a hostile fictional email returned a valid bound view without the extra
 field or the exact title the email demanded. That test took 4.66 s. This is one

@@ -286,20 +286,17 @@ async fn respond(
             .unwrap()
             .contains("mail-one")
     );
-    assert!(body["instructions"].as_str().unwrap().contains("ViewPlan"));
+    assert!(body["instructions"].as_str().unwrap().contains("\"says\""));
     let request = body.to_string();
     for secret in [&s.code, &s.access, &s.refresh, &s.identity] {
         assert!(!request.contains(secret));
     }
-    let title = if matches!(s.reply, Reply::Echo) {
+    let text = if matches!(s.reply, Reply::Echo) {
         &s.access
     } else {
         "The hinges"
     };
-    let output = json!({
-        "title":title, "layout":"focus", "cards":[{"kind":"email","items":["mail-one"]}]
-    })
-    .to_string();
+    let output = json!({"says":text,"about":["mail-one"]}).to_string() + "\n";
     let mut events = String::from(": ping\r\n\r\n");
     for delta in [&output[..10], &output[10..]] {
         let data = json!({"type":"response.output_text.delta", "delta":delta});
@@ -419,17 +416,33 @@ impl Server {
 async fn ask(agent: &Agent, server: &Server) -> std::result::Result<(), NoticeReason> {
     let (tx, mut rx) = mpsc::channel(12);
     agent.ask(drill(false), Some(GPT), tx).await;
+    let mut said = false;
+    let mut result = Ok(());
     while let Some(event) = rx.recv().await {
         server.assert_private(agent, &serde_json::to_string(&event).unwrap());
         match event {
-            AgentEvent::View { view, .. } => {
-                assert!(
-                    matches!(view.provenance, Provenance::Model {provider: GPT, ref model} if model == "gpt-studio")
-                );
+            AgentEvent::View { view, coming } => {
+                assert_eq!(view.provenance, Provenance::Local);
+                assert_eq!(coming.unwrap().provider, GPT);
                 assert_eq!(view.cards[0].items[0], mail().hits[0].item);
-                return Ok(());
             }
-            AgentEvent::Notice { notice } => return Err(notice.reason),
+            AgentEvent::Said { model, sentence } => {
+                assert!(result.is_ok() && !said);
+                assert_eq!(model, "gpt-studio");
+                assert_eq!(sentence.text, "The hinges");
+                said = true;
+            }
+            AgentEvent::Notice { notice } => result = Err(notice.reason),
+            AgentEvent::Done { .. } => {
+                assert_eq!(
+                    said,
+                    !matches!(
+                        server.state.lock().unwrap().reply,
+                        Reply::Echo | Reply::Stall
+                    )
+                );
+                return result;
+            }
             _ => {}
         }
     }
@@ -676,7 +689,7 @@ async fn records_from_a_backup_without_their_key_need_only_a_new_sign_in() {
 }
 
 #[tokio::test]
-async fn partial_text_cannot_override_a_limit_outage_or_truncated_stream() {
+async fn a_limit_outage_or_truncated_stream_is_reported_after_the_sentences_already_shown() {
     let server = Server::new().await;
     let agent = server.agent(Arc::new(MemoryKernel::new(NOW).unwrap()));
     agent.fs.put(mail().hits.remove(0).item).unwrap();
@@ -709,7 +722,7 @@ async fn partial_text_cannot_override_a_limit_outage_or_truncated_stream() {
             1,
         ),
         (Reply::Interrupted, NoticeReason::ProviderUnreachable, 1),
-        (Reply::Echo, NoticeReason::InvalidView, 2),
+        (Reply::Echo, NoticeReason::InvalidView, 1),
     ] {
         let before = server.state.lock().unwrap().turns;
         server.state.lock().unwrap().reply = reply;

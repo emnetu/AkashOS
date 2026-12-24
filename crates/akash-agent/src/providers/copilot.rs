@@ -37,10 +37,12 @@ use super::{
     vault::{Access, Identity, Profile, Record},
 };
 
+mod questions;
 #[cfg(test)]
 mod tests;
 mod work;
 
+pub(super) use questions::{Conversation, Questions};
 pub(super) use work::work;
 
 // For each step of ending a conversation.
@@ -86,6 +88,17 @@ fn fresh_home(kernel: &dyn Kernel) -> Call<Option<PrivateScratch>> {
             Ok(None)
         }
         Err(_) => Err(Problem::Scratch),
+    }
+}
+
+impl Identity {
+    fn home(&self, kernel: &dyn Kernel) -> Call<Option<PrivateScratch>> {
+        match &self.profile {
+            Some(profile) => profile.restore(kernel).map(Some),
+            // A desktop reference carried into a headless install cannot authorize it.
+            None if fresh_home(kernel)?.is_some() => Err(Problem::SignIn),
+            None => Ok(None),
+        }
     }
 }
 
@@ -145,6 +158,14 @@ enum Program {
 }
 
 impl Program {
+    fn ended(&mut self) -> bool {
+        match self {
+            Self::Installed(child) => !matches!(child.try_wait(), Ok(None)),
+            #[cfg(test)]
+            Self::StandIn(task) => task.try_join_next().is_some(),
+        }
+    }
+
     async fn kill(&mut self) -> Call<()> {
         match self {
             Self::Installed(child) => child.kill().await.map_err(|_| Problem::Cli),
@@ -157,8 +178,7 @@ impl Program {
     }
 }
 
-// Use the installed CLI over the SDK's stream transport. Each operation owns
-// its child, which ends with it.
+// A CLI on the SDK's stream transport. The child ends with its owner.
 struct Runtime {
     client: Client,
     program: Program,
@@ -238,21 +258,24 @@ impl Runtime {
 
     /// Ends the CLI and leaves nothing of the conversation on the disk, or says so.
     async fn end(self, id: &str) -> Call<()> {
-        let call = |method| {
-            let params = json!({"sessionId": id});
-            timeout(END_TIMEOUT, self.client.call(method, Some(params)))
-        };
-        // Delete it even if the CLI won't let go of it first.
-        let _ = call("session.detach").await;
-        let deleted = matches!(
-            call("session.delete").await,
-            Ok(Ok(reply)) if reply["success"] != false
-        );
+        let deleted = Self::delete(&self.client, id).await;
         match self.into_home().await? {
             // The conversation was in there too.
             Some(home) => home.close().map_err(|_| Problem::Scratch),
-            None if deleted => Ok(()),
-            None => Err(Problem::Undeleted),
+            None => deleted,
+        }
+    }
+
+    async fn delete(client: &Client, id: &str) -> Call<()> {
+        let call = |method| {
+            let params = json!({"sessionId": id});
+            timeout(END_TIMEOUT, client.call(method, Some(params)))
+        };
+        // Delete it even if the CLI won't let go of it first.
+        let _ = call("session.detach").await;
+        match call("session.delete").await {
+            Ok(Ok(reply)) if reply["success"] != false => Ok(()),
+            _ => Err(Problem::Undeleted),
         }
     }
 
@@ -417,12 +440,7 @@ where
     E: From<Problem> + Send + 'static,
     F: Future<Output = Result<T, E>> + Send,
 {
-    let home = match &account.profile {
-        Some(profile) => Some(profile.restore(kernel)?),
-        // A desktop reference carried into a headless install cannot authorize it.
-        None if fresh_home(kernel)?.is_some() => return Err(Problem::SignIn.into()),
-        None => None,
-    };
+    let home = account.home(kernel)?;
     let account = account.id.clone();
     let talk = |session: Arc<Session>| async move {
         select(&session, account).await?;
@@ -446,9 +464,7 @@ where
     F: Future<Output = Result<T, E>> + Send,
 {
     let turn = Turn {
-        id: uuid::Builder::from_random_bytes(random(kernel)?)
-            .into_uuid()
-            .to_string(),
+        id: session_id(kernel)?,
         config,
         run,
     };
@@ -461,6 +477,12 @@ where
         let _ = reply.send(result);
     });
     answer.await.map_err(|_| Problem::Cli)?
+}
+
+fn session_id(kernel: &dyn Kernel) -> Call<String> {
+    Ok(uuid::Builder::from_random_bytes(random(kernel)?)
+        .into_uuid()
+        .to_string())
 }
 
 // The CLI keeps a conversation on the disk until it is told to delete it.
@@ -552,21 +574,27 @@ async fn select(session: &Session, account: String) -> Call<()> {
 }
 
 fn failure(error: Error) -> Problem {
-    if let Some(data) = error.rpc_data() {
-        match (data["statusCode"].as_u64(), data["errorType"].as_str()) {
-            (Some(429), _) | (_, Some("rate_limit")) => return Problem::RateLimit,
-            (Some(408 | 504), _) => return Problem::Timeout,
-            (Some(500..=599), _) => return Problem::Outage,
-            (_, Some("network")) => return Problem::Offline,
-            (_, Some("authentication")) => return Problem::SignIn,
-            _ => {}
-        }
+    if let Some(problem) = error.rpc_data().and_then(report) {
+        return problem;
     }
     match error.kind() {
         ErrorKind::Session(SessionErrorKind::Timeout(_)) => Problem::Timeout,
-        ErrorKind::Io | ErrorKind::Protocol(_) => Problem::Offline,
+        ErrorKind::Io
+        | ErrorKind::Protocol(_)
+        | ErrorKind::Session(SessionErrorKind::EventLoopClosed) => Problem::Offline,
         ErrorKind::Rpc { code: 429 } => Problem::RateLimit,
         _ => Problem::Rejected,
+    }
+}
+
+fn report(data: &serde_json::Value) -> Option<Problem> {
+    match (data["statusCode"].as_u64(), data["errorType"].as_str()) {
+        (Some(429), _) | (_, Some("rate_limit")) => Some(Problem::RateLimit),
+        (Some(408 | 504), _) => Some(Problem::Timeout),
+        (Some(500..=599), _) => Some(Problem::Outage),
+        (_, Some("network")) => Some(Problem::Offline),
+        (_, Some("authentication")) => Some(Problem::SignIn),
+        _ => None,
     }
 }
 
