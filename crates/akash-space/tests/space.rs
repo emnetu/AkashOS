@@ -63,7 +63,7 @@ fn zooming_keeps_what_is_under_the_pointer() {
 
 #[test]
 fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
-    let stays = Size { w: 120.0, h: 40.0 };
+    let inside = Rect::new(120.0, 40.0, SCREEN.w - 300.0, SCREEN.h - 200.0);
     let things = [
         Rect::new(400.0, 300.0, 300.0, 200.0),
         Rect::new(900.0, 300.0, 300.0, 700.0),
@@ -84,10 +84,10 @@ fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
                 },
                 SCREEN,
             );
-            from.x <= SCREEN.w - stays.w + 1e-6
-                && to.x >= stays.w - 1e-6
-                && from.y <= SCREEN.h - stays.h + 1e-6
-                && to.y >= stays.h - 1e-6
+            from.x <= inside.right() + 1e-6
+                && to.x >= inside.x - 1e-6
+                && from.y <= inside.bottom() + 1e-6
+                && to.y >= inside.y - 1e-6
         };
         things.iter().any(part)
     };
@@ -98,7 +98,7 @@ fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
                 x: f64::from(across) * 120.0 + 30.0,
                 y: f64::from(down) * 75.0 + 30.0,
             };
-            let most = DAY.closest_about(pointer, things, SCREEN, stays);
+            let most = DAY.closest_about(pointer, things, SCREEN, inside);
             assert!(most >= DAY.zoom);
             let limits = 0.2..=most.min(8.0);
             let near = DAY.zoomed_about(pointer, 1e6, &limits, SCREEN);
@@ -113,7 +113,7 @@ fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
     }
     assert!(stopped > 40, "{stopped}");
     assert_eq!(
-        DAY.closest_about(Point::default(), [], SCREEN, stays),
+        DAY.closest_about(Point::default(), [], SCREEN, inside),
         DAY.zoom
     );
 }

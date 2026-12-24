@@ -100,29 +100,34 @@ impl Camera {
     }
 
     /// How far in a hand can zoom about the pointer while something is left to see: at least
-    /// one of `things` keeps `stays` pixels on the screen. What the pointer is on can be
-    /// gone into without end. It never asks for a step back.
+    /// one of `things` still reaches into `inside`, a part of the screen. What the pointer
+    /// is on can be gone into without end. It never asks for a step back.
     pub fn closest_about(
         self,
         pointer: Point,
         things: impl IntoIterator<Item = Rect>,
         screen: Size,
-        stays: Size,
+        inside: Rect,
     ) -> f64 {
         let held = self.to_world(pointer, screen);
-        let along = |at: f64, held: f64, start: f64, end: f64, screen: f64, stays: f64| {
+        let along = |at: f64, held: f64, (start, end): (f64, f64), (first, last): (f64, f64)| {
             if start > held {
-                (screen - stays - at) / (start - held)
+                (last - at) / (start - held)
             } else if end < held {
-                (at - stays) / (held - end)
+                (at - first) / (held - end)
             } else {
                 f64::INFINITY
             }
         };
+        let across = |rect: Rect| (rect.x, rect.right());
+        let down = |rect: Rect| (rect.y, rect.bottom());
         let closest = |thing: Rect| {
-            let (right, bottom) = (thing.right(), thing.bottom());
-            along(pointer.x, held.x, thing.x, right, screen.w, stays.w)
-                .min(along(pointer.y, held.y, thing.y, bottom, screen.h, stays.h))
+            along(pointer.x, held.x, across(thing), across(inside)).min(along(
+                pointer.y,
+                held.y,
+                down(thing),
+                down(inside),
+            ))
         };
         things.into_iter().map(closest).fold(self.zoom, f64::max)
     }

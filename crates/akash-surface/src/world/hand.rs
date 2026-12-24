@@ -17,8 +17,8 @@ const CLOSEST: f64 = 2.0;
 /// As much of a text or a picture stays on the screen when a hand moves away from it: a whole
 /// line of it, also from as close as one gets.
 const KEEPS: Size = Size { w: 120.0, h: 48.0 };
-/// When a hand goes closer, something to read still reaches this far into the window. At its
-/// very edge it wouldn't be found.
+/// When a hand goes closer, something to read still reaches this far into the window, or it
+/// is right beside the pointer. At the very edge it wouldn't be found.
 const REACHES: f64 = 0.25;
 const MOST_ASKED: u32 = 4000;
 const ANYWHERE: Rect = Rect {
@@ -101,11 +101,7 @@ impl Hand {
             world.far.reach(world, pointer);
         }
         let camera = view.camera();
-        let reaches = Size {
-            w: screen.w * REACHES,
-            h: screen.h * REACHES,
-        };
-        let most = camera.closest_about(pointer, self.sees(), screen, reaches);
+        let most = camera.closest_about(pointer, self.sees(), screen, inside(pointer, screen));
         let limits = FAR..=most.min(CLOSEST).max(camera.zoom);
         view.zoom_about(pointer, |camera| {
             camera.zoomed_about(pointer, factor, &limits, screen)
@@ -196,6 +192,18 @@ impl Hand {
     }
 }
 
+/// The part of the window where something that can be read is found.
+fn inside(pointer: Point, screen: Size) -> Rect {
+    let along = |at: f64, length: f64, keeps: f64| {
+        let first = (at - keeps).max(keeps).min(length * REACHES);
+        let last = (at + keeps).min(length - keeps);
+        (first, last.max(length * (1.0 - REACHES)))
+    };
+    let (left, right) = along(pointer.x, screen.w, KEEPS.w);
+    let (top, bottom) = along(pointer.y, screen.h, KEEPS.h);
+    Rect::new(left, top, right - left, bottom - top)
+}
+
 fn rect(of: &DomRect) -> Rect {
     Rect::new(of.x(), of.y(), of.width(), of.height())
 }
@@ -250,12 +258,22 @@ impl Look {
             self.found.extend(shared);
             return;
         }
-        let scrolls = element.scroll_height() > element.client_height() + 1;
-        let opening = shared
-            .filter(|_| scrolls && element.client_height() > 0)
-            .unwrap_or(opening);
+        let opening = shared.filter(|_| cuts_off(element)).unwrap_or(opening);
         self.through(opening, element);
     }
+}
+
+/// Whether some of what is in it can't be seen: the rest of a text that scrolls, or of a
+/// line that is too long.
+fn cuts_off(element: &Element) -> bool {
+    let (w, h) = (element.client_width(), element.client_height());
+    let is_more = element.scroll_width() > w + 1 || element.scroll_height() > h + 1;
+    let shows_all = || {
+        let style = window().get_computed_style(element).ok().flatten();
+        let overflow = style.and_then(|style| style.get_property_value("overflow").ok());
+        overflow.is_none_or(|overflow| overflow == "visible")
+    };
+    w > 0 && h > 0 && is_more && !shows_all()
 }
 
 /// A bracket on a line of its own is nothing to go by, and neither is what only a screen
