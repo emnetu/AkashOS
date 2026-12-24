@@ -9,6 +9,7 @@ use super::{
     find::{FILE, FIND},
     head::{Head, stay},
     lines::Lines,
+    pull::page::Page,
     spot::Refusal,
     start::Brief,
     state::{FIRST, File, State, Work},
@@ -61,6 +62,13 @@ pub fn Code(work: Work) -> impl IntoView {
             <Show when=move || work.reading.open.get()>
                 {work.thing().map(|thing| work.reading.draw(work.area.world, thing))}
             </Show>
+            <For
+                each=move || work.pulls.open.get().map(|open| open.number)
+                key=|number| *number
+                let:number
+            >
+                <Page work number />
+            </For>
             <super::page::Address work />
         </div>
     }

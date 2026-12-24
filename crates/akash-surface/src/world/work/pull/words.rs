@@ -21,6 +21,57 @@ pub fn when(ms: i64, clock: &Clock) -> String {
     }
 }
 
+/// What someone wrote at GitHub, without the notes a form leaves for its writer and without
+/// the marks of its headings.
+pub fn plain(text: &str) -> String {
+    let mut said = String::new();
+    let mut rest = text;
+    while let Some((before, note)) = rest.split_once("<!--") {
+        said.push_str(before);
+        rest = note.split_once("-->").map_or("", |(_, after)| after);
+    }
+    said.push_str(rest);
+    let mut plain = String::new();
+    for line in said.lines().map(str::trim_end) {
+        let bare = line.trim_start_matches('#');
+        let line = if bare.starts_with(' ') {
+            bare.trim_start()
+        } else {
+            line
+        };
+        // One empty line between two parts is enough.
+        if line.is_empty() && (plain.is_empty() || plain.ends_with("\n\n")) {
+            continue;
+        }
+        plain.push_str(line);
+        plain.push('\n');
+    }
+    plain.truncate(plain.trim_end().len());
+    plain
+}
+
+/// As much of a text as someone reads without having decided to. All of it, if there isn't
+/// much more.
+pub fn beginning(text: &str) -> &str {
+    const LINES: usize = 6;
+    const LETTERS: usize = 360;
+    let lines = text.match_indices('\n').nth(LINES).map(|(at, _)| at);
+    let letters = text.char_indices().nth(LETTERS).map(|(at, _)| at);
+    let is_little_more = lines.is_none() && text.chars().count() < LETTERS + LETTERS / 4;
+    let Some(end) = [lines, letters]
+        .into_iter()
+        .flatten()
+        .min()
+        .filter(|_| !is_little_more)
+    else {
+        return text;
+    };
+    let (begun, rest) = text.split_at(end);
+    let is_whole = rest.starts_with(char::is_whitespace);
+    let word = begun.rfind(char::is_whitespace).filter(|_| !is_whole);
+    begun[..word.unwrap_or(end)].trim_end()
+}
+
 /// How old all of this is.
 pub fn read_at(list: &PullRequests, clock: &Clock) -> String {
     match list.as_of_ms {
@@ -141,6 +192,16 @@ pub fn counts(file: &FileDiff) -> (usize, usize) {
     (count(DiffLineKind::Addition), count(DiffLineKind::Removal))
 }
 
+/// The same as short as it gets, "+118 −9". The size above says what the signs mean.
+pub fn signs(file: &FileDiff) -> String {
+    match counts(file) {
+        (0, 0) => String::new(),
+        (added, 0) => format!("+{added}"),
+        (0, removed) => format!("−{removed}"),
+        (added, removed) => format!("+{added} −{removed}"),
+    }
+}
+
 pub fn kind(file: &FileDiff) -> Option<&'static str> {
     match file.kind {
         DiffKind::Added => Some("New"),
@@ -244,6 +305,26 @@ mod tests {
         assert_eq!(said(Check::Failed, Some(false)), "Failed · not required");
         assert_eq!(said(Check::Failed, None), "Failed");
         assert_eq!(said(Check::Passed, Some(true)), "Passed");
+    }
+
+    #[test]
+    fn what_a_form_leaves_for_its_writer_is_not_part_of_the_text() {
+        let text = "## What\r\n\r\n<!-- Say it\nshortly -->\r\n\r\nThe boat turns.\r\n\r\n#31 did it\r\n<!-- open";
+        assert_eq!(plain(text), "What\n\nThe boat turns.\n\n#31 did it");
+        assert_eq!(plain("<!-- nothing -->\n"), "");
+    }
+
+    #[test]
+    fn a_long_text_begins_with_whole_words_and_a_short_one_is_whole() {
+        let words = |count: usize| vec!["wake"; count].join(" ");
+        assert_eq!(beginning(&words(72)), words(72));
+        assert_eq!(beginning(&words(80)), words(80));
+        assert_eq!(beginning(&words(100)), words(72));
+        let lines = |count: usize| vec!["wake"; count].join("\n");
+        assert_eq!(beginning(&lines(6)), lines(6));
+        assert_eq!(beginning(&lines(20)), lines(6));
+        // One word without an end is cut, and never in the middle of a letter.
+        assert_eq!(beginning(&"é".repeat(500)), "é".repeat(360));
     }
 
     #[test]

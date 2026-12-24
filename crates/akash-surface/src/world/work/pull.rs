@@ -9,6 +9,10 @@ use std::sync::Arc;
 use akash_proto::{ProjectRef, PullFiles, PullRequest, PullRequests, PullTurn, ReadPullFiles};
 use leptos::{prelude::*, task::spawn_local};
 
+mod by_file;
+mod facts;
+pub mod page;
+mod talk;
 pub mod words;
 
 use super::{service, state::Work};
@@ -48,12 +52,13 @@ pub struct Seen {
 }
 
 /// What one commit of a pull request changes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Changes {
     of: StoredValue<Seen>,
     pub files: RwSignal<Files>,
-    /// The file that shows. It is the same one when someone comes back.
+    /// The file someone reads, and how far they are in it. Whoever comes back finds both.
     pub at: RwSignal<usize>,
+    pub depth: StoredValue<Option<i32>>,
 }
 
 #[derive(Clone)]
@@ -168,6 +173,7 @@ impl Pulls {
                 if !is_wanted {
                     changes.files.dispose();
                     changes.at.dispose();
+                    changes.depth.dispose();
                 }
                 is_wanted
             });
@@ -181,6 +187,7 @@ impl Changes {
             of: StoredValue::new(of),
             files: RwSignal::new(Files::Unasked),
             at: RwSignal::new(0),
+            depth: StoredValue::new(None),
         }
     }
 }

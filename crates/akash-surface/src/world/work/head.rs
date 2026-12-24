@@ -73,7 +73,7 @@ pub fn Head(work: Work, file: File, current: Memo<bool>) -> impl IntoView {
 }
 
 /// The folder gives way where there is little room, and the name of the file stays.
-fn parts(path: &str) -> impl IntoView + use<> {
+pub fn parts(path: &str) -> impl IntoView + use<> {
     let name = path.rfind('/').map_or(0, |slash| slash + 1);
     let (folder, name) = path.split_at(name);
     view! { <code>{folder.to_owned()}</code> <code>{name.to_owned()}</code> }
