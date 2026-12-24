@@ -83,8 +83,9 @@ connected Copilot it starts one question program in the background and prepares
 an empty conversation. Each question takes its own conversation. Preparing the
 next one does not wait for this answer. Changing provider, disconnecting,
 stopping AkashOS or ten idle minutes ends the program. A program lost between
-questions can be replaced, but a submitted question is never replayed. Project
-agents still use separate programs.
+questions can be replaced, but a submitted question is never replayed. After
+a failed start, typing won't try again for 30 seconds. Asking a question still
+tries at once. Project agents use separate programs.
 
 The CLI keeps conversations on disk until told to delete them. AkashOS asks
 for deletion **after** streaming the words, also on error, timeout or

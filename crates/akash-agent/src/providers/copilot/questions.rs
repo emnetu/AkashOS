@@ -27,6 +27,7 @@ use crate::{
 };
 
 const IDLE: Duration = Duration::from_secs(10 * 60);
+const AFTER_FAILURE: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(in crate::providers) struct Questions(Mutex<Option<Warm>>);
@@ -62,14 +63,33 @@ impl Questions {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
     }
 
-    fn touch(&self, agent: &Agent) -> mpsc::Sender<Request> {
+    fn touch(&self, agent: &Agent) {
         let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(warm) = &*current
-            && !warm.next.is_closed()
+            && !warm.used.is_closed()
         {
             warm.used.send_replace(());
-            return warm.next.clone();
+        } else {
+            *current = Some(Warm::start(agent));
         }
+    }
+
+    pub async fn take(&self, agent: &Agent) -> Call<Conversation> {
+        let next = {
+            let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            match &*current {
+                Some(warm) if !warm.next.is_closed() => warm.next.clone(),
+                _ => current.insert(Warm::start(agent)).next.clone(),
+            }
+        };
+        let (give, take) = oneshot::channel();
+        next.send(give).await.map_err(|_| Problem::Disconnected)?;
+        take.await.map_err(|_| Problem::Disconnected)?
+    }
+}
+
+impl Warm {
+    fn start(agent: &Agent) -> Self {
         let (used, activity) = watch::channel(());
         let (next, requests) = mpsc::channel(1);
         let service = Service {
@@ -79,20 +99,7 @@ impl Questions {
             fs: agent.fs.clone(),
         };
         tokio::spawn(service.run());
-        *current = Some(Warm {
-            used,
-            next: next.clone(),
-        });
-        next
-    }
-
-    pub async fn take(&self, agent: &Agent) -> Call<Conversation> {
-        let (give, take) = oneshot::channel();
-        self.touch(agent)
-            .send(give)
-            .await
-            .map_err(|_| Problem::Disconnected)?;
-        take.await.map_err(|_| Problem::Disconnected)?
+        Self { used, next }
     }
 }
 
@@ -113,6 +120,11 @@ impl Service {
         self.requests.close();
         while let Some(waiting) = self.requests.recv().await {
             let _ = waiting.send(Err(result.err().unwrap_or(Problem::Disconnected)));
+        }
+        if result.is_err() {
+            // Keep only the typing channel open. A question sees the closed
+            // request channel and can start a new program immediately.
+            let _ = timeout(AFTER_FAILURE, stopped(&mut self.activity)).await;
         }
     }
 

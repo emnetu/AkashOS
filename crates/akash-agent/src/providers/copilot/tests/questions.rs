@@ -249,6 +249,40 @@ async fn a_partial_answer_keeps_both_the_interruption_and_an_unconfirmed_deletio
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_failed_start_holds_off_typing_for_thirty_seconds_but_never_a_question() {
+    for step in ["connect", READY] {
+        let cli = StandIn::new(&[(step, Refuse)]);
+        let agent = Arc::new(agent());
+        agent.warm(COPILOT);
+        cli.until(|s| s.ended).await;
+        for _ in 0..29 {
+            agent.warm(COPILOT);
+            sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(cli.state().all("connect").count(), 1);
+        sleep(Duration::from_secs(2)).await;
+        agent.warm(COPILOT);
+        cli.until(|s| s.ended && s.all("connect").count() == 2)
+            .await;
+        assert!(cli.state().kept.is_empty());
+
+        let recovered = StandIn::new(&[]);
+        let mut events = asking(&agent);
+        view(&mut events).await;
+        timeout(
+            Duration::from_secs(1),
+            sentence(&mut events, "Theo needs a decision."),
+        )
+        .await
+        .unwrap();
+        end(events, None).await;
+        drop(agent);
+        recovered.until(|s| s.ended).await;
+        assert!(recovered.state().kept.is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn activity_extends_the_ten_minutes_but_disconnected_typing_never_starts_a_program() {
     let cli = StandIn::new(&[]);
     let agent = agent();
