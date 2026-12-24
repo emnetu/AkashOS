@@ -26,7 +26,7 @@ use akash_live::Workspace;
 use akash_memory::Memories;
 use akash_run::Runs;
 use axum::{Router, serve::ListenerExt};
-use tokio::{net::TcpListener, sync::oneshot, time::sleep};
+use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 
 pub use surface::Surface;
 use window::Window;
@@ -58,6 +58,10 @@ impl Services {
 
 /// Opens the person's data and starts renewing the launcher's ticket on the Tokio runtime.
 pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
+    Ok(open(kernel, surface)?.0)
+}
+
+fn open(kernel: SharedKernel, surface: Surface) -> anyhow::Result<(Router, Arc<Agent>)> {
     // Writable files must never become same-origin scripts with terminal access.
     if !kernel.projects().is_empty() && matches!(surface, Surface::Folder) {
         anyhow::bail!("Live projects require a trusted, embedded surface.");
@@ -73,12 +77,12 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
         runs: runs::open(&kernel, &live, &live.checkpoints(), &agent)?,
         fs,
         kernel,
-        agent,
+        agent: agent.clone(),
         live,
         standings: world::Standings::new(),
         changing: Mutex::new(()),
     };
-    Ok(api::router(Arc::new(services), surface))
+    Ok((api::router(Arc::new(services), surface), agent))
 }
 
 /// A container has an address of its own, and the start script decides who reaches it.
@@ -92,7 +96,7 @@ pub async fn serve(
     surface: Surface,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
-    let app = app(kernel.clone(), surface)?;
+    let (app, agent) = open(kernel.clone(), surface)?;
     let listener = TcpListener::from_std(kernel.surface_listener()?)?;
     let address = listener.local_addr()?;
     if !may_listen_on(address.ip(), &kernel.info().vessel) {
@@ -107,14 +111,27 @@ pub async fn serve(
     let listener = listener.tap_io(|tcp| {
         let _ = tcp.set_nodelay(true);
     });
-    let (stopping, stopped) = oneshot::channel();
-    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
-        stop.await;
-        let _ = stopping.send(());
-    });
+    let (stop_accepting, stopping) = oneshot::channel();
+    let server = axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = stopping.await;
+        })
+        .into_future();
+    tokio::pin!(server);
     tokio::select! {
-        result = server => result?,
-        () = async { let _ = stopped.await; sleep(PATIENCE).await } => {}
+        result = &mut server => return Ok(result?),
+        () = stop => {}
+    }
+    // Deleting conversations takes priority over finishing a model's answer.
+    // Give it and the last HTTP responses a single deadline.
+    let _ = stop_accepting.send(());
+    let drain = async {
+        let ((), served) = tokio::join!(biased; agent.close_questions(), server);
+        served
+    };
+    match timeout(PATIENCE, drain).await {
+        Ok(result) => result?,
+        Err(_) => tracing::warn!("AkashOS stopped before all requests and cleanup finished"),
     }
     Ok(())
 }

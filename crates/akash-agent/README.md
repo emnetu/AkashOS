@@ -91,7 +91,9 @@ The CLI keeps conversations on disk until told to delete them. AkashOS asks
 for deletion **after** streaming the words, also on error, timeout or
 cancellation. An unconfirmed deletion is reported to a listening window, even
 alongside another failure. The conversation can still remain if the CLI or
-AkashOS is killed during a request.
+AkashOS is killed during a request. On an ordinary shutdown AkashOS stops
+generation and waits for deletion of both used and empty conversations within
+the same three seconds as the last HTTP responses.
 
 ## What is sent and checked
 
