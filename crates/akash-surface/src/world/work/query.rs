@@ -155,6 +155,34 @@ fn defined_in(asked: &str) -> Option<(&str, &str)> {
     Some((name, project))
 }
 
+/// A colon or an opening quote explicitly asks for text, even if the
+/// words inside would otherwise change a setting.
+pub fn literal_text(asked: &str) -> bool {
+    let asked = asked.trim_start();
+    asked
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("text:"))
+        || after(asked, "text").is_some_and(|rest| rest.starts_with('"'))
+}
+
+/// Leave unquoted text-size commands to Settings, including the setting
+/// name on its own. A longer phrase such as "size of the boat" stays literal.
+fn text_size(rest: &str) -> bool {
+    let lower = rest.to_ascii_lowercase();
+    let mut words = lower.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some("size" | "larger" | "bigger" | "smaller" | "tinier"), None, _) => true,
+        (Some("size"), Some(value), None) => {
+            let number = value
+                .strip_suffix("px")
+                .or_else(|| value.strip_suffix("pt"))
+                .unwrap_or(value);
+            !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
+
 /// `find`, `file`, `text` or `word`, and what follows.
 fn kind(asked: &str) -> (Option<&'static str>, &str) {
     for kind in ["file", "find", "text", "word"] {
@@ -162,6 +190,9 @@ fn kind(asked: &str) -> (Option<&'static str>, &str) {
             return (Some(kind), "");
         }
         if let Some(rest) = after(asked, kind) {
+            if kind == "text" && text_size(rest) {
+                return (None, asked);
+            }
             return (Some(kind), rest);
         }
         if let Some((head, rest)) = asked.split_once(':')
@@ -379,6 +410,39 @@ mod tests {
             lines,
             whole,
         })
+    }
+
+    #[test]
+    fn changing_text_size_is_not_a_file_search() {
+        for asked in [
+            "text size",
+            "text size 22",
+            "Text  SIZE  21",
+            "text size 16px",
+            "text bigger",
+        ] {
+            assert!(!asks_for_files(asked), "{asked}");
+            assert_eq!(read(asked), Query::Several, "{asked}");
+        }
+    }
+
+    #[test]
+    fn text_size_can_still_be_sought_literally() {
+        for asked in ["text: size 22", "TEXT:size 22", "text \"size 22\""] {
+            assert!(literal_text(asked), "{asked}");
+            assert!(asks_for_files(asked), "{asked}");
+            assert_eq!(read(asked), words("size 22", false, true, false));
+        }
+        for asked in [
+            "text: literal",
+            "text size of the boat",
+            "text size 22 in notes",
+            "file text size 22",
+            "find text size 22",
+            "Find where size is defined in Paper Boats",
+        ] {
+            assert!(asks_for_files(asked), "{asked}");
+        }
     }
 
     fn line(path: &str, line: u32, column: Option<u32>) -> Option<Printed> {
