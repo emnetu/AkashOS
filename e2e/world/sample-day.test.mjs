@@ -62,6 +62,11 @@ async function windowFor({ sample = true, places = [place], runs = [], width = 1
       await page.route("**/api/live/repository", route => route.fulfill({
         status: 404, json: { message: "This folder has no Git repository." },
       }));
+      // Only this window has a sample day. The ordinary service has no pull requests for it.
+      await page.route("**/api/live/pulls", route => route.fulfill({ json: {
+        project_id: project, version: 1, line: "", looking: false, places: { taken: 0 },
+        merges: [], mine: [], to_review: [], left_out: 0,
+      } }));
       await page.route("**/api/live/search", route => route.fulfill({
         json: { matches: [], cursor: null, partial: false },
       }));
@@ -173,29 +178,48 @@ test("Refresh filters the open field and late replies without losing the selecti
   await done(page);
 });
 
-test("The day refuses service starts, project questions, files and servers but keeps reviews and messages", async () => {
+test("The day explains unavailable service actions and keeps reviews and messages", async () => {
   const { page } = await windowFor();
+  const files = "The sample day has no project files.";
+  const versions = "Earlier versions aren’t available in the sample day.";
+  const connections = "Connections are off in the sample day.";
+  const provider = value => ({ setting: "provider", value });
   const blocked = [
-    start.deed,
-    { do: "ask_project", project, question: "How does it work?" },
-    { do: "open_file", project, path: "README.md" },
-    { do: "find", project, words: "branch" },
-    { do: "compare", project },
-    { do: "open_server", port: 4173 },
+    [start.deed, refused],
+    [{ do: "ask_project", project, question: "How does it work?" }, files],
+    [{ do: "open_file", project, path: "README.md" }, files],
+    [{ do: "find", project, words: "branch" }, files],
+    [{ do: "compare", project }, files],
+    [{ do: "open_server", port: 4173 }, "You can’t open a local server in the sample day."],
+    [{ do: "show_versions", project }, versions],
+    [{ do: "go_back", project, to: "then", scope: "files", seen: "now" }, versions],
+    [{ do: "keep_version", project }, versions],
+    [{ do: "connect", provider: "gpt" }, connections],
+    [{ do: "disconnect", provider: "gpt" }, connections],
+    [{ do: "show_settings", about: "provider" }, connections],
+    [{ do: "set", was: provider(null), to: provider("gpt") }, connections],
+    [{ do: "set", was: provider("gpt"), to: provider(null) }, connections],
   ];
   const review = offer("Review the result", { do: "review_run", run: "pear" });
   const message = offer("Tell the team", { do: "say_to_runs", to: { are: "everyone" }, text: "Thank you" });
+  const attempts = [];
+  await page.route(/\/api\/(providers\/|settings?$|live\/checkpoints)/, route => {
+    attempts.push(new URL(route.request().url()).pathname);
+    return route.abort();
+  });
   let offers;
   await page.route("**/api/glance", route => route.fulfill({
     json: { seq: route.request().postDataJSON().seq, offers, hits: [], suggestions: [], took_us: 0 },
   }));
   await page.keyboard.press("Control+k");
   const field = page.getByTestId("ask");
-  for (const [at, deed] of blocked.entries()) {
-    offers = [offer("Unavailable", deed)];
+  for (const [at, [deed, reason]] of blocked.entries()) {
+    offers = [offer("Unavailable", deed), offer("Unrelated message", { do: "show_item", id: "mail" })];
     await field.fill(`request number ${at}`);
+    await entries(page).filter({ hasText: reason }).waitFor();
+    assert.deepEqual(await entries(page).allTextContents(), [reason], deed.do);
     await page.keyboard.press("Enter");
-    await page.getByTestId("said").filter({ hasText: /sample day/ }).waitFor();
+    await page.getByTestId("said").filter({ hasText: reason }).waitFor();
     assert.equal(await field.inputValue(), `request number ${at}`);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+k");
@@ -204,6 +228,7 @@ test("The day refuses service starts, project questions, files and servers but k
   await field.fill("review and tell");
   await entries(page).filter({ hasText: message.label }).waitFor();
   assert.deepEqual((await entries(page).allTextContents()).slice(0, 2), [review.label, message.label]);
+  assert.deepEqual(attempts, []);
   await done(page);
 });
 

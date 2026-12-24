@@ -18,7 +18,7 @@
 //! comes a moment later and takes their place where both mean the same.
 
 use akash_proto::{
-    Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, SettingName, WhyNot,
+    Deed, Glance, GlanceRequest, ItemKind, MachineQuestion, Offer, Setting, SettingName, WhyNot,
 };
 use leptos::{prelude::*, task::spawn_local};
 use web_sys::AbortController;
@@ -184,12 +184,23 @@ impl Meant {
 
 fn in_sample_day(offers: &mut Vec<Offer>) {
     let unavailable = |offer: &Offer| match offer.deed {
-        Deed::PrepareRun { .. } | Deed::AskProject { .. } => {
-            Some("You can’t start an agent in the sample day.")
+        Deed::PrepareRun { .. } => Some("You can’t start an agent in the sample day."),
+        Deed::OpenFile { .. }
+        | Deed::Find { .. }
+        | Deed::Compare { .. }
+        | Deed::AskProject { .. } => Some("The sample day has no project files."),
+        Deed::ShowVersions { .. } | Deed::GoBack { .. } | Deed::KeepVersion { .. } => {
+            Some("Earlier versions aren’t available in the sample day.")
         }
-        Deed::OpenFile { .. } | Deed::Find { .. } | Deed::Compare { .. } => {
-            Some("Project files aren’t available in the sample day.")
+        Deed::Connect { .. }
+        | Deed::Disconnect { .. }
+        | Deed::ShowSettings {
+            about: Some(SettingName::Provider),
         }
+        | Deed::Set {
+            to: Setting::Provider(_),
+            ..
+        } => Some("Connections are off in the sample day."),
         Deed::OpenServer { .. } => Some("You can’t open a local server in the sample day."),
         _ => None,
     };
@@ -430,7 +441,7 @@ fn is_same(a: &Deed, b: &Deed) -> bool {
 mod tests {
     use akash_proto::{
         Email, Hit, Importance, Item, ItemBody, ItemId, Note, Person, PlaceId, ProjectId,
-        ProviderId, Setting,
+        ProviderId,
     };
 
     use super::*;
@@ -453,6 +464,55 @@ mod tests {
 
     fn labels(offers: &[Offer]) -> Vec<&str> {
         offers.iter().map(|offer| offer.label.as_str()).collect()
+    }
+
+    #[test]
+    fn the_sample_day_keeps_local_settings_history_and_reviews_in_order() {
+        let keeps = vec![
+            offer("Settings", Deed::ShowSettings { about: None }),
+            offer(
+                "Size",
+                Deed::ShowSettings {
+                    about: Some(SettingName::TextSize),
+                },
+            ),
+            offer(
+                "Wrap",
+                Deed::Set {
+                    was: Setting::WrapLines(false),
+                    to: Setting::WrapLines(true),
+                },
+            ),
+            offer("History", Deed::ShowHistory),
+            offer("Bin", Deed::ShowBin),
+            offer("Undo", Deed::Undo { change: None }),
+            offer(
+                "Pull requests",
+                Deed::ShowPulls {
+                    project: None,
+                    number: None,
+                },
+            ),
+        ];
+        let mut mixed = keeps.clone();
+        mixed.insert(
+            1,
+            offer(
+                "Change provider",
+                Deed::Set {
+                    was: Setting::Provider(Some(ProviderId::Gpt)),
+                    to: Setting::Provider(None),
+                },
+            ),
+        );
+        mixed.push(offer(
+            "Keep this version",
+            Deed::KeepVersion {
+                project: ProjectId("orchard".into()),
+            },
+        ));
+        in_sample_day(&mut mixed);
+        assert_eq!(mixed, keeps);
     }
 
     #[test]
