@@ -5,7 +5,7 @@ use leptos::{either::Either, html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{FocusOptions, HtmlElement};
 
-use super::{agents, areas, flag, focus, help, keys::Keys, state::World};
+use super::{agents, areas, flag, focus, help, keys::Keys, memory, state::World, system};
 
 /// What was just done, in one sentence, with the way back beside it.
 #[derive(Clone, Default, PartialEq)]
@@ -74,18 +74,14 @@ impl World {
         }
     }
 
-    /// Takes back what was said last, or else whatever was done last.
+    /// All keyboard paths check the order while the current receipt is still visible.
     pub fn undo(&self) {
+        if system::is_changing(*self) || memory::is_writing(*self) {
+            return self.say("Wait for the last change to finish.", None);
+        }
         let undo = self.said.get_untracked().and_then(|said| said.undo);
-        // After undoing a change the line can point to a History entry older
-        // than an agent's answer. Let Crew compare them while the line is intact.
-        if self.sample_day.get_untracked().is_some()
-            && matches!(
-                undo,
-                None | Some(Deed::Undo { .. } | Deed::ActOnItem { .. })
-            )
-            && agents::take_back(*self)
-        {
+        // A sample answer already verifies its own receipt and the History head.
+        if !matches!(undo, Some(Deed::UndoSampleAnswer { .. })) && agents::take_back(*self) {
             return;
         }
         self.said.set(None);
@@ -209,10 +205,6 @@ pub fn Told() -> impl IntoView {
             </button>
         }
     };
-    let undo = move |_| {
-        focus::go_on(world);
-        world.undo();
-    };
     let told = move |said: Said| {
         view! {
             <span data-wrong=said.wrong>{said.text}</span>
@@ -220,7 +212,13 @@ pub fn Told() -> impl IntoView {
             {said.before.map(|before| view! { <span class="w-before">{before}</span> })}
             {said
                 .undo
-                .map(|_| {
+                .map(|deed| {
+                    // The button belongs to this receipt, even if it is no longer the newest.
+                    let undo = move |_| {
+                        focus::go_on(world);
+                        world.said.set(None);
+                        world.run(deed.clone());
+                    };
                     view! {
                         <button class="w-offer" on:click=undo>
                             "Undo "

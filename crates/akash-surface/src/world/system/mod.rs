@@ -157,6 +157,11 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
     None
 }
 
+/// A key press cannot pick an older target while a write is still being confirmed.
+pub fn is_changing(world: World) -> bool {
+    Back::of(world).is_going() || connect::is_changing(world) || Saving::of(world).is_writing()
+}
+
 /// Whether there is anything here that this could be about. The service still offers other
 /// colours, and the new look has none.
 pub fn knows(deed: &Deed) -> bool {

@@ -5,7 +5,7 @@ use akash_proto::{Checkpoint, CheckpointId, Covers, Deed, RestoreScope};
 use leptos::{ev, prelude::*, task::spawn_local};
 
 use super::{
-    ahead,
+    ahead, back,
     changes::{self, Page},
     effect, past,
     versions::KEPT,
@@ -13,6 +13,7 @@ use super::{
 use crate::{
     canvas::cards::format::Clock,
     world::{
+        agents,
         keys::Keys,
         state::{Place, Thing},
     },
@@ -286,7 +287,7 @@ fn line(page: Page, place: Place, version: Checkpoint, clock: Clock) -> impl Int
     let is_at = Memo::new(move |_| at.with(|at| at.as_ref() == Some(&id)));
     let id = version.id.clone();
     let shown = version.clone();
-    let stays = how_long(page, &version, is_at);
+    let stays = how_long(page, place, &version, is_at);
     let gone = version.older_gone.then(|| {
         view! {
             <div role="row">
@@ -323,14 +324,28 @@ fn line(page: Page, place: Place, version: Checkpoint, clock: Clock) -> impl Int
 }
 
 /// The others go when room is needed, the oldest first.
-fn how_long(page: Page, version: &Checkpoint, is_at: Memo<bool>) -> impl IntoView + use<> {
-    let id = version.id.clone();
+fn how_long(
+    page: Page,
+    place: Place,
+    version: &Checkpoint,
+    is_at: Memo<bool>,
+) -> impl IntoView + use<> {
+    let (id, at_ms) = (version.id.clone(), version.at_ms);
     let stays = RwSignal::new(version.by_hand);
     let turn = move |_| {
         let (id, keep) = (id.clone(), !stays.get_untracked());
+        let same_day = page.versions.same_day();
+        let how = untrack(|| back::by_hand(&place.called(), &page.clock().get(), at_ms, keep));
         spawn_local(async move {
-            match page.versions.stay(&id, keep).await {
-                Ok(()) => _ = stays.try_set(keep),
+            let saved = page.versions.stay(&id, keep).await;
+            if !same_day() {
+                return;
+            }
+            match saved {
+                Ok(()) => {
+                    stays.try_set(keep);
+                    agents::undo_elsewhere(page.world, how);
+                }
                 Err(refused) => page.world.trouble(refused.message),
             }
         });

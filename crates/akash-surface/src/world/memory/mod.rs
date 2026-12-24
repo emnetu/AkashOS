@@ -19,6 +19,7 @@ use akash_space::Size;
 use leptos::{prelude::*, task::spawn_local};
 
 use super::{
+    agents,
     areas::{self, Words},
     state::{New, Thing, World},
     stream::{StreamEvent, StreamRequest},
@@ -94,6 +95,10 @@ struct Book {
     asked: StoredValue<bool>,
     saving: RwSignal<bool>,
     changes: RwSignal<u32>,
+}
+
+pub(super) fn is_writing(world: World) -> bool {
+    Book::of(world).saving.get_untracked()
 }
 
 impl Book {
@@ -212,6 +217,12 @@ impl Book {
         self.write(async move {
             let choice = MemoryConsent { enabled, automatic };
             let status: MemoryStatus = live::post("/api/memory/consent", &choice, None).await?;
+            let how = if enabled {
+                "Open your memories and press Pause memory."
+            } else {
+                "Open your memories and turn memory on again."
+            };
+            let ordered = agents::undo_elsewhere_first(self.world, how);
             let importing = self.pending.with_untracked(|at| {
                 matches!(
                     at,
@@ -226,7 +237,11 @@ impl Book {
             self.changed();
             self.world.say(status.message, None);
             if let Some(fact) = pending {
+                // This save has its own History entry, newer than the consent.
+                ordered.await;
                 self.save(fact).await?;
+            } else {
+                spawn_local(ordered);
             }
             Ok(())
         });
@@ -239,6 +254,7 @@ impl Book {
                 Forget::All => "All memories are gone for good.",
             };
             live::post::<()>("/api/memory/forget", &ConfirmForget { target, seen }, None).await?;
+            agents::undo_elsewhere(self.world, "Forgotten memories can't be brought back.");
             self.changed();
             self.world.say(message, None);
             Ok(())

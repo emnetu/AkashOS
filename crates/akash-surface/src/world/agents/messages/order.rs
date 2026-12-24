@@ -21,6 +21,11 @@ pub(super) enum Action {
 
 impl Action {
     fn undo_on_line(&self, shown: &Deed) -> bool {
+        // Closing a draft or a pull request gives the line its own way back,
+        // even if the last change on disk came from somewhere else.
+        if matches!(shown, Deed::OpenFile { .. } | Deed::ReopenPull { .. }) {
+            return true;
+        }
         match self {
             Self::Answer { .. } if matches!(shown, Deed::UndoSampleAnswer { .. }) => false,
             Self::Elsewhere { by, .. } => by.as_ref() == Some(shown),
@@ -171,21 +176,34 @@ impl Mail {
         });
     }
 
-    pub(in super::super) fn elsewhere(self, turn: Key, how: String, by: Option<Deed>) {
+    pub(in super::super) fn elsewhere(
+        self,
+        turn: Key,
+        how: String,
+        by: Option<Deed>,
+    ) -> impl Future<Output = ()> {
         // Stop Ctrl Z here immediately, including while History is still answering.
         self.remember(Last {
             turn,
             head: None,
             action: Action::Elsewhere { how, by },
         });
-        spawn_local(async move {
+        async move {
             let before = head().await;
             self.order.update_value(|all| {
                 if let Some(entry) = all.iter_mut().find(|entry| entry.turn == turn) {
                     entry.head = Some(before);
                 }
             });
-        });
+        }
+    }
+
+    /// While the order is unknown, never promise the key for an older change.
+    pub(in super::super) fn history_is_next(self, seq: u64) -> bool {
+        self.order.with_value(|all| {
+            all.last()
+                .is_none_or(|last| matches!(last.head, Some(Ok(before)) if seq > before))
+        })
     }
 
     pub(in super::super) fn applied(self, run: &Run, turn: Key, head: Option<Result<u64, String>>) {
@@ -445,6 +463,8 @@ mod tests {
             action: save.clone(),
             head: Some(Ok(6)),
         });
+        assert!(!mail.history_is_next(6));
+        assert!(mail.history_is_next(8));
         // An older result can arrive after the save.
         let mut run = sample::kite();
         run.state = RunState::Applied;
@@ -485,6 +505,30 @@ mod tests {
             by: None,
         };
         assert!(!saved.undo_on_line(&by));
+        assert!(saved.undo_on_line(&Deed::OpenFile {
+            project: akash_proto::ProjectId("harbour".into()),
+            path: "berths.txt".into(),
+            line: None,
+        }));
+    }
+
+    #[test]
+    fn an_unconfirmed_order_never_promises_the_older_history_change() {
+        let owner = Owner::new();
+        owner.set();
+        let mail = Mail::new();
+        assert!(mail.history_is_next(7));
+        for head in [None, Some(Err("Unavailable".into()))] {
+            mail.remember(Last {
+                turn: 1,
+                action: Action::Elsewhere {
+                    how: "Open Settings.".into(),
+                    by: None,
+                },
+                head,
+            });
+            assert!(!mail.history_is_next(7));
+        }
     }
 
     #[test]

@@ -178,6 +178,27 @@ fn keeping_says_when_there_was_nothing_new_to_keep() {
 }
 
 #[test]
+fn the_key_names_the_version_and_the_button_that_undo_it() {
+    assert_eq!(
+        way_back("harbour", &CLOCK, MORNING),
+        "Open the earlier versions of harbour and press Put harbour back to 09:00."
+    );
+    assert_eq!(
+        way_back("harbour", &CLOCK, 0),
+        "Open the earlier versions of harbour to choose a version."
+    );
+    let how = |keep| by_hand("harbour", &CLOCK, MORNING - DAY, keep);
+    assert_eq!(
+        how(true),
+        "Open the earlier versions of harbour and let the one from yesterday at 09:00 go."
+    );
+    assert_eq!(
+        how(false),
+        "Open the earlier versions of harbour and keep the one from yesterday at 09:00."
+    );
+}
+
+#[test]
 fn a_refused_going_back_can_be_tried_again_unless_the_version_is_gone() {
     let refused = |status| Refused {
         status: Some(status),
