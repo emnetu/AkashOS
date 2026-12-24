@@ -7,6 +7,7 @@ use akash_proto::RunId;
 
 use super::{
     clock::Clock,
+    pulls::{self, Written},
     told::{self, Added, Agent, Because, Kind, Message, Picture, Stands, Step, Told},
     when::Time,
 };
@@ -17,6 +18,7 @@ const YOU: &str = "you";
 pub struct Story {
     pub told: Told,
     pub added: Added,
+    pub pulls: Written,
     pub clock: Clock,
 }
 
@@ -40,6 +42,7 @@ impl Story {
         Self {
             told: told::told(&clock),
             added: told::added(&clock),
+            pulls: pulls::written(&clock),
             clock,
         }
     }

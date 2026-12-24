@@ -13,11 +13,12 @@ use crate::{Drawn, Error, Result, news, office::GONE, wall};
 const NOT_THERE: Error = Error::Missing("This picture isn't there any more.");
 /// The day has no files, so nothing of these can be done with it.
 const NO_START: &str = "This is the sample day. No real agent can start here.";
-const NO_FILES: Error = Error::Invalid(
-    "This is the sample day. There are no files behind it that could be compared or changed.",
-);
+const NO_FILES: Error = Error::Invalid(Day::NO_FILES);
 
 impl Day {
+    /// The answer to everything that needs a project's files.
+    pub const NO_FILES: &str = "This is the sample day. There are no files behind it.";
+
     pub fn since(&self, after: u64) -> RunUpdates {
         self.0.now().scene.since(after)
     }

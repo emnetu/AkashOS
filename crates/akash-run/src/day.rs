@@ -10,6 +10,7 @@ mod events;
 mod hands;
 mod pictures;
 mod player;
+mod pulls;
 mod scene;
 mod stands;
 mod story;

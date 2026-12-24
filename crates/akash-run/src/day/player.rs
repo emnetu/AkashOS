@@ -257,6 +257,9 @@ impl Now {
     fn doer(&self, event: &Event) -> Option<RunId> {
         let who = match &event.what {
             What::Hears { from, .. } => from.as_ref()?,
+            What::Pull { number, change } if self.scene.pulls.is_from_outside(*number, change) => {
+                return None;
+            }
             _ => &event.who,
         };
         let mut agent = self.story.agent(&who.0);
@@ -268,11 +271,14 @@ impl Now {
 
     /// What only the files had for it doesn't come any more.
     pub fn nothing_else(&mut self, who: &RunId) {
+        let pulls = &self.scene.pulls;
         let stays = |event: &Event| {
-            let told = matches!(
-                event.what,
-                What::Hears { .. } | What::Reads { .. } | What::Answers { .. } | What::Listens
-            );
+            let told = match &event.what {
+                What::Hears { .. } | What::Reads { .. } => true,
+                What::Answers { .. } | What::Listens => true,
+                What::Pull { number, change } => pulls.is_from_outside(*number, change),
+                _ => false,
+            };
             told || event.who != *who
         };
         self.coming.retain(stays);
