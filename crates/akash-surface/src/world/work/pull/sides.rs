@@ -107,9 +107,7 @@ impl Pulls {
             Some(format!("max({})", all.join(", ")))
         })
     }
-}
 
-impl Pulls {
     /// Asks for the pictures of every row, so what someone chooses next is there at once.
     pub fn see_ahead(&self) {
         let pulls = *self;
@@ -230,7 +228,7 @@ fn Shown(work: Work, shot: PullShot, is: &'static str) -> impl IntoView {
         <figure>
             <div class="w-work-shot" style=("--own", own)>
                 <img src=source alt=alt decoding="sync" draggable="false" />
-                <Show when=is_lost.clone()>
+                <Show when=is_lost>
                     <p>"This picture isn't there any more."</p>
                 </Show>
             </div>

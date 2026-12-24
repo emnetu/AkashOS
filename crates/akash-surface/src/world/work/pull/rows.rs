@@ -51,7 +51,7 @@ impl Did {
         let Some(pull) = find(list, self.number) else {
             return true;
         };
-        let Done::SentBack | Done::Answered = self.what else {
+        let (Done::SentBack | Done::Answered) = self.what else {
             return list.as_of_ms.is_none_or(|ms| ms <= self.at_ms);
         };
         // With its next commit it is open to a decision again, and also when it comes back
