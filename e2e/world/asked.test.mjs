@@ -24,11 +24,12 @@ async function overview(options) {
   return page;
 }
 
-/// From now on, notes after every frame where the words can be read.
+/// From now on, notes after every frame where the words can be read, but for older answers.
 function watch(page, words) {
   return page.evaluate(words => {
     const plain = text => text.replace(/\s+/g, " ").trim();
     const frames = (window.frames_seen = []);
+    const older = new Set(document.querySelectorAll("[data-asked]"));
     const { port1, port2 } = new MessageChannel();
     const next = () => requestAnimationFrame(() => port2.postMessage(0));
     const line = (kind, one) => {
@@ -51,7 +52,7 @@ function watch(page, words) {
       }
       for (const [kind, name] of [["line", ".w-ask-sent"], ["answer", "[data-asked]"]]) {
         for (const one of document.querySelectorAll(name)) {
-          if (plain(one.textContent) === words && readable(one)) seen.push(line(kind, one));
+          if (!older.has(one) && plain(one.textContent) === words && readable(one)) seen.push(line(kind, one));
         }
       }
       frames.push({ at: performance.now(), seen });

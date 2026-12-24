@@ -14,11 +14,15 @@ use super::{
 
 /// From here a letter is twice as large as it is read.
 const CLOSEST: f64 = 2.0;
-/// As much of something stays on the screen when the view moves away from it.
-const STAYS: Size = Size { w: 120.0, h: 72.0 };
-/// The same of a text or a picture, when someone goes closer to where nothing is.
+/// As much of a text or a picture stays on the screen, wherever a hand goes.
 const READS: Size = Size { w: 120.0, h: 24.0 };
 const MOST_ASKED: u32 = 4000;
+const ANYWHERE: Rect = Rect {
+    x: -1e7,
+    y: -1e7,
+    w: 2e7,
+    h: 2e7,
+};
 /// What draws something without any text in it.
 const PICTURES: [&str; 8] = [
     "IMG", "svg", "CANVAS", "VIDEO", "IFRAME", "INPUT", "TEXTAREA", "SELECT",
@@ -31,7 +35,7 @@ pub struct Hand {
     seen: StoredValue<Option<Seen>, LocalStorage>,
 }
 
-/// What there was to see when the view was last drawn, in the world.
+/// Everything that said something when the view was last drawn, in the world.
 struct Seen {
     rests: u32,
     drawn: Camera,
@@ -50,14 +54,13 @@ impl Hand {
 
     /// The hand has gone this far, and what it moves with it.
     pub fn moves(self, dx: f64, dy: f64) {
-        let Self { world, seen, .. } = self;
-        seen.set_value(None);
+        let Self { world, .. } = self;
         world.asking.sent.arrive();
-        let (screen, there) = (world.view.screen(), world.there_is());
+        let (screen, there) = (world.view.screen(), self.sees());
         let along = |camera: Camera| {
             camera
                 .dragged(dx, dy)
-                .with_one_in_sight(there, screen, STAYS)
+                .with_one_in_sight(there, screen, READS)
         };
         world.view.nudge(along);
         if !self.is_near() {
@@ -127,8 +130,8 @@ impl Hand {
         self.world.view.drawn.get_untracked().zoom > NEAR
     }
 
-    /// Everything on the screen that says something. This asks the page, once for as long as
-    /// a hand keeps going.
+    /// Everything that says something, also what is just beside the screen. This asks the
+    /// page, once for as long as a hand keeps going.
     fn sees(self) -> Vec<Rect> {
         let Self { world, .. } = self;
         let rests = world.view.rests.get_untracked();
@@ -168,7 +171,7 @@ impl Hand {
             left: MOST_ASKED,
             found: Vec::new(),
         };
-        look.through(bounds, &scene);
+        look.through(ANYWHERE, &scene);
         let shown = self.world.view.shown();
         let in_world = |on_screen: Rect| {
             let corner = Point {

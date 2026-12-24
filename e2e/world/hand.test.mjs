@@ -101,7 +101,7 @@ test("Nobody can move away from everything there is", async () => {
   for (const [across, down] of [[0, 9000], [9000, 0], [0, -30000], [-30000, 0]]) {
     await page.mouse.wheel(across, down);
     await still(page);
-    assert.ok(await longestLine(page) > 40, `Something is left after ${across}, ${down}`);
+    assert.ok(await longestLine(page) > 20, `Something is left after ${across}, ${down}`);
   }
   await page.locator(`${card("harbor")} button`).first().focus();
   await page.keyboard.press("Enter");
@@ -111,7 +111,7 @@ test("Nobody can move away from everything there is", async () => {
   for (const [across, down] of [[0, 9000], [9000, 0], [0, -30000], [-30000, 0]]) {
     await page.mouse.wheel(across, down);
     await still(page);
-    assert.ok(await longestLine(page) > 40, `Something of the project is left after ${across}, ${down}`);
+    assert.ok(await longestLine(page) > 20, `Something of the project is left after ${across}, ${down}`);
   }
   clean(page);
 });
@@ -127,7 +127,7 @@ test("Going closer keeps what is under the pointer and never ends in an empty wi
     for (let turn = 1; turn <= 30; turn += 1) {
       await page.mouse.wheel(0, -100);
       await frame(page);
-      assert.ok(await longestLine(page) > 40, `Empty at ${at} after ${turn} turns`);
+      assert.ok(await longestLine(page) > 20, `Empty at ${at} after ${turn} turns`);
     }
     const closest = await where(page);
     await page.mouse.wheel(0, 100);

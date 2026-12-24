@@ -210,19 +210,14 @@
   transform-origin: 0 0;
 }
 
-.w-far,
-.w-near {
-  transition: opacity var(--w-turn) var(--w-ease);
-}
-
 .w[data-near] .w-far,
 .w:not([data-near]) .w-near {
   opacity: 0;
   pointer-events: none;
 }
 
-/* What has faded out is gone only when nothing moves, so the caret can already go where a
-   flight has just begun to lead. */
+/* What isn't seen any more is gone only when nothing moves, so the caret can already go
+   where a flight has just begun to lead. */
 .w[data-near]:not([data-moving]) .w-far,
 .w:not([data-near]):not([data-moving]) .w-near {
   visibility: hidden;
@@ -591,6 +586,3 @@
   color: var(--w-ink-2);
 }
 
-[data-calm="true"] :is(.w-far, .w-near) {
-  transition-duration: 1ms;
-}

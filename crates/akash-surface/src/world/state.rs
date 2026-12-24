@@ -860,9 +860,9 @@ impl World {
             .get_untracked()
             .place
             .or_else(|| focus::on_card(*self));
-        // Whoever asks for everything on the sheet itself wants to see all of it.
+        // Whoever asks for everything on the sheet itself wants to see it from the top.
         if !self.near.get_untracked() {
-            self.far.align();
+            self.far.begin();
         }
         self.travel_out(last);
         self.at.set(At {
