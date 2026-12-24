@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, ViewSpec,
+    Card, CardKind, Emphasis, Evidence, ItemKind, Layout, Provenance, ProviderId, ViewSpec, Words,
 };
 use leptos::prelude::*;
 
@@ -17,6 +17,7 @@ use super::{
     said::{Top, around, facts, invented, is_opened, maker, only, read, size, title},
     tasks,
     waiting::{Connect, is_alone},
+    words::Said,
 };
 use crate::{
     canvas::{
@@ -35,6 +36,7 @@ pub fn Frame(
     view: Arc<ViewSpec>,
     fresh: bool,
     #[prop(optional_no_strip)] missing: Option<ProviderId>,
+    words: RwSignal<Option<Words>>,
     children: Children,
 ) -> impl IntoView {
     let here = Here::expect();
@@ -90,6 +92,7 @@ pub fn Frame(
     };
     // A model may say more about what people wrote. What AkashOS keeps itself needs none.
     let better = view.evidence.is_none() && matches!(view.provenance, Provenance::Local);
+    let better = better && view.words.is_none();
     let connect = better.then(|| {
         let why = missing.map(|id| format!(" \u{b7} {} wasn't connected", name(id)));
         let provider = missing.unwrap_or(ProviderId::Copilot);
@@ -155,6 +158,7 @@ pub fn Frame(
                 {more}
                 {rest.map(|text| view! { <p class="w-answer-says">{still(text)}</p> })}
             </header>
+            <Said words />
             {proof}
             <footer class="w-answer-foot line">
                 {deletion} {next} <small class="tail">{made} {children()} {connect}</small>
