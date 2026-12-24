@@ -31,7 +31,7 @@ pub enum Stands {
     Idle,
     /// To the agent that started it.
     Reported,
-    Applied,
+    Done,
 }
 
 impl Stands {
@@ -41,7 +41,7 @@ impl Stands {
             Self::Works => Mark::Now,
             Self::Failed => Mark::Failed,
             Self::Stopped => Mark::Stopped,
-            Self::Answered | Self::Idle | Self::Reported | Self::Applied => Mark::Done,
+            Self::Answered | Self::Idle | Self::Reported | Self::Done => Mark::Done,
         }
     }
 
@@ -62,8 +62,8 @@ impl Stands {
             (Self::Idle, _) => "changed nothing",
             (Self::Reported, true) => "has reported to its agent",
             (Self::Reported, false) => "have reported to their agent",
-            (Self::Applied, true) => "is done",
-            (Self::Applied, false) => "are done",
+            (Self::Done, true) => "is done",
+            (Self::Done, false) => "are done",
         }
     }
 }
@@ -76,8 +76,8 @@ impl Worked {
             RunState::Ready if self.run.may_change == MayChange::Nothing => Stands::Answered,
             RunState::Ready => Stands::Idle,
             RunState::Working => Stands::Works,
-            RunState::Reported => Stands::Reported,
-            RunState::Applied => Stands::Applied,
+            RunState::Reported if self.run.under.is_some() => Stands::Reported,
+            RunState::Reported | RunState::Applied => Stands::Done,
             RunState::Stopped => Stands::Stopped,
             RunState::Failed => Stands::Failed,
         }
@@ -108,7 +108,7 @@ impl Worked {
             Stands::Asks | Stands::Changed | Stands::Failed | Stands::Works => true,
             Stands::Answered | Stands::Idle => !self.run.seen,
             Stands::Stopped => today.contains(&self.run.since_ms),
-            Stands::Reported | Stands::Applied => false,
+            Stands::Reported | Stands::Done => false,
         }
     }
 
@@ -123,7 +123,8 @@ impl Worked {
             Stands::Works => "At work".into(),
             Stands::Idle => "Changed nothing".into(),
             Stands::Reported => "Reported to its agent".into(),
-            Stands::Applied => "In your project".into(),
+            Stands::Done if self.run.state == RunState::Applied => "In your project".into(),
+            Stands::Done => "Done".into(),
         }
     }
 
