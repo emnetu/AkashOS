@@ -2,7 +2,7 @@
 //! back stands somewhere. After closing one that is "Undo" above the field, for as long as its
 //! place is held free.
 
-use akash_proto::{Deed, PullAction};
+use akash_proto::{Deed, ProjectId, PullAction};
 use leptos::{
     prelude::*,
     task::{spawn_local, tick},
@@ -14,10 +14,45 @@ use super::{
     rows::{Did, Done, Which},
 };
 use crate::world::{
+    agents,
     deeds::Said,
     focus,
     work::{service, state::Work},
 };
+
+/// What Ctrl Z can do now, and what to say once the shared line is gone.
+struct Undo {
+    on_line: Option<Deed>,
+    how: String,
+}
+
+impl Did {
+    fn undo(&self, project: Option<ProjectId>, name: &str) -> Option<Undo> {
+        let number = self.number;
+        let pull = format!("pull request {number} in {name}");
+        let back = self.back.as_ref().map(|back| &back.does);
+        let mut on_line = None;
+        let how = match self.what {
+            // Crew already recorded the message and knows whether it can be withdrawn.
+            Done::SentBack => return None,
+            Done::Closed if back == Some(&PullAction::Reopen) => {
+                on_line = project.map(|project| Deed::ReopenPull { project, number });
+                format!("For {pull}, choose “Open it again” if it’s still available.")
+            }
+            Done::Closed => format!("Closing {pull} can’t be undone here."),
+            Done::Reopened => format!("To close {pull} again, choose “Close {number}”."),
+            Done::Answered => format!("The answer on {pull} can’t be withdrawn."),
+            Done::Merged if back == Some(&PullAction::Revert) => {
+                format!("On {pull}, “Take it back” creates a second pull request.")
+            }
+            Done::Merged => format!("The merge of {pull} can’t be undone here."),
+            Done::TakenBack => {
+                format!("Taking back {pull} created a new pull request. Review it in {name}.")
+            }
+        };
+        Some(Undo { on_line, how })
+    }
+}
 
 impl Pulls {
     /// It can't be taken back any more.
@@ -38,8 +73,16 @@ impl Work {
         let was_at_it = is_at_the_buttons();
         let sample = world.sample_day.get_untracked().is_some();
         let context = if sample { " in the sample day" } else { "" };
+        let undo = did.undo(self.pull_project(), &self.place.name.get_untracked());
+        let on_line = undo.and_then(|Undo { on_line, how }| {
+            match &on_line {
+                Some(deed) => agents::undo_on_the_line(world, deed.clone(), how),
+                None => agents::undo_elsewhere(world, how),
+            }
+            on_line
+        });
         match did.what {
-            Done::Closed => world.say(format!("{number} is closed{context}."), self.undo(&did)),
+            Done::Closed => world.say(format!("{number} is closed{context}."), on_line),
             Done::Reopened => world.say(format!("{number} is open again{context}."), None),
             Done::Answered => {
                 self.is_published(number);
@@ -80,15 +123,6 @@ impl Work {
                 }
             });
         }
-    }
-
-    /// Only what nobody else has read yet has an undo. Everything else has a button that says
-    /// what it does.
-    fn undo(&self, did: &Did) -> Option<Deed> {
-        let back = did.back.as_ref()?;
-        let project = self.pull_project()?;
-        let number = did.number;
-        (back.does == PullAction::Reopen).then_some(Deed::ReopenPull { project, number })
     }
 
     /// "Undo" above the field.
@@ -162,4 +196,58 @@ fn is_at_the_buttons() -> bool {
             .flatten()
             .is_some()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use akash_proto::PullBack;
+
+    fn undo(what: Done, back: Option<PullAction>) -> Option<Undo> {
+        Did {
+            number: 31,
+            head: String::new(),
+            what,
+            at_ms: 0,
+            back: back.map(|does| PullBack {
+                seen: String::new(),
+                does,
+                says: String::new(),
+                until_ms: None,
+            }),
+        }
+        .undo(Some(ProjectId("boat".into())), "Boat")
+    }
+
+    #[test]
+    fn only_a_reversible_close_can_be_undone_on_the_line() {
+        let closed = undo(Done::Closed, Some(PullAction::Reopen)).unwrap();
+        assert_eq!(
+            closed.on_line,
+            Some(Deed::ReopenPull {
+                project: ProjectId("boat".into()),
+                number: 31,
+            })
+        );
+        assert!(closed.how.contains("Open it again"));
+        let merged = undo(Done::Merged, Some(PullAction::Revert)).unwrap();
+        assert!(merged.on_line.is_none());
+        assert!(merged.how.contains("Take it back"));
+    }
+
+    #[test]
+    fn decisions_without_a_way_back_stop_undo_and_crew_handles_private_mail() {
+        for what in [
+            Done::Closed,
+            Done::Reopened,
+            Done::Merged,
+            Done::TakenBack,
+            Done::Answered,
+        ] {
+            let undo = undo(what, None).unwrap();
+            assert!(undo.on_line.is_none());
+            assert!(undo.how.contains("31 in Boat"));
+        }
+        assert!(undo(Done::SentBack, None).is_none());
+    }
 }
