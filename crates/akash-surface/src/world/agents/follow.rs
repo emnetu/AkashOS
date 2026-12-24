@@ -15,8 +15,14 @@ use crate::{
     world::keys::{self, Keys},
 };
 
-fn status(run: &Run) -> &'static str {
+pub(super) fn latest<'a>(runs: impl Iterator<Item = &'a Run>) -> Option<&'a Run> {
+    runs.filter(|run| !reader::only_reads(run))
+        .max_by_key(|run| (run.since_ms.max(run.last.at_ms), run.started_ms))
+}
+
+pub(super) fn status(run: &Run) -> &'static str {
     match run.state {
+        RunState::Working if run.stuck.is_some() => "Stuck",
         RunState::Working => "Working",
         RunState::NeedsYou => "Needs you",
         RunState::Applied if run.last.kind == RunStepKind::Undone => "Partly undone",
@@ -657,6 +663,20 @@ mod tests {
             assert!(settled(&run));
             assert_eq!(review::action(&run), Some("See what it did"));
         }
+    }
+
+    #[test]
+    fn returning_after_an_undo_shows_it_even_when_another_agent_started_later() {
+        let mut one = sample::kite();
+        let mut two = one.clone();
+        two.started_ms += 100;
+        two.since_ms += 100;
+        two.state = RunState::Reported;
+        one.state = RunState::Ready;
+        one.last.kind = RunStepKind::Undone;
+        one.last.at_ms = two.since_ms + 1;
+        let latest = latest([&two, &one].into_iter()).unwrap();
+        assert_eq!(status(latest), "Undone");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 mod follow;
 mod lines;
+mod pictures;
 mod question;
 pub mod reader;
 mod review;
@@ -498,6 +499,58 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
             .filter(|run| !reader::only_reads(run) && crew.in_place(run, place))
             .map(|run| follow::card(crew, run))
             .collect()
+    })
+}
+
+/// Every run the window knows of.
+pub fn runs(world: World) -> ReadSignal<Vec<Run>> {
+    Crew::of(world).runs.read_only()
+}
+
+/// The alternatives that go first on the wall, in answer order.
+pub fn picture_choices(world: World, place: Place) -> Vec<(RunId, u32, akash_proto::Made)> {
+    let crew = Crew::of(world);
+    place.project.track();
+    crew.runs.with(|runs| {
+        let first = runs
+            .iter()
+            .filter(|run| crew.in_place(run, place))
+            .filter_map(|run| Some((&run.run_id, pictures::pictured(run)?)))
+            .max_by_key(|(_, q)| q.asked_ms);
+        let Some((id, q)) = first else {
+            return Vec::new();
+        };
+        q.choices
+            .iter()
+            .zip(0..)
+            .filter_map(|(choice, at)| Some((id.clone(), at, choice.picture.clone()?)))
+            .collect()
+    })
+}
+
+#[component]
+pub fn PictureAnswer(
+    run: RunId,
+    choice: u32,
+    #[prop(optional)] made: Option<akash_proto::MadeId>,
+) -> impl IntoView {
+    pictures::answer(Crew::of(World::expect()), run, choice, made)
+}
+
+/// One outcome, even when an earlier run changed after the newest one finished.
+pub fn last(world: World, place: Place) -> Option<String> {
+    let crew = Crew::of(world);
+    place.project.track();
+    place.name.track();
+    crew.runs.with(|runs| {
+        let here = runs.iter().filter(|run| crew.in_place(run, place));
+        let run = follow::latest(here)?;
+        let when = crew.clock().stamp(run.last.at_ms.max(run.since_ms));
+        Some(format!(
+            "{} · {} · {when}",
+            crew.label(run),
+            follow::status(run)
+        ))
     })
 }
 

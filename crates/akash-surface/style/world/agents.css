@@ -30,6 +30,48 @@
   overflow-wrap: normal;
 }
 
+.w .w-agents-picture-answer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+  height: max(42px, 2.8em);
+  gap: var(--w-2);
+  padding: 0 var(--w-3);
+  white-space: normal;
+  line-height: 1.22;
+  text-align: start;
+}
+
+.w-agents-picture-answer > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.w .w-agents-picture-answer.w-made-picked {
+  justify-content: start;
+  border-color: transparent;
+  background: none;
+  opacity: 1;
+  color: var(--quiet);
+  cursor: default;
+}
+
+.w .w-agents-picture-answer[data-picked] {
+  color: var(--ink);
+}
+
+.w-agents-picture-answer > svg {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  fill: none;
+  stroke: currentColor;
+}
+
 .w-agents-project-line > span {
   min-width: 0;
   overflow: hidden;
