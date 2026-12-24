@@ -171,7 +171,7 @@ impl Sample {
                         choices: vec![
                             choice(
                                 "adds a small file to its copy",
-                                "Then there is something to review, apply and undo.",
+                                "Then there is something to review, put in and undo.",
                                 vec![RunLines {
                                     path: "practice-run.md".into(),
                                     line: 1,
