@@ -129,6 +129,11 @@
   gap: var(--space-7);
 }
 
+/* What needs someone stands before it, and only when there is something. */
+.w-rail-end {
+  grid-column: 3;
+}
+
 .w-rail-end,
 .w-foot-end:last-child {
   justify-content: end;
@@ -210,9 +215,10 @@
   transform-origin: 0 0;
 }
 
+/* Without movement everything else fades. One of the two is always there in full. */
 .w-far,
 .w-near {
-  transition: opacity var(--w-turn) var(--w-ease);
+  transition: none !important;
 }
 
 .w[data-near] .w-far,
@@ -221,14 +227,16 @@
   pointer-events: none;
 }
 
-/* What has faded out is gone only when nothing moves, so the caret can already go where a
-   flight has just begun to lead. */
+/* What isn't seen any more is gone only when nothing moves, so the caret can already go
+   where a flight has just begun to lead. */
 .w[data-near]:not([data-moving]) .w-far,
 .w:not([data-near]):not([data-moving]) .w-near {
   visibility: hidden;
 }
 
-.w[data-moving] :is(.w-world, .w-far) {
+/* While they move, both stay as they were last drawn. For one frame `camera.rs` takes that back
+   when they have become much too large or too small. */
+.w[data-moving] :is(.w-world:not([data-anew]), .w-world:not([data-anew]) .w-far) {
   will-change: transform;
 }
 
@@ -478,8 +486,7 @@
 }
 
 .w-title {
-  flex: none;
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -590,6 +597,3 @@
   color: var(--w-ink-2);
 }
 
-[data-calm="true"] :is(.w-far, .w-near) {
-  transition-duration: 1ms;
-}

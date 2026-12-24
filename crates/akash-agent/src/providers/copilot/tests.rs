@@ -22,6 +22,7 @@ use crate::{
 };
 
 mod lab;
+mod questions;
 mod work;
 
 const ASKING: &str = "session.sendAndWait";
@@ -66,6 +67,8 @@ enum Act {
     /// The CLI asks whether it may do something else.
     Want(Value),
     Tell(&'static str, Value),
+    Pause(Duration),
+    Die,
     Hang,
 }
 
@@ -76,6 +79,7 @@ struct StandIn {
     script: HashMap<&'static str, Reply>,
     state: Arc<Mutex<State>>,
     called: Arc<Notify>,
+    die: Arc<Notify>,
 }
 
 #[derive(Clone, Default)]
@@ -84,7 +88,7 @@ struct State {
     /// What came with each of them.
     sent: Vec<Value>,
     kept: HashSet<String>,
-    writing: bool,
+    writing: HashSet<String>,
     ended: bool,
 }
 
@@ -117,15 +121,17 @@ impl Line {
         stream.write_all(frame.as_bytes()).await.unwrap();
     }
 
-    async fn event(&self, session: &Value, kind: &str, data: Value) {
+    async fn event(&self, session: &Value, kind: &str, data: Value) -> String {
+        let id = uuid::Uuid::from_u128(next()).to_string();
         let event = json!({
-            "id": uuid::Uuid::from_u128(next()).to_string(), "parentId": null,
+            "id": id, "parentId": null,
             "timestamp": "2026-01-01T00:00:00Z", "type": kind,
             "agentId": data["agentId"], "data": data
         });
         let params = json!({"sessionId": session, "event": event});
         self.send(json!({"jsonrpc": "2.0", "method": "session.event", "params": params}))
             .await;
+        id
     }
 }
 
@@ -135,9 +141,11 @@ impl StandIn {
             script: script.iter().cloned().collect(),
             state: Arc::default(),
             called: Arc::default(),
+            die: Arc::default(),
         };
         let program = stand_in.clone();
         PROGRAM.set(Some(Box::new(move |_| {
+            program.state.lock().unwrap().ended = false;
             let (ours, theirs) = tokio::io::duplex(1 << 20);
             let (reader, writer) = tokio::io::split(ours);
             let client = Client::from_streams(ClientMode::Empty, reader, writer, PathBuf::new());
@@ -168,12 +176,16 @@ impl StandIn {
         let (reader, writer) = tokio::io::split(stream);
         let mut stream = BufReader::new(reader);
         let line = Line(Arc::new(tokio::sync::Mutex::new(writer)));
-        let mut requests = JoinSet::new();
+        let mut requests = HashMap::<String, JoinSet<()>>::new();
         loop {
             let mut size = 0;
             loop {
                 let mut header = String::new();
-                if stream.read_line(&mut header).await.unwrap() == 0 {
+                let read = tokio::select! {
+                    () = self.die.notified() => return,
+                    read = stream.read_line(&mut header) => read.unwrap(),
+                };
+                if read == 0 {
                     return;
                 }
                 match header.trim().split_once(": ") {
@@ -201,19 +213,27 @@ impl StandIn {
                 Play(mut acts) => {
                     let session = message["params"]["sessionId"].clone();
                     let acts = acts.remove(0);
-                    requests.spawn(self.clone().play(acts, session, reply, line.clone()));
+                    requests
+                        .entry(session.as_str().unwrap().into())
+                        .or_default()
+                        .spawn(self.clone().play(acts, session, reply, line.clone()));
                     continue;
                 }
             }
-            if method == "session.abort" {
-                requests.abort_all();
+            if matches!(method, "session.abort" | "session.delete")
+                && let Some(mut tasks) =
+                    requests.remove(message["params"]["sessionId"].as_str().unwrap())
+            {
+                tasks.shutdown().await;
             }
             line.send(reply).await;
         }
     }
 
     async fn play(self, acts: Vec<Act>, session: Value, mut reply: Value, line: Line) {
-        let event = async |kind: &str, data| line.event(&session, kind, data).await;
+        let event = async |kind: &str, data| {
+            line.event(&session, kind, data).await;
+        };
         let answered = async |method: &'static str, request: String| {
             loop {
                 let called = self.called.notified();
@@ -260,11 +280,24 @@ impl StandIn {
                 }
                 Act::Want(request) => may(request).await,
                 Act::Tell(kind, data) => event(kind, data).await,
+                Act::Pause(wait) => sleep(wait).await,
+                Act::Die => {
+                    self.die.notify_one();
+                    return;
+                }
                 Act::Hang => std::future::pending().await,
             }
         }
-        self.state.lock().unwrap().writing = false;
-        reply["result"] = json!({"aborted": false, "messageId": "question"});
+        self.state
+            .lock()
+            .unwrap()
+            .writing
+            .remove(session.as_str().unwrap());
+        // The SDK delivers through this event before send_and_wait returns.
+        let idle = line.event(&session, "session.idle", json!({})).await;
+        reply["result"] = json!({
+            "aborted": false, "messageId": "question", "completionEventId": idle
+        });
         line.send(reply).await;
     }
 
@@ -278,9 +311,15 @@ impl StandIn {
         state.sent.push(params.clone());
         self.called.notify_waiters();
         match method {
-            "session.create" => drop(state.kept.insert(id.clone())),
-            ASKING => state.writing = matches!(scripted, Some(Silence | Play(_))),
-            "session.abort" => state.writing = false,
+            "session.create" => {
+                state.kept.insert(id.clone());
+            }
+            ASKING if matches!(scripted, Some(Silence | Play(_))) => {
+                state.writing.insert(id.clone());
+            }
+            "session.abort" => {
+                state.writing.remove(&id);
+            }
             _ => {}
         }
         if let Some(Play(acts)) = scripted {
@@ -295,13 +334,10 @@ impl StandIn {
                     "login": "stand-in", "supportsInference": true
                 }),
                 ASKING => {
-                    let plan = json!({
-                        "title": "Your unread mail", "layout": "focus",
-                        "cards": [{"kind": "email", "variant": "letter", "items": ["mail-one"]}]
-                    });
+                    let answer = json!({"says":"Theo needs a decision.","about":["mail-one"]});
                     json!({"aborted": false, "messageId": "question", "response": {
                         "id": "answer", "timestamp": "", "parentId": null,
-                        "type": "assistant.message", "data": {"content": plan.to_string()}
+                        "type": "assistant.message", "data": {"content": answer.to_string()}
                     }})
                 }
                 "session.tools.getCurrentMetadata" => {
@@ -309,7 +345,7 @@ impl StandIn {
                     json!({"tools": created["tools"]["definitions"]})
                 }
                 "session.delete" => {
-                    json!({"success": !state.writing && state.kept.remove(&id)})
+                    json!({"success": !state.writing.contains(&id) && state.kept.remove(&id)})
                 }
                 _ => json!({"success": true}),
             })
@@ -340,18 +376,37 @@ fn agent() -> Agent {
     Agent::new(fs, kernel).unwrap()
 }
 
-/// What the person sees: an answer, or why there is none.
+/// Even when the model fails there is exactly one local view.
 async fn outcome(mut events: mpsc::Receiver<AgentEvent>) -> Result<(), (NoticeReason, String)> {
-    let mut seen = vec![];
+    let mut view = false;
+    let mut said = false;
+    let mut problem = None;
+    let mut done = false;
     while let Some(event) = events.recv().await {
+        assert!(!done);
         match event {
-            AgentEvent::View { .. } => seen.push(Ok(())),
-            AgentEvent::Notice { notice } => seen.push(Err((notice.reason, notice.detail))),
+            AgentEvent::View { coming, .. } => {
+                assert!(!view);
+                assert_eq!(coming.unwrap().provider, ProviderId::Copilot);
+                view = true;
+            }
+            AgentEvent::Said { .. } => {
+                assert!(view && problem.is_none());
+                said = true;
+            }
+            AgentEvent::Notice { notice } => {
+                assert!(view && problem.is_none());
+                if notice.detail == Problem::Undeleted.to_string() {
+                    assert!(said, "deletion failed before the answer was shown");
+                }
+                problem = Some((notice.reason, notice.detail));
+            }
+            AgentEvent::Done { .. } => done = true,
             _ => {}
         }
     }
-    assert_eq!(seen.len(), 1);
-    seen.remove(0)
+    assert!(view && done && (said || problem.is_some()));
+    problem.map_or(Ok(()), Err)
 }
 
 /// One request, until the program has ended too.
@@ -498,6 +553,8 @@ async fn a_stopped_copilot_request_deletes_its_conversation() {
         if disconnect {
             let (reason, _) = outcome(rx).await.unwrap_err();
             assert_eq!(reason, NoticeReason::ProviderRejected);
+        } else {
+            agent.warm(None);
         }
         stand_in.until(|s| s.ended).await;
         let State { calls, kept, .. } = stand_in.state();
@@ -508,7 +565,7 @@ async fn a_stopped_copilot_request_deletes_its_conversation() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn no_copilot_answer_without_a_confirmed_deletion() {
+async fn unconfirmed_deletion_is_reported_after_the_copilot_answer() {
     for reply in [Refuse, Silence, unsuccessful()] {
         let (seen, _) = ask(&[("session.delete", reply)]).await;
         assert_eq!(seen, Some(Problem::Undeleted.to_string()));
@@ -521,7 +578,14 @@ async fn no_copilot_answer_without_a_confirmed_deletion() {
 #[tokio::test(start_paused = true)]
 async fn a_copilot_program_that_hangs_is_ended() {
     let silent = [ASKING, "session.abort", "session.detach", "session.delete"];
-    let (seen, state) = ask(&silent.map(|method| (method, Silence))).await;
-    assert_eq!(seen, Some(Problem::Timeout.to_string()));
-    assert!(state.calls.iter().any(|c| c == "session.delete"));
+    let cli = StandIn::new(&silent.map(|method| (method, Silence)));
+    let agent = agent();
+    let (tx, rx) = mpsc::channel(8);
+    agent.ask(drill(false), Some(ProviderId::Copilot), tx).await;
+    let (reason, seen) = outcome(rx).await.unwrap_err();
+    assert_eq!(reason, NoticeReason::ProviderUnreachable);
+    assert!(seen.contains(&Problem::Timeout.to_string()));
+    assert!(seen.contains(&Problem::Undeleted.to_string()));
+    cli.until(|s| s.ended).await;
+    assert!(cli.state().calls.iter().any(|c| c == "session.delete"));
 }

@@ -157,6 +157,7 @@ pub(crate) fn ask(copy: &Copy, input: AskPerson) -> Tried<Effect> {
             answer: said(&choice.answer, TEXT),
             effect: said(&choice.effect, TEXT),
             writes: writes(copy, &choice.edits, &mut rests_on)?,
+            picture: None,
         });
         edits.push(choice.edits);
     }

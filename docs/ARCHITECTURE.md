@@ -30,19 +30,24 @@ person's things and runs the agent. The surface draws whatever the agent compose
 
 ## How a view comes to exist
 
-1. A request arrives. The surface sets the swarm moving at once.
-2. The agent finds matching items, then searches the card library for cards that suit them.
-3. It writes a `ViewPlan`: which cards, which variants, which item ids. A plan has
+1. A request arrives. `akash-agent` finds the matching items, without a model.
+2. It writes a `ViewPlan`: which cards, which variants, which item ids. A plan has
    no field for markup, code, links or data values.
-4. The plan is checked against the card library.
-5. The service swaps each id for the real item, producing a `ViewSpec`. A model
-   can choose what to show, but it cannot put an invented email or number on a card.
-   Its title, summary and notes are its own prose. They carry no markup or links, and
-   their numbers and dates must match the shown items. What is said about those numbers
-   is not checked, so being valid does not make a sentence true.
-6. The surface checks the `ViewSpec` again and the swarm gathers into it.
+3. The plan is checked against the card library, and each id is swapped for the real
+   item. That is the `ViewSpec`.
+4. The service sends it at once. The surface checks it again and shows it where the
+   question was asked. It doesn't change after that.
+5. If a model is connected and could add something, the view says that words are
+   `Coming`, and the surface keeps room for them from the first frame. The model gets the
+   items that were found and what the person reads already. It answers in sentences. It
+   can't choose, change or move anything that is shown.
+6. Each sentence is checked by itself and only then sent: plain text without links, only
+   items that were found, and numbers and dates that match them. One that fails is left
+   out. What is said about those numbers is not checked, so passing does not make a
+   sentence true. The words always say whose they are.
 
-If any check fails, the person sees a designed notice.
+If the model fails or stops, the view and the sentences that came stay, and the place for
+the words says why. If nothing was found, the person sees a designed notice.
 
 ## Decisions
 
@@ -61,6 +66,10 @@ millisecond of model time.
 
 **The agent refers to things, it does not retype them.** Plans carry ids, so what a
 card shows is always the person's own data.
+
+**The computer builds the interface, a model only adds words.** Waiting for a model to
+lay out a view took seconds and could replace what somebody was already reading. Now the
+view is there first, with or without a model, and is right by itself.
 
 ## The swappable-kernel boundary
 

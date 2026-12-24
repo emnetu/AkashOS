@@ -26,7 +26,9 @@ export function memory({ text = 15, change = () => {}, runs = () => [], lines = 
       const response = await route.fetch().catch(() => null);
       if (!response) return route.abort();
       if (!response.headers()["content-type"]?.includes("json")) return route.fulfill({ response });
-      let body = await response.text();
+      // The window can be closed while the service is still answering.
+      let body = await response.text().catch(() => null);
+      if (body === null) return route.abort().catch(() => {});
       if (lines && pathname === "/api/live/read") body = JSON.stringify({ ...JSON.parse(body), text: `${lines.join("\n")}\n` });
       if (body.includes('"text_size"')) body = body.replace(/"text_size":\d+/g, `"text_size":${kept.text}`);
       if (pathname === "/api/world") {
@@ -47,7 +49,8 @@ export function memory({ text = 15, change = () => {}, runs = () => [], lines = 
 
 export const minute = 60_000;
 
-/// An agent as the service would tell about it, ready with its work or still at it.
+/// An agent as the service would tell about it: still at its work, ready with it, or with all
+/// of it put in.
 export function agent(place, name, state, said) {
   const now = Date.now();
   return {
@@ -55,26 +58,33 @@ export function agent(place, name, state, said) {
     name,
     project_id: place.project,
     project: place.name,
+    under: null,
+    shares: null,
     task: "Find out why the last night's tide is missing",
     about: null,
     may_change: { is: "everything" },
+    others: 0,
     by: { agent: "model", provider: "copilot", model: "a-model" },
     state,
     cut_off: false,
+    stuck: null,
     since_ms: now - 4 * minute,
     because: state === "ready" ? "It is done, and nobody has looked at it yet." : "It is working.",
     started_ms: now - 20 * minute,
     question: null,
     earlier: [],
+    messages: [],
     saying: state === "working" ? said : null,
-    report: state === "ready" ? said : null,
+    report: state === "working" ? null : said,
     seen: false,
     last: { seq: 7, at_ms: now - minute, kind: "said", text: "Said something", path: null, said },
     steps: 7,
     read: 5,
     changed: 2,
     left_out: 0,
-    can_undo: false,
+    made: 0,
+    newest: null,
+    can_undo: state === "applied",
   };
 }
 

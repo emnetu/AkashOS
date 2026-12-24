@@ -1,11 +1,11 @@
 //! The view: where it is, how it gets somewhere else, and the one layer it moves.
 //!
 //! While it moves, only the layer's transform changes. What is drawn on it changes twice
-//! at most: in the middle of a flight and when the view rests.
+//! at most: early in a flight and when the view rests. It stays wherever a hand leaves it.
 
-use std::{rc::Rc, time::Duration};
+use std::{ops::RangeInclusive, rc::Rc, time::Duration};
 
-use akash_space::{Camera, Flight, Point, Rect, Size};
+use akash_space::{Camera, Flight, Point, Rect, Size, settling};
 use leptos::{leptos_dom::helpers::TimeoutHandle, prelude::*};
 use wasm_bindgen::JsValue;
 use web_sys::HtmlElement;
@@ -19,10 +19,15 @@ use super::{
 const REST: Duration = Duration::from_millis(105);
 /// By now a flight is closer to where it goes than to where it came from.
 const CROSSING: f64 = 0.54;
-/// A frame that took longer than this makes a flight later, not jumpier.
-const LONGEST_FRAME_MS: f64 = 34.0;
-/// A hand can come close enough to read a small letter, and step back to everything.
-const LIMITS: std::ops::RangeInclusive<f64> = FAR..=8.0;
+/// How long a short way takes, and one from project to project.
+const LASTS_MS: RangeInclusive<f64> = 160.0..=240.0;
+/// The first frame of a flight already shows it under way.
+const FRAME_MS: f64 = 1000.0 / 60.0;
+/// While the view moves, the layer stays as large as it was last drawn, because drawing it for
+/// every frame would be slow. Once it's this many times too large or too small, it's drawn
+/// again. Otherwise stepping back from a letter to everything takes a thousand tiles and half
+/// a gigabyte.
+const TOO_LARGE: f64 = 3.0;
 
 #[derive(Clone, Copy)]
 pub struct View {
@@ -38,27 +43,30 @@ pub struct View {
     pub sky: RwSignal<Size>,
     calm: Signal<bool>,
     crossing: StoredValue<Option<Told>, LocalStorage>,
-    between: StoredValue<Option<Told>, LocalStorage>,
 }
 
 type Told = Rc<dyn Fn(bool)>;
 
 struct Hand {
     camera: Camera,
+    /// The one its layer was moved to last.
+    shown: Camera,
+    /// What a hand zoomed about last.
+    about: Option<Point>,
     layer: Option<HtmlElement>,
     flight: Option<Flying>,
     /// A frame has been asked for and hasn't come yet.
     ticking: bool,
     rest: Option<TimeoutHandle>,
-    /// The last turn of the hand went closer.
-    closer: bool,
-    /// A finger is still on it, so it hasn't let go however still it is.
-    held: bool,
     window: Window,
     /// The view someone had chosen when the window last changed, until they choose another.
     chosen: Option<Seen>,
     /// What was in sight, and around it, when the layer was last drawn.
     drawn: Rect,
+    /// How large the layer was when it was last drawn.
+    sharp: f64,
+    /// In this frame it's drawn again although the view moves.
+    anew: bool,
 }
 
 /// The size of the browser's window and of the text in it. While that stays, only the line
@@ -69,22 +77,29 @@ struct Flying {
     path: Flight,
     to: Camera,
     lasts_ms: f64,
-    past_ms: f64,
-    last: Option<f64>,
-    /// It started while the view was already moving, so it doesn't pick up speed again.
-    under_way: bool,
+    /// When its first frame came.
+    since: Option<f64>,
     crossed: bool,
 }
 
 impl Flying {
+    fn past(&self, now: f64) -> f64 {
+        self.since.map_or(0.0, |since| now - since + FRAME_MS)
+    }
+
     /// Goes on from somewhere else to somewhere else, in the time that is left.
     fn turn(&mut self, from: Camera, to: Camera, screen: Size) {
+        self.lasts_ms = (self.lasts_ms - self.past(now())).max(1.0);
         self.path = Flight::new(from, to, screen);
         self.to = to;
-        self.lasts_ms = (self.lasts_ms - self.past_ms).max(1.0);
-        self.past_ms = 0.0;
-        self.under_way = true;
+        self.since = None;
     }
+}
+
+fn now() -> f64 {
+    window()
+        .performance()
+        .map_or(0.0, |performance| performance.now())
 }
 
 impl View {
@@ -97,15 +112,17 @@ impl View {
         Self {
             hand: StoredValue::new_local(Hand {
                 camera: start,
+                shown: start,
+                about: None,
                 layer: None,
                 flight: None,
                 ticking: false,
                 rest: None,
-                closer: false,
-                held: false,
                 window: (0.0, 0.0, 0),
                 chosen: None,
                 drawn: Rect::default(),
+                sharp: start.zoom,
+                anew: false,
             }),
             ahead: RwSignal::new(start),
             drawn: RwSignal::new(start),
@@ -117,7 +134,6 @@ impl View {
             }),
             calm,
             crossing: StoredValue::new_local(None),
-            between: StoredValue::new_local(None),
         }
     }
 
@@ -128,6 +144,11 @@ impl View {
 
     pub fn camera(&self) -> Camera {
         self.hand.with_value(|hand| hand.camera)
+    }
+
+    /// The one everything on the page is drawn with. A hand may be ahead of it by a frame.
+    pub fn shown(&self) -> Camera {
+        self.hand.with_value(|hand| hand.shown)
     }
 
     /// Where it will rest: the end of the flight, or where it is.
@@ -173,12 +194,10 @@ impl View {
         self.hand.update_value(|hand| {
             let path = Flight::new(hand.camera, to, screen);
             hand.flight = Some(Flying {
-                lasts_ms: (260.0 + 130.0 * path.length()).clamp(385.0, 740.0),
+                lasts_ms: (125.0 + 57.0 * path.length()).clamp(*LASTS_MS.start(), *LASTS_MS.end()),
                 path,
                 to,
-                past_ms: 0.0,
-                last: None,
-                under_way: self.moving.get_untracked(),
+                since: None,
                 crossed: false,
             });
         });
@@ -229,20 +248,17 @@ impl View {
         self.hand.update_value(|hand| hand.chosen = chosen);
     }
 
-    /// A finger has taken hold of the view, or has let go of it.
-    pub fn hold(&self, held: bool) {
-        let was = self
-            .hand
-            .try_update_value(|hand| std::mem::replace(&mut hand.held, held));
-        if was == Some(true) && !held {
-            self.rest_soon();
-        }
+    /// Follows a hand that goes closer to what is under the pointer or steps back from it.
+    /// Whatever that leads into is there with the next frame.
+    pub fn zoom_about(&self, pointer: Point, by: impl FnOnce(Camera) -> Camera) {
+        self.hand.update_value(|hand| hand.about = Some(pointer));
+        self.nudge(by);
+        self.look_if_needed();
     }
 
-    pub fn zoom_about(&self, pointer: Point, factor: f64) {
-        let screen = self.screen();
-        self.hand.update_value(|hand| hand.closer = factor > 1.0);
-        self.nudge(|camera| camera.zoomed_about(pointer, factor, &LIMITS, screen));
+    /// What a hand zoomed about last.
+    pub fn about(&self) -> Option<Point> {
+        self.hand.with_value(|hand| hand.about)
     }
 
     /// What is seen lies somewhere else in the world now, and the view goes along with it.
@@ -309,13 +325,6 @@ impl View {
         self.crossing.set_value(Some(Rc::new(crossing)));
     }
 
-    /// Calls `between` when a hand has let go so far away that only the sheet shows. There is
-    /// nothing to look at between everything and one place, so somebody has to say where the
-    /// view goes. It tells whether the hand was going closer.
-    pub fn when_left_between(&self, between: impl Fn(bool) + 'static) {
-        self.between.set_value(Some(Rc::new(between)));
-    }
-
     fn settled(&self, to: Camera) -> Camera {
         to.settled(self.screen(), window().device_pixel_ratio().max(0.5))
     }
@@ -331,21 +340,13 @@ impl View {
     }
 
     fn frame(self) {
-        let now = window()
-            .performance()
-            .map_or(0.0, |performance| performance.now());
+        let now = now();
         let step = self.hand.try_update_value(|hand| {
             hand.ticking = false;
             let flight = hand.flight.as_mut()?;
-            let passed = flight.last.map_or(8.0, |last| now - last);
-            flight.last = Some(now);
-            flight.past_ms += passed.clamp(0.0, LONGEST_FRAME_MS);
-            let share = (flight.past_ms / flight.lasts_ms).min(1.0);
-            let eased = if flight.under_way {
-                1.0 - (1.0 - share).powi(3)
-            } else {
-                share * share * (3.0 - 2.0 * share)
-            };
+            flight.since.get_or_insert(now);
+            let share = (flight.past(now) / flight.lasts_ms).min(1.0);
+            let eased = settling(share);
             hand.camera = flight.path.at(eased);
             let crossing = !flight.crossed && eased >= CROSSING;
             flight.crossed |= crossing;
@@ -370,17 +371,25 @@ impl View {
 
     fn draw(&self) {
         let screen = self.screen();
-        self.hand.with_value(|hand| {
-            if let Some(layer) = &hand.layer {
-                let at = hand.camera.to_screen(Point::default(), screen);
-                let _ = layer.style().set_property(
-                    "transform",
-                    &format!(
-                        "translate3d({:.3}px,{:.3}px,0) scale({:.6})",
-                        at.x, at.y, hand.camera.zoom
-                    ),
-                );
+        self.hand.update_value(|hand| {
+            hand.shown = hand.camera;
+            let zoom = hand.camera.zoom;
+            let anew = !(hand.sharp / TOO_LARGE..=hand.sharp * TOO_LARGE).contains(&zoom);
+            if anew {
+                hand.sharp = zoom;
             }
+            let Some(layer) = &hand.layer else { return };
+            if std::mem::replace(&mut hand.anew, anew) != anew {
+                let _ = layer.toggle_attribute_with_force("data-anew", anew);
+            }
+            let at = hand.camera.to_screen(Point::default(), screen);
+            let _ = layer.style().set_property(
+                "transform",
+                &format!(
+                    "translate3d({:.3}px,{:.3}px,0) scale({:.6})",
+                    at.x, at.y, zoom
+                ),
+            );
         });
     }
 
@@ -427,17 +436,7 @@ impl View {
                     hand.rest = None;
                 });
                 view.draw();
-                if camera.zoom <= NEAR && view.hand.with_value(|hand| hand.held) {
-                    return;
-                }
-                let closer = view
-                    .hand
-                    .try_update_value(|hand| std::mem::take(&mut hand.closer))
-                    .unwrap_or_default();
-                match view.between.get_value().filter(|_| camera.zoom <= NEAR) {
-                    Some(between) => between(closer),
-                    None => view.rest(),
-                }
+                view.rest();
             },
             REST,
         );
@@ -453,6 +452,7 @@ impl View {
     }
 
     fn rest(&self) {
+        self.hand.update_value(|hand| hand.sharp = hand.camera.zoom);
         self.look();
         if self.moving.get_untracked() {
             self.moving.set(false);

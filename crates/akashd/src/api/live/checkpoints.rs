@@ -24,7 +24,7 @@ pub(super) fn status(error: &Error) -> StatusCode {
         Error::Unreadable(_) => StatusCode::FORBIDDEN,
         Error::TooLarge(_) | Error::TooMany => StatusCode::PAYLOAD_TOO_LARGE,
         Error::Unsupported => StatusCode::NOT_IMPLEMENTED,
-        Error::Full | Error::NoRoom => StatusCode::INSUFFICIENT_STORAGE,
+        Error::Full | Error::Short { .. } | Error::NoRoom => StatusCode::INSUFFICIENT_STORAGE,
         Error::NoFolder | Error::Locked | Error::Damaged | Error::Storage => {
             StatusCode::INTERNAL_SERVER_ERROR
         }

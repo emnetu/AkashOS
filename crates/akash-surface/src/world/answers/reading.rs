@@ -110,7 +110,7 @@ pub fn Reading(body: Body) -> impl IntoView {
     };
     view! {
         <header class="w-answer-head" data-reading=move || if cut() { "cut" } else { "on" }>
-            <Asked />
+            <Asked body />
             <h1 data-size="sentence" aria-live="polite">
                 {says}
             </h1>
@@ -210,6 +210,8 @@ mod tests {
                 text: "Read lines 1 to 40 of this file.".into(),
                 path: path.map(Into::into),
                 said: said.map(|said| Said(said.into())),
+                run: None,
+                shows: None,
             })
         };
         let says = |text: &str| Some(text.to_owned());

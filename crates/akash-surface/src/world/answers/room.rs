@@ -1,15 +1,36 @@
 //! How much room an answer takes. The world has to know before anything is drawn.
 
-use akash_proto::{Card, Item, ItemBody, Layout, ViewSpec};
+use akash_proto::{Card, Item, ItemBody, Layout, Room, ViewSpec};
 
 use super::{NARROW, proof};
+use crate::world::layout::{ASIDE, COLUMN_GAP, READING};
 
 /// As wide as anything gets beside a project.
 pub const WIDE: f64 = 1136.0;
 /// A heading that is a sentence, and the text below it.
 pub const SENTENCE: f64 = 832.0;
 
+/// Answers stand side by side as soon as each of them can be read there.
+pub fn column(ground: f64) -> f64 {
+    let ground = ground + COLUMN_GAP;
+    let across = (ground / (READING + COLUMN_GAP)).floor().max(1.0);
+    (ground / across - COLUMN_GAP).floor()
+}
+
+/// How wide an answer is in its column. It fills one that can have another beside it, so
+/// that the next answer stands in line with this one.
+pub fn within(column: f64, width: f64) -> f64 {
+    if width > ASIDE && column < WIDE + COLUMN_GAP {
+        column.min(WIDE)
+    } else {
+        width.min(column)
+    }
+}
+
 pub fn width(view: &ViewSpec) -> f64 {
+    if spoken(view) == Some(Room::Long) {
+        return WIDE;
+    }
     if let Some(evidence) = &view.evidence {
         return proof::width(evidence);
     }
@@ -72,22 +93,60 @@ pub fn height(card: &Card) -> f64 {
     }
 }
 
+/// How much somebody may say about it.
+fn spoken(view: &ViewSpec) -> Option<Room> {
+    view.words.as_ref().map(|words| words.room)
+}
+
 pub fn tall(view: &ViewSpec) -> f64 {
+    let shown = shown(view);
+    220.0
+        + match spoken(view) {
+            None => shown,
+            Some(Room::Short) => 120.0 + shown,
+            Some(Room::Long) => shown.max(540.0),
+        }
+}
+
+fn shown(view: &ViewSpec) -> f64 {
     if let Some(evidence) = &view.evidence {
-        return 220.0 + proof::height(evidence);
+        return proof::height(evidence);
     }
     let all = view.cards.iter().map(height);
-    let pieces = if columns(view) == 1 {
+    if columns(view) == 1 {
         all.sum()
     } else {
         all.clone().fold(0.0, f64::max).max(all.sum::<f64>() * 0.6)
-    };
-    220.0 + pieces
+    }
 }
 
 pub fn columns(view: &ViewSpec) -> usize {
     match view.layout {
         Layout::Split | Layout::Board | Layout::Gallery if view.cards.len() > 1 => 2,
         _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wide_window_has_room_for_two_answers_beside_each_other() {
+        let across = |ground: f64| ((ground + COLUMN_GAP) / (column(ground) + COLUMN_GAP)) as usize;
+        assert_eq!([1188.0, 1336.0, 1781.0, 3192.0].map(across), [1, 1, 2, 3]);
+        let second = 1781.0 - column(1781.0) - COLUMN_GAP;
+        let differs = (column(second) - column(1781.0)).abs();
+        assert!(differs <= 1.0, "the next one is as wide");
+        assert_eq!(
+            [704.0, WIDE].map(|width| within(column(1781.0), width)),
+            [870.0; 2]
+        );
+        assert_eq!(within(column(1336.0), 704.0), 704.0, "alone in its row");
+        assert_eq!(
+            within(column(1781.0), 440.0),
+            440.0,
+            "small enough to stand aside"
+        );
     }
 }

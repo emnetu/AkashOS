@@ -7,7 +7,6 @@ use leptos::{either::Either, html, prelude::*};
 use wasm_bindgen::JsCast;
 
 use super::{
-    areas::Body,
     keys::Keys,
     measure,
     state::{Thing, World},
@@ -16,16 +15,18 @@ use super::{
 #[component]
 pub fn ThingFrame(thing: Thing) -> impl IntoView {
     let world = World::expect();
-    let size = thing.body.with_value(Body::size);
+    let size = thing.size();
     let measured = size.h == 0.0;
+    let aside = measured && thing.is_narrow();
     let full = NodeRef::<html::Div>::new();
     let (body, inside) = (NodeRef::<html::Div>::new(), NodeRef::<html::Div>::new());
     let stand = move |height| {
         if thing.filled.get_untracked() {
             world.stand(thing, height);
+            world.asking.answered(thing);
         }
     };
-    if measured && thing.aside {
+    if aside {
         // Beside the work it may be too low for its contents. They tell their own height.
         measure::size(inside, move |size| {
             let around = full.get_untracked().zip(body.get_untracked());
@@ -93,7 +94,7 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
             data-near=near
             data-loose=thing.loose
             data-measured=measured
-            data-aside=measured && thing.aside
+            data-aside=aside
             data-placed=move || thing.placed.get()
             data-chosen=chosen
             aria-label=move || thing.title.get()
@@ -106,7 +107,7 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
                     {bar}
                 </header>
                 <div class="w-body" node_ref=body>
-                    {if measured && thing.aside {
+                    {if aside {
                         Either::Left(view! { <div node_ref=inside>{contents}</div> })
                     } else {
                         Either::Right(contents)

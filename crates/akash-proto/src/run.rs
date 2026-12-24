@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DiffHunk, DiffLine, ProjectId, ProviderId, QuestionId, RunId};
+use crate::{
+    DiffHunk, DiffLine, Made, ProjectId, ProviderId, QuestionId, RunId, RunMessage, RunStuck,
+};
 
 /// An agent's own words. Untrusted: show them as a quotation ("The agent says"),
 /// never as a label, a button or a fact.
@@ -28,6 +30,10 @@ pub struct RunStart {
     pub about: Option<RunAbout>,
     #[serde(default)]
     pub may_change: MayChange,
+    /// How many others it may start for parts of its task, counting those that they start. At
+    /// most [`RUN_OTHERS`](crate::RUN_OTHERS). Without this it works alone.
+    #[serde(default)]
+    pub others: u32,
     pub with: RunWith,
 }
 
@@ -66,7 +72,8 @@ pub struct RunAbout {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "agent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RunWith {
-    /// Follows a script and needs no model. Without a script it shows what a run looks like.
+    /// Follows a script and needs no model. Without a script it shows what a run looks like,
+    /// with as many others as it may start.
     Practice {
         #[serde(default)]
         script: Vec<PracticeStep>,
@@ -84,12 +91,27 @@ pub enum PracticeStep {
     Say {
         text: String,
     },
+    Think {
+        text: String,
+    },
     Wait {
         ms: u32,
     },
+    /// Names of others aren't known beforehand. `"#1"` stands for the first one it started.
     Use {
         tool: String,
         input: serde_json::Value,
+    },
+    /// Starts another practice agent for a part of the task, within the same limits as a model.
+    Start {
+        task: String,
+        /// What this one may change, without it.
+        #[serde(default)]
+        may_change: Option<MayChange>,
+        /// It gets a copy of its own instead of sharing this one.
+        #[serde(default)]
+        own_copy: bool,
+        script: Vec<PracticeStep>,
     },
 }
 
@@ -99,6 +121,8 @@ pub enum PracticeStep {
 pub enum RunAgent {
     /// No model took part. Always show this as a practice run.
     Practice,
+    /// Nobody is at work: the service plays it from its [`SampleDay`](crate::SampleDay).
+    Sample,
     Model {
         provider: ProviderId,
         model: String,
@@ -113,6 +137,9 @@ pub enum RunState {
     NeedsYou,
     /// Finished, and waiting for a review.
     Ready,
+    /// Finished, and the agent that started it has its report. The person decides about the
+    /// result of the one at the top.
+    Reported,
     Applied,
     /// By the person, because the service restarted, or because the person wanted nothing of
     /// its result. What it changed can still be reviewed.
@@ -128,14 +155,25 @@ pub struct Run {
     /// `None` when the project isn't granted any more. The run can still be read.
     pub project_id: Option<ProjectId>,
     pub project: String,
+    /// The agent that started it for a part of its own task. `None` when the person did.
+    pub under: Option<RunId>,
+    /// The one whose copy it works in. `None` when it has a copy of its own.
+    pub shares: Option<RunId>,
+    /// In the person's words. With `under` they are those of the agent above it, as untrusted
+    /// as everything an agent says: show them as a quotation.
     pub task: String,
     /// Leads back to where the person was. The project can have other lines there by now.
     pub about: Option<RunAbout>,
+    /// Never more than the one above it may.
     pub may_change: MayChange,
+    /// How many more its tree can still have. 0 when it can't start any.
+    pub others: u32,
     pub by: RunAgent,
     pub state: RunState,
     /// A restart of AkashOS stopped it, not the person. It can go on where it was.
     pub cut_off: bool,
+    /// Only while it is at work.
+    pub stuck: Option<RunStuck>,
     pub since_ms: i64,
     /// Why it is in this state, in one sentence.
     pub because: String,
@@ -144,6 +182,9 @@ pub struct Run {
     pub question: Option<RunQuestion>,
     /// Questions before that one that found their own answer: the last five, the oldest first.
     pub earlier: Vec<RunQuestion>,
+    /// What the person and the agents next to it told it, the oldest first: all that it hasn't
+    /// read yet, and the last ten before those.
+    pub messages: Vec<RunMessage>,
     /// The sentence it is in the middle of.
     pub saying: Option<Said>,
     /// What it reported at the end. When it may change nothing, this is the answer.
@@ -155,6 +196,9 @@ pub struct Run {
     pub read: u32,
     pub changed: u32,
     pub left_out: u32,
+    /// Pictures and pages that it made itself. `/api/run/made` lists them.
+    pub made: u32,
+    pub newest: Option<Made>,
     /// Applying can be undone.
     pub can_undo: bool,
 }
@@ -181,12 +225,22 @@ pub struct RunStep {
     pub text: String,
     pub path: Option<String>,
     pub said: Option<Said>,
+    /// The other agent it is about.
+    #[serde(default)]
+    pub run: Option<RunId>,
+    /// What came of it, line by line: what a check printed, which files were written. It is
+    /// output and not the agent's words, so untrusted, as [`RunPlace::lines`] are. At most 4000
+    /// characters, the last ones. Where something is missing, the first line says so.
+    #[serde(default)]
+    pub shows: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunStepKind {
     Started,
+    /// What it thought, as far as its program shows that.
+    Thought,
     Said,
     Looked,
     Read,
@@ -197,6 +251,12 @@ pub enum RunStepKind {
     Asked,
     Answered,
     Withdrawn,
+    /// It started another agent, stopped one, waits for some, or took over what one changed.
+    Delegated,
+    /// An agent below it has ended. `said` is what that one reported.
+    Reported,
+    /// Somebody wrote to it: the person, or the agent in `run`.
+    Told,
     Finished,
     Stopped,
     Failed,
@@ -263,6 +323,9 @@ pub struct RunChoice {
     /// Exactly what AkashOS writes into the agent's copy together with this answer. Empty
     /// when the agent works it out afterwards.
     pub writes: Vec<RunLines>,
+    /// What it would look like, as the agent drew it.
+    #[serde(default)]
+    pub picture: Option<Made>,
 }
 
 /// Lines of one file and what takes their place, in the agent's copy.
@@ -355,6 +418,9 @@ pub struct RunResume {
 /// `POST /api/run/stop` and `/api/run/seen` answer with the [`Run`], `/api/run/get` with
 /// [`RunDetail`], `/api/run/review` with [`RunReview`], `/api/run/undo` with [`RunResult`].
 /// `/api/run/remove` deletes a run and its copy. It never touches the project.
+///
+/// Stopping also stops everyone below. Only a run that the person started can be applied,
+/// undone and removed, and then with its whole tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunRef {
@@ -430,6 +496,8 @@ pub struct RunPlan {
     pub about: Option<RunAbout>,
     #[serde(default)]
     pub may_change: MayChange,
+    #[serde(default)]
+    pub others: u32,
     /// `None` as long as nobody is chosen.
     #[serde(default)]
     pub with: Option<RunWith>,
@@ -457,6 +525,8 @@ pub struct RunPreview {
     /// One sentence when AkashOS can't see all rules about what to ignore. An agent can get
     /// what only those leave out.
     pub blind_spot: Option<String>,
+    /// When it may start others: how many can be at work at once, and what that takes.
+    pub crowd: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,6 +545,8 @@ pub struct RunHurdle {
 pub enum RunGap {
     About,
     MayChange,
+    /// This agent can't start others, or not so many.
+    Others,
     With,
     /// Nothing in the plan. There are too many runs.
     Room,

@@ -52,6 +52,12 @@ const AGENTS_UNSEEN: &str =
     "cost costs much many best better good price expensive once limit allowed
     spend spent token tokens fast tests";
 
+/// What agents do and people say of them without a name: "What did they make?"
+const MADE: &str = "made built build create created creating draw drew drawn design designed
+    produce produced deliver delivered finish finished done doing working worked got";
+const NEEDS: &str = "need needs needing require requires want wants wait waits waiting blocked
+    attention answer decision input holding hold hang hanging pending urgent up";
+
 const RESULT: &str = "test tests build builds ci pipeline deploy deployment deployed commit commits
     committed push pushed lint";
 const ENDED: &str = "fail failed fails failing pass passed passes passing green red go goes went
@@ -138,6 +144,7 @@ pub fn about(request: &str, beside: Option<&Beside>) -> Option<Question> {
         return None;
     }
     uses(request, beside)
+        .or_else(|| needs(&said))
         .or_else(|| stopped(&said))
         .or_else(|| computer(&said))
         .or_else(|| agents(&said))
@@ -175,7 +182,37 @@ fn stopped(said: &Said) -> Option<Question> {
     (where_ || what || last || file).then_some(Question::Stopped(said.day.unwrap_or(Day::Last)))
 }
 
+/// "What needs me?", "anything waiting for me?" Whoever names mail or a person means only that.
+fn needs(said: &Said) -> Option<Question> {
+    let me = said.has("me") || said.has("my") && said.has("attention answer decision input");
+    let asks = said.has("what who which anything anyone anybody something does is are show tell")
+        || said.words.first().is_some_and(|word| word == "needs");
+    let needs =
+        said.has("need needs wait waits waiting requires want wants blocked holding pending");
+    let now = matches!(said.day, None | Some(Day::Today));
+    let known = said.only(&[NEEDS, "anyone anybody something next who's"]);
+    let who = said.has("who anyone anybody somebody");
+    (known && me && asks && needs && now).then_some(Question::Needs { who })
+}
+
+/// "What did they make today?" Somebody who directs agents doesn't have to say who "they" are.
+fn they(said: &Said) -> Option<Question> {
+    let they = said.has("they") && said.has("what which show tell are have");
+    let does = said.has(MADE) || said.has("make making do does did");
+    if !they || !does || !said.only(&["they", MADE]) || said.words.len() < 3 {
+        return None;
+    }
+    let was = said.has("did have had made built drew done finished created");
+    let now = said.day.is_none() && !was;
+    Some(Question::Agents(
+        (!now).then_some(said.day.unwrap_or(Day::Last)),
+    ))
+}
+
 fn agents(said: &Said) -> Option<Question> {
+    if let Some(question) = they(said) {
+        return Some(question);
+    }
     let at = said.words.iter().position(|word| is(AGENT, word))?;
     // What an agent was busy with can be anything: "get on with the checkout".
     let tail = said.words[at..].iter().position(|word| word == "with");
@@ -183,13 +220,14 @@ fn agents(said: &Said) -> Option<Question> {
         words: said.words[..tail.map_or(said.words.len(), |tail| at + tail)].to_vec(),
         day: said.day,
     };
-    if head.words.len() < 3 || !head.only(&[AGENT, AGENTS_DO, AGENTS_UNSEEN]) {
+    if head.words.len() < 3 || !head.only(&[AGENT, AGENTS_DO, AGENTS_UNSEEN, MADE]) {
         return None;
     }
     if head.has(AGENTS_UNSEEN) {
         return Some(Question::Unseen(Subject::Agents));
     }
-    let was = head.has("did have has had was were happened finished failed changed news");
+    let was =
+        head.has("did have has had was were happened finished failed changed news made built");
     let now = head.day.is_none() && !was && head.has(AGENTS_NOW);
     Some(Question::Agents(
         (!now).then_some(head.day.unwrap_or(Day::Last)),

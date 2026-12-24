@@ -4,6 +4,7 @@
 mod agents;
 mod computer;
 mod kept;
+mod needs;
 mod project;
 mod stopped;
 
@@ -47,13 +48,14 @@ pub async fn answer(
     let answer = match question {
         Question::Stopped(day) => stopped::stopped(services, day, clock).await,
         Question::Agents(day) => agents::agents(services, day, clock).await,
+        Question::Needs { who } => needs::needs(services, who, clock).await,
         Question::Computer => computer::computer(services, clock).await,
         Question::Uses(_) => Some(uses()),
         Question::Unseen(subject) => Some(unseen(subject)),
     };
     // The stream ends by itself, and without a view it says that this didn't work.
     if let Some(view) = answer.and_then(|answer| finish(services, answer, asked, clock)) {
-        let _ = out.send(AgentEvent::View { view }).await;
+        let _ = out.send(AgentEvent::View { view, coming: None }).await;
     }
     true
 }

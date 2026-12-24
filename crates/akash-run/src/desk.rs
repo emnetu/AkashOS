@@ -18,7 +18,7 @@ use crate::{
     office::{Draft, Office},
     question::used,
     store::Record,
-    tools::{Effect, Then, call},
+    tools::{Effect, SAID, Then, call, said},
 };
 
 /// Tools one run can use. Afterwards an agent can only finish.
@@ -83,6 +83,34 @@ impl Desk {
             {
                 desk.broken(&error);
             }
+        })
+        .await;
+    }
+
+    /// What it thought, if its program shows that. It becomes a step of the run.
+    pub async fn thought(&self, text: &str) {
+        let words = said(text, SAID);
+        if words.0.is_empty() {
+            return;
+        }
+        self.blocking(move |desk| {
+            let _alone = desk.office.alone();
+            let Some(mut draft) = desk.office.draft_by(&desk.run, &desk.stop) else {
+                return;
+            };
+            draft.step(RunStepKind::Thought, "Thought about it.").said = Some(words);
+            if let Err(error) = desk.office.save(draft, |_, _| Ok(())) {
+                desk.broken(&error);
+            }
+        })
+        .await;
+    }
+
+    /// What it was saying broke off and will be said again. Nobody keeps these words.
+    pub async fn unsaid(&self) {
+        self.blocking(|desk| {
+            let _alone = desk.office.alone();
+            desk.office.unsaid(&desk.run, &desk.stop);
         })
         .await;
     }

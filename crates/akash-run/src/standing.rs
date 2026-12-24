@@ -73,7 +73,7 @@ fn stands(run: &Record) -> Option<Stands> {
         RunState::Failed => Some(Stands::Failed),
         RunState::Working => Some(Stands::Works),
         RunState::Stopped => run.cut_off.then_some(Stands::CutOff),
-        RunState::Applied => None,
+        RunState::Applied | RunState::Reported => None,
     }
 }
 
@@ -118,7 +118,7 @@ fn count(runs: &[Record], what: &str) -> Option<(String, i64)> {
 pub(crate) fn name(run: &Record) -> String {
     match run.by {
         RunAgent::Practice => format!("practice run {}", run.name),
-        RunAgent::Model { .. } => run.name.clone(),
+        RunAgent::Model { .. } | RunAgent::Sample => run.name.clone(),
     }
 }
 

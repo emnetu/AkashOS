@@ -1,6 +1,6 @@
 //! What leads on from an answer, and what its pieces share.
 
-use akash_proto::{Ask, Deed, DrillTarget, Item, ItemAction};
+use akash_proto::{Ask, Deed, DrillTarget, Item, ItemAction, ItemId};
 use leptos::prelude::*;
 
 use super::question::{Question, act};
@@ -29,9 +29,13 @@ enum To {
 
 impl Way {
     pub fn item(item: &Item) -> Self {
+        Self::open(&item.id, &item.title)
+    }
+
+    pub fn open(id: &ItemId, title: &str) -> Self {
         Self {
-            to: To::Answer(DrillTarget::from(&item.id)),
-            title: typeset(&item.title),
+            to: To::Answer(DrillTarget::from(id)),
+            title: typeset(title),
         }
     }
 

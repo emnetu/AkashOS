@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckpointTrouble, CheckpointWork, FileEvent, MachineReading, Remembered, RunCursor,
+    CheckpointTrouble, CheckpointWork, FileEvent, MachineReading, ProjectId, Remembered, RunCursor,
     RunUpdates, SessionId, TerminalCursor, TerminalEvent, WatchFile,
 };
 
@@ -30,6 +30,10 @@ pub struct StreamRequest {
     /// New automatic saves only. No replay of the person's list.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub memory: bool,
+    /// Pull requests of every project. While a window asks for this, AkashOS reads them again
+    /// every few minutes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pulls: bool,
 }
 
 /// One JSON object per line. Sources advance and end independently.
@@ -63,5 +67,13 @@ pub enum StreamEvent {
     },
     Memory {
         receipt: Remembered,
+    },
+    /// Every project once at the start, and then whenever something moved on. Read
+    /// `POST /api/live/pulls` again when `version` isn't the one the window has.
+    Pulls {
+        project_id: ProjectId,
+        version: u64,
+        as_of_ms: Option<i64>,
+        looking: bool,
     },
 }

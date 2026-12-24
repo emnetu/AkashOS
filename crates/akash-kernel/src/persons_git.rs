@@ -146,7 +146,7 @@ impl PersonsGit {
 }
 
 /// `None` when the value goes on in the next line or isn't one.
-fn unquoted(text: &str) -> Option<String> {
+pub(crate) fn unquoted(text: &str) -> Option<String> {
     let (mut value, mut quoted, mut end) = (String::new(), false, 0);
     let mut chars = text.trim_start().chars();
     while let Some(c) = chars.next() {
