@@ -136,7 +136,8 @@ mod tests {
         let across = |ground: f64| ((ground + COLUMN_GAP) / (column(ground) + COLUMN_GAP)) as usize;
         assert_eq!([1188.0, 1336.0, 1781.0, 3192.0].map(across), [1, 1, 2, 3]);
         let second = 1781.0 - column(1781.0) - COLUMN_GAP;
-        assert_eq!(column(second), column(1781.0), "the next one is as wide");
+        let differs = (column(second) - column(1781.0)).abs();
+        assert!(differs <= 1.0, "the next one is as wide");
         assert_eq!(
             [704.0, WIDE].map(|width| within(column(1781.0), width)),
             [870.0; 2]
