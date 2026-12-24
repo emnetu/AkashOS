@@ -106,3 +106,31 @@ fn a_closed_terminal_leaves_it_alone_when_nohup_started_it() {
     akashos.signal(libc::SIGTERM);
     assert!(akashos.program.wait().unwrap().success());
 }
+
+/// The page is one that opens but never gives AkashOS a single letter.
+#[cfg(unix)]
+#[test]
+fn it_ends_in_time_even_while_a_file_never_answers() {
+    let surface = tempfile::tempdir().unwrap();
+    let page = surface.path().join("index.html");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&page)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut akashos = Running::start(Command::new(AKASHD).env("AKASH_SURFACE", surface.path()));
+    let mut window = TcpStream::connect(&akashos.address).unwrap();
+    write!(
+        window,
+        "GET / HTTP/1.1\r\nHost: {}\r\n\r\n",
+        akashos.address
+    )
+    .unwrap();
+    // Returns as soon as AkashOS reads it.
+    let _page = std::fs::File::options().write(true).open(page).unwrap();
+    akashos.signal(libc::SIGTERM);
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert!(akashos.program.try_wait().unwrap().is_some());
+}

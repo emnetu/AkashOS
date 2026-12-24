@@ -1,14 +1,18 @@
 use std::{
     future::pending,
     io::{self, Write},
-    panic,
+    panic, process,
     sync::Arc,
+    thread,
     time::Duration,
 };
 
 use akash_kernel::{Kernel, LinuxKernel};
 use akashd::Surface;
 use tokio::time::timeout;
+
+/// How long AkashOS may take to end. Windows gives it five seconds once its window is closed.
+const LIMIT: Duration = Duration::from_millis(4500);
 
 static BUNDLED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/surface.rs"));
 
@@ -68,6 +72,11 @@ async fn run() -> anyhow::Result<()> {
             tracing::warn!(%error, "AkashOS won't notice Ctrl-C");
             pending::<()>().await;
         }
+        // A disk or a program that never answers doesn't keep it from ending.
+        thread::spawn(|| {
+            thread::sleep(LIMIT);
+            process::exit(1);
+        });
     };
     akashd::serve(Arc::new(kernel), surface, stop).await
 }
