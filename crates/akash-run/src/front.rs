@@ -61,6 +61,14 @@ impl Runs {
             Kind::Sample(day) => Some(day),
         }
     }
+
+    /// Ends every agent at once, and none starts after that. Nothing is stored about it, so
+    /// the next start finds them cut off.
+    pub fn close(&self) {
+        if let Kind::Real(runs) = &self.0 {
+            runs.close();
+        }
+    }
 }
 
 macro_rules! doors {

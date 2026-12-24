@@ -461,7 +461,7 @@
         {
           "at": { "day": 0, "time": "14:20" },
           "state": "done",
-          "why": "Pull request 31 is open and passed every check."
+          "why": "Opened pull request 31, and it passed every check."
         }
       ],
       "line": "Done. Pull request 31 is ready and waits for your yes.",
@@ -1214,7 +1214,7 @@
         {
           "at": { "day": -3, "time": "16:52" },
           "state": "done",
-          "why": "Pull request 1176 is open and passed every check."
+          "why": "Opened pull request 1176, and it passed every check."
         }
       ],
       "line": "Done. 1176 waits for a review, 1169 isn't needed any more.",
