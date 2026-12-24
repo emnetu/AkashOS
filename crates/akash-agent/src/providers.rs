@@ -73,7 +73,7 @@ enum Problem {
         "Disconnected here. Revocation was not confirmed. Disconnect AkashOS in ChatGPT settings too."
     )]
     Revocation,
-    #[error("The answer was cut off on its way here. Try again.")]
+    #[error("The answer was cut off on its way here.")]
     Interrupted,
     #[error("Enter an API key without spaces or line breaks.")]
     InvalidKey,
@@ -105,7 +105,7 @@ enum Problem {
     Offline,
     #[error("The AI service is down for the moment. Try again later.")]
     Outage,
-    #[error("The AI service took too long to respond. Try again.")]
+    #[error("The AI service took too long to respond.")]
     Timeout,
     #[error("Your AI account won't take more questions right now. Try again in a while.")]
     RateLimit,
