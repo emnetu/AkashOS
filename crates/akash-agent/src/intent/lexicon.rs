@@ -461,7 +461,7 @@ const TOGETHER: &[(&str, &str)] = &[
     ("advance order", "preorder"),
     ("i bring", "i packing"),
     ("i take with me", "i packing"),
-    ("should i take", "should i packing"),
+    ("what should i take", "what should i packing"),
     ("put in touch", "introduce"),
     ("sign off", "approve"),
     ("hand luggage", "luggage"),

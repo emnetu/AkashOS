@@ -146,6 +146,7 @@ fn only_shows(deed: &Deed) -> bool {
             | Deed::Compare { .. }
             | Deed::Find { .. }
             | Deed::ReviewRun { .. }
+            | Deed::ShowMade { .. }
             | Deed::ShowMachine { .. }
             | Deed::ShowTerminal { .. }
             | Deed::ShowItem { .. }

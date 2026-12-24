@@ -168,6 +168,58 @@ async fn what_agents_did_is_told_from_what_was_written_down_about_them() {
 }
 
 #[tokio::test]
+async fn an_agent_that_asks_and_the_mail_that_waits_need_somebody_in_one_list() {
+    let (tmp, kernel) = projects();
+    let app = granted(kernel, tmp.path()).await;
+    let river = boot(&app).await.live.projects[0].project_id.clone();
+    let asks = json!({ "do": "use", "tool": "ask_person", "input": {
+        "doing": "I'm naming the boat.",
+        "sentence": "The boat is called ___.",
+        "waiting": "Painting the name.",
+        "choices": [],
+    }});
+    let start = json!({
+        "project_id": river,
+        "task": "Name the boat.",
+        "with": { "agent": "practice", "script": [asks] },
+    });
+    let run = post(&app, "/api/run/start", start).await.json();
+    let run = worked(&app, run).await;
+    assert_eq!(run.state, RunState::NeedsYou);
+
+    let view = asked(&app, "What needs me?").await;
+    assert!(
+        view.title.contains("more things need you"),
+        "{}",
+        view.title
+    );
+    let evidence = view.evidence.unwrap();
+    let rows = &evidence.records;
+    let called = format!("Practice run {}", run.name);
+    let agent = rows.iter().position(|row| row.name == called).unwrap();
+    let words = Known::Said {
+        text: "The boat is called \u{2026}.".into(),
+        by: None,
+    };
+    assert_eq!(rows[agent].known(FieldName::Task), Some(&words));
+    let there = Deed::ReviewRun { run: run.run_id };
+    assert_eq!(rows[agent].opens.as_ref(), Some(&there));
+    let reply = Known::Words("Waits for your reply".into());
+    let mut mail = rows.iter().enumerate();
+    let mail = mail.find(|(_, row)| row.known(FieldName::Did) == Some(&reply));
+    let (mail, row) = mail.unwrap();
+    assert!(mail > agent && matches!(row.opens, Some(Deed::ShowItem { .. })));
+    assert!(
+        evidence.from[0]
+            .says
+            .ends_with("sample mail, tasks and plans")
+    );
+
+    let who = asked(&app, "Who is waiting for me?").await;
+    assert!(who.title.starts_with(&called), "{}", who.title);
+}
+
+#[tokio::test]
 async fn a_kept_answer_stays_as_it_was_read_and_its_link_finds_the_project_again() {
     let (tmp, kernel) = projects();
     let root = tmp.path();

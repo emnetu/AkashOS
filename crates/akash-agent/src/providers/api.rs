@@ -1,11 +1,16 @@
 use std::time::Duration;
 
 use akash_proto::ProviderId;
-use reqwest::{Client, Method, StatusCode, header::HeaderValue};
+use eventsource_stream::{EventStreamError, Eventsource};
+use futures_util::{Stream, StreamExt};
+use reqwest::{Client, Method, Response, StatusCode, header::HeaderValue};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use super::{Call, Problem, model};
+use super::{Call, Problem, Text, model};
+
+pub(super) const MAX_STREAM: usize = 1024 * 1024;
+pub(super) const MAX_TEXT: usize = 128 * 1024;
 
 #[derive(Clone)]
 pub(super) struct Api {
@@ -60,13 +65,14 @@ impl Api {
         }
     }
 
-    async fn request(
+    /// Sends a request with a key. Nobody has looked at the response yet.
+    pub async fn send(
         &self,
         id: ProviderId,
         key: &str,
         path: &str,
-        body: Option<Value>,
-    ) -> Call<Value> {
+        body: Option<&Value>,
+    ) -> Call<Response> {
         let method = if body.is_some() {
             Method::POST
         } else {
@@ -86,9 +92,19 @@ impl Api {
             ProviderId::Copilot => return Err(Problem::Method),
         };
         if let Some(body) = body {
-            request = request.json(&body);
+            request = request.json(body);
         }
-        let response = request.send().await.map_err(transport)?;
+        request.send().await.map_err(transport)
+    }
+
+    async fn request(
+        &self,
+        id: ProviderId,
+        key: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Call<Value> {
+        let response = self.send(id, key, path, body.as_ref()).await?;
         check_status(response.status())?;
         serde_json::from_slice(&body_bytes(response).await?).map_err(|_| Problem::InvalidOutput)
     }
@@ -118,24 +134,10 @@ impl Api {
         system: &str,
         input: &str,
     ) -> Call<String> {
-        let (path, body) = match id {
-            ProviderId::Claude => (
-                "messages",
-                json!({
-                    "model": model(id), "max_tokens": 3072,
-                    "system": system, "messages": [{"role": "user", "content": input}],
-                }),
-            ),
-            ProviderId::Gpt => (
-                "responses",
-                json!({
-                    "model": model(id), "store": false, "max_output_tokens": 3072,
-                    "instructions": system, "input": input, "reasoning": {"effort": "low"},
-                    "text": {"format": {"type": "json_object"}},
-                }),
-            ),
-            ProviderId::Copilot => return Err(Problem::Method),
-        };
+        let (path, mut body) = request_body(id, system, input)?;
+        if id == ProviderId::Gpt {
+            body["text"] = json!({"format": {"type": "json_object"}});
+        }
         let response = self.request(id, key, path, Some(body)).await?;
         let mut output = String::new();
         if id == ProviderId::Claude {
@@ -167,6 +169,78 @@ impl Api {
         }
         Ok(output)
     }
+
+    pub async fn stream_key(
+        &self,
+        id: ProviderId,
+        key: &str,
+        system: &str,
+        input: &str,
+        out: &mut impl Text,
+    ) -> Call<()> {
+        let (path, mut body) = request_body(id, system, input)?;
+        body["stream"] = true.into();
+        let response = self.send(id, key, path, Some(&body)).await?;
+        check_status(response.status())?;
+        match id {
+            ProviderId::Claude => claude(response, out).await,
+            ProviderId::Gpt => Self::gpt(response, out).await,
+            ProviderId::Copilot => unreachable!(),
+        }
+    }
+}
+
+fn request_body(id: ProviderId, system: &str, input: &str) -> Call<(&'static str, Value)> {
+    match id {
+        ProviderId::Claude => Ok((
+            "messages",
+            json!({
+                "model": model(id), "max_tokens": 3072,
+                "system": system, "messages": [{"role": "user", "content": input}],
+            }),
+        )),
+        ProviderId::Gpt => Ok((
+            "responses",
+            json!({
+                "model": model(id), "store": false, "max_output_tokens": 3072,
+                "instructions": system, "input": input, "reasoning": {"effort": "low"},
+            }),
+        )),
+        ProviderId::Copilot => Err(Problem::Method),
+    }
+}
+
+async fn claude(response: Response, out: &mut impl Text) -> Call<()> {
+    let mut stream = std::pin::pin!(events(response, MAX_STREAM, Problem::Interrupted));
+    let mut ended = false;
+    while let Some(event) = stream.next().await {
+        let data = event?;
+        let delta = &data["delta"];
+        match data["type"].as_str().ok_or(Problem::Interrupted)? {
+            "content_block_delta" if delta["type"] == "text_delta" => {
+                let text = delta["text"].as_str().ok_or(Problem::Interrupted)?;
+                out.delta(text).await?;
+            }
+            "message_delta" => match delta["stop_reason"].as_str() {
+                Some("end_turn" | "stop_sequence") => ended = true,
+                Some("refusal") => return Err(Problem::Rejected),
+                Some(_) => return Err(Problem::Interrupted),
+                None => {}
+            },
+            "message_stop" if ended => return Ok(()),
+            "message_stop" => return Err(Problem::Interrupted),
+            "error" => {
+                return Err(match data["error"]["type"].as_str() {
+                    Some("rate_limit_error") => Problem::RateLimit,
+                    Some("overloaded_error" | "api_error") => Problem::Outage,
+                    Some("timeout_error") => Problem::Timeout,
+                    _ => Problem::Rejected,
+                });
+            }
+            _ => {}
+        }
+    }
+    Err(Problem::Interrupted)
 }
 
 fn append_text(parts: &Value, kind: &str, output: &mut String) -> Call<()> {
@@ -193,15 +267,36 @@ pub(super) fn check_status(status: StatusCode) -> Call<()> {
 
 // A response, including an error page, can echo the authorization header.
 // Never put response text, a header or a transport error into an error.
-pub(super) async fn body_bytes(mut response: reqwest::Response) -> Call<Zeroizing<Vec<u8>>> {
+pub(super) async fn body_bytes(mut response: Response) -> Call<Zeroizing<Vec<u8>>> {
     let mut bytes = Zeroizing::new(Vec::new());
     while let Some(chunk) = response.chunk().await.map_err(transport)? {
-        if bytes.len() + chunk.len() > 128 * 1024 {
+        if bytes.len() + chunk.len() > MAX_TEXT {
             return Err(Problem::InvalidOutput);
         }
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+/// What a service sends while it answers. The limit holds for raw bytes, an event without
+/// an end included.
+pub(super) fn events(
+    response: Response,
+    mut limit: usize,
+    too_long: Problem,
+) -> impl Stream<Item = Call<Value>> {
+    let chunks = response.bytes_stream().map(move |chunk| {
+        let bytes = chunk.map_err(transport)?;
+        limit = limit.checked_sub(bytes.len()).ok_or(too_long)?;
+        Ok(bytes)
+    });
+    chunks.eventsource().map(|event| {
+        let event = event.map_err(|error| match error {
+            EventStreamError::Transport(problem) => problem,
+            _ => Problem::Interrupted,
+        })?;
+        serde_json::from_str(&event.data).map_err(|_| Problem::Interrupted)
+    })
 }
 
 pub(super) fn transport(error: reqwest::Error) -> Problem {

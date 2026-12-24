@@ -53,6 +53,16 @@ fn files(project: &ProjectId) -> Option<Arc<[String]>> {
              src/ui/mod.rs tests/checkout.rs tests/world.rs scripts/deploy.sh assets/logo.svg"
         }
         "akash-notes" => "README.md package.json notes/index.md",
+        // It is about the same things that somebody keeps.
+        "almanac" => {
+            "README.md package.json src/main.rs src/cards/note.rs src/cards/mail.rs
+             src/cards/task.rs src/cards/event.rs src/cards/photo.rs src/cards/memory.rs
+             src/pages/calendar.rs src/pages/inbox.rs src/pages/budget.rs src/packing.rs
+             src/passport.rs src/plan.rs src/floor.rs src/launch.rs src/dentist.rs src/lamp.rs
+             src/theme/dark.css src/theme/light.css src/undo.rs src/settings.rs src/help.rs
+             seed/notes.json seed/emails.json seed/tasks.json seed/photos/tokyo.webp
+             seed/photos/kamakura.webp docs/tokyo.md docs/headcount.md tools/pack.sh"
+        }
         _ => return None,
     };
     Some(files.split_whitespace().map(str::to_owned).collect())
@@ -102,6 +112,9 @@ pub(crate) fn here(so: &str) -> Here {
         at: None,
         in_code: false,
     };
+    if so == "almanac" {
+        here.places.push(place(&("almanac", None)));
+    }
     for so in so.split(", ").filter(|so| !so.is_empty()) {
         match so.split_once(' ') {
             Some(("text", size)) => here.settings.text_size = size.parse().unwrap(),
@@ -433,6 +446,46 @@ fn only_what_every_word_fits_is_deleted() {
     );
 }
 
+/// Nearly every word is the name of some file. That is no reason to have an agent work on
+/// something of theirs.
+#[test]
+fn an_open_project_takes_nothing_that_is_theirs() {
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let mut wrong = vec![];
+    for case in read(include_str!("open.txt")) {
+        let here = here("almanac");
+        let request = GlanceRequest {
+            query: case.asked.clone(),
+            utc_offset_min: TODAY.offset,
+            at: here.at.clone(),
+            ..GlanceRequest::default()
+        };
+        let glance = agent.glance(&request, here, &files, &reader).unwrap();
+        let offered: Vec<String> = glance.offers.iter().map(brief).collect();
+        let first = case.wanted.strip_suffix('*');
+        let right = match first {
+            Some(first) => offered.first().is_some_and(|offer| offer == first),
+            None => offered.join("; ") == case.wanted.replace("nothing", ""),
+        };
+        if !right {
+            wrong.push(format!(
+                "[{}] {} => {}, not {}",
+                case.group,
+                case.asked,
+                case.wanted,
+                offered.join("; ")
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 /// Whether something is for an agent depends on what else the words could mean. So these go the
 /// whole way of a glance, and only what is neither refused nor one of their things counts.
 #[test]
@@ -583,6 +636,13 @@ fn a_glance_offers_what_can_be_done_and_keeps_what_was_named() {
     let (offers, hits, _) = glance("light");
     assert_eq!(offers, "settings appearance");
     assert!(!hits.is_empty());
+    // A file that is called like one of their numbers, and like something in their mail.
+    let (offers, hits, headline) = glance("checkout.rs");
+    assert_eq!(
+        offers,
+        "open harbor src/checkout.rs; open harbor tests/checkout.rs"
+    );
+    assert!(hits.is_empty() && headline.is_none(), "{headline:?}");
     // One thing they have. "Open" can also say how things are.
     for (query, wanted) in [
         ("Open the note “Packing for Tokyo”", "item note-packing"),
@@ -827,4 +887,64 @@ fn while_typing() {
         100.0 * soon / f64::from(all)
     );
     println!("{asked} other sentences: an offer at {flashed} of {keys} letters: {seen:?}");
+}
+
+/// What stands first for the questions in a file, and how often that is right.
+/// `AKASH_PIECES=path cargo test -p akash-agent first_piece -- --ignored --nocapture`
+#[test]
+#[ignore = "counts how often the first piece is the right one"]
+fn first_piece() {
+    let text = std::fs::read_to_string(std::env::var("AKASH_PIECES").unwrap()).unwrap();
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let (mut right, mut second, mut wrong) = (0, 0, vec![]);
+    for case in read(&text) {
+        let request = GlanceRequest {
+            query: case.asked.clone(),
+            utc_offset_min: TODAY.offset,
+            at: case.here.at.clone(),
+            ..GlanceRequest::default()
+        };
+        let glance = agent.glance(&request, case.here, &files, &reader).unwrap();
+        let mut found: Vec<String> = glance.offers.iter().map(brief).collect();
+        let hits = glance.hits.iter().filter(|hit| hit.score > 0.0);
+        found.extend(hits.map(|hit| format!("things: {:?}", hit.item.kind()).to_lowercase()));
+        found.dedup();
+        if found.is_empty() {
+            found.push("nothing".into());
+        }
+        let fits = |found: &String| {
+            case.wanted
+                .split('|')
+                .any(|wanted| match wanted.strip_suffix('*') {
+                    Some(start) => found.starts_with(start),
+                    None => found == wanted,
+                })
+        };
+        match found.iter().position(fits) {
+            Some(0) => right += 1,
+            Some(_) => {
+                second += 1;
+                wrong.push(format!(
+                    "  second [{}] {} => {}  GOT {}",
+                    case.group,
+                    case.asked,
+                    case.wanted,
+                    found.join("; ")
+                ));
+            }
+            None => wrong.push(format!(
+                "  WRONG  [{}] {} => {}  GOT {}",
+                case.group,
+                case.asked,
+                case.wanted,
+                found.join("; ")
+            )),
+        }
+    }
+    println!(
+        "{}\n{right} right, {second} not first, {} wrong",
+        wrong.join("\n"),
+        wrong.len() - second
+    );
 }

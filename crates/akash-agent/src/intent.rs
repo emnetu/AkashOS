@@ -1208,6 +1208,22 @@ impl<'a> Reading<'a> {
             "join", "bundle", "include", "flip", "leaf", "spread", "review", "revisit", "examine",
             "inspect", "browse", "study", "scan", "skim",
         ];
+        const TELLING: &[&str] = &[
+            "summarise",
+            "summarize",
+            "explain",
+            "describe",
+            "outline",
+            "recap",
+            "condense",
+            "simplify",
+            "analyse",
+            "analyze",
+            "interpret",
+            "clarify",
+            "discuss",
+            "draft",
+        ];
         const OBJECT: &[&str] = &[
             "the",
             "our",
@@ -1254,10 +1270,18 @@ impl<'a> Reading<'a> {
             || Self::does(next, Self::is_kind);
         let unknown = matches!(token.mark, Mark::Plain) && !self.world.knows(&self.words[i].stem);
         let word = self.text(i);
+        // "Summarise what needs a reply" is about that, and not about summaries. Saying it is
+        // up to a model.
+        let asks = matches!(
+            self.text(token.at.end),
+            "what" | "why" | "how" | "who" | "which" | "where" | "when" | "whether"
+        );
         if object && token.at.len() == 1 && matches!(word, "draw" | "sketch" | "trace") {
             self.tokens[t].mark = Mark::Known(&[Sense::Shape(Shape::Chart)]);
         } else if token.at.len() == 1
-            && (object && unknown || (object || named) && SHOWING.contains(&word))
+            && (object && unknown
+                || (object || named || asks) && SHOWING.contains(&word)
+                || asks && TELLING.contains(&word))
         {
             self.tokens[t].mark = Mark::Known(&[Sense::Quiet]);
         }
@@ -2082,6 +2106,13 @@ impl<'a> Reading<'a> {
                 // "Where do I need to be at eleven?"
                 Sense::Ought if self.text(at.end) == "be" => {
                     self.clause.leans.push((ItemKind::Event, 1.5));
+                    spent = true;
+                }
+                // "Should I fly the lamps?" is still to be decided. No task says so, but whoever
+                // waits for it does.
+                Sense::Ought if t == 0 && matches!(self.text(at.end), "i" | "we") => {
+                    self.clause.leans.push((ItemKind::Email, 1.0));
+                    self.clause.leans.push((ItemKind::Note, 0.5));
                     spent = true;
                 }
                 Sense::Ought => {

@@ -16,7 +16,8 @@ use crate::{
     Error, Result,
     marks::{Mark, Marks},
     progress::{Amount, Meter},
-    seal::Name,
+    room::room_for,
+    seal::{LONGER, Name},
     store::{PIECE, Store, View},
 };
 
@@ -210,6 +211,15 @@ impl Inside {
 /// Sealed, each with its name.
 pub(crate) type Pieces = Vec<(Name, Vec<u8>)>;
 
+/// A project of which almost everything is stored.
+pub(crate) struct Walked {
+    pub whole: Whole,
+    /// What isn't stored yet. It belongs into the same change as the checkpoint.
+    pub rest: Pieces,
+    /// How much room all of it takes that wasn't stored before.
+    pub needs: u64,
+}
+
 /// What a walk found at one place.
 struct Found {
     node: Node,
@@ -245,6 +255,11 @@ pub(crate) struct Walk<'a> {
     at_ms: i64,
     meter: &'a Meter,
     known: HashSet<Name>,
+    /// How much room everything takes that isn't stored yet.
+    needs: u64,
+    /// There isn't that much. From then on everything is only counted, so that the error can
+    /// say how much it is.
+    full: bool,
     batch: Pieces,
     batch_bytes: usize,
     buffer: Vec<u8>,
@@ -266,6 +281,8 @@ impl<'a> Walk<'a> {
             at_ms,
             meter,
             known: store.names()?,
+            needs: 0,
+            full: false,
             batch: Vec::new(),
             batch_bytes: 0,
             buffer: vec![0; PIECE],
@@ -274,17 +291,19 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// Also returns the pieces that aren't stored yet. They belong into the same change as
-    /// the checkpoint. `None` when the project can't be read. `old` is the root of the newest
-    /// one: what it covers stays covered.
-    pub fn save(
-        mut self,
-        root: &RecoveryFolder,
-        old: Option<Name>,
-    ) -> Result<Option<(Whole, Pieces)>> {
+    /// `None` when the project can't be read. `old` is the root of the newest one: what it
+    /// covers stays covered.
+    pub fn save(mut self, root: &RecoveryFolder, old: Option<Name>) -> Result<Option<Walked>> {
         let saved = self.folder(root, false, old)?;
+        if self.full {
+            return Err(self.store.short(self.needs));
+        }
         self.marks.replace(self.new_marks);
-        Ok(saved.map(|(root, inside)| (Whole { root, inside }, self.batch)))
+        Ok(saved.map(|(root, inside)| Walked {
+            whole: Whole { root, inside },
+            rest: self.batch,
+            needs: self.needs,
+        }))
     }
 
     /// `git` is whether this is inside of Git's own folder. `None` when it can't be listed.
@@ -531,12 +550,19 @@ impl<'a> Walk<'a> {
     fn piece(&mut self, bytes: &[u8]) -> Result<Name> {
         let name = self.store.keys.name(&[bytes]);
         if self.known.insert(name) {
+            self.needs += room_for(bytes.len() as u32 + LONGER);
+            if self.full {
+                return Ok(name);
+            }
             let sealed = self.store.keys.seal(&name, bytes);
             self.batch_bytes += sealed.len();
             self.batch.push((name, sealed));
             if self.batch_bytes >= BATCH {
-                self.store.add(&mem::take(&mut self.batch))?;
                 self.batch_bytes = 0;
+                match self.store.add(&mem::take(&mut self.batch)) {
+                    Err(Error::Short { .. }) => self.full = true,
+                    added => added?,
+                }
             }
         }
         Ok(name)

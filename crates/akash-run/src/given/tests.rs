@@ -19,6 +19,7 @@ fn start_at(runs: &Runs, about: RunAbout) -> crate::Result<Run> {
         task: "Correct the opening hours.".into(),
         about: Some(about),
         may_change: MayChange::Everything,
+        others: 0,
         with: RunWith::Model {
             provider: ProviderId::Claude,
         },

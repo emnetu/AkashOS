@@ -23,10 +23,7 @@ use tokio::{
 };
 
 use super::{END_TIMEOUT, Identity, Problem, config, converse, failure};
-use crate::providers::worker::Halt;
-
-/// How long the model may stay silent. Writing a long file shows as signs of life.
-const SILENCE: Duration = Duration::from_secs(300);
+use crate::providers::worker::{Halt, SILENCE};
 
 /// What the handlers tell the conversation. They run in tasks of the SDK.
 pub(super) enum News {

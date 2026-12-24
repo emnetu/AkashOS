@@ -35,6 +35,8 @@ pub(crate) struct Told {
     pub kinds: Vec<String>,
     /// "Overdue", "important", "needs a reply".
     pub state: bool,
+    /// Every word is about one thing they have, or about a few.
+    pub exact: bool,
 }
 
 /// Verbs that nearly always mean software.
@@ -85,7 +87,8 @@ const PARTS: &str = "code test typo bug function method class module package cra
     comment branch version widget button header footer menu page form field input modal dialog sidebar navbar
     component toggle tooltip spinner animation scroll login logout signup dashboard settings layout
     style css font theme icon state variable constant file folder syntax regex string loop leak async
-    callback argument parameter interface feature app website site screen timeout token session selector";
+    callback argument parameter interface feature app website site screen timeout token session selector
+    struct enum trait macro handler middleware";
 
 /// Whether software is made of this, or it goes wrong with it.
 pub(crate) fn is_software(word: &str) -> bool {
@@ -95,6 +98,14 @@ pub(crate) fn is_software(word: &str) -> bool {
 
 fn has(row: &str, word: &str) -> bool {
     row.split_whitespace().any(|w| w == word)
+}
+
+/// What AkashOS keeps for somebody. Every other project has files that are called like that.
+const KEPT: &str = "note memo mail email message task todo reminder event appointment meeting
+    photo picture memory memorie";
+
+fn is_kept(word: &str) -> bool {
+    has(KEPT, word) || word.strip_suffix('s').is_some_and(|one| has(KEPT, one))
 }
 
 /// The verb, and where its object begins. After "would you mind" it is "fixing".
@@ -174,7 +185,8 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
     let rest = &words[from..];
     let object = |word: &&String| {
         let said = &said::read(std::slice::from_ref(*word), &[])[0];
-        !said.roles.meets(TINY | I) || files::is_name(word)
+        let all = has("everything anything something nothing", word);
+        !all && !said.roles.meets(TINY | I) || files::is_name(word)
     };
     // "Fix it", "translate this into French", "update me on the launch"
     let points = has("it this that these those them", rest.first()?);
@@ -193,23 +205,48 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
         .filter(|word| !about(word))
         .collect();
     let named = said::read(rest, &names).iter().find_map(|word| word.place);
-    // The projects that have something called like that.
-    let holds = |place: &&Place| {
-        let files = place.project.as_ref().and_then(files);
-        files.is_some_and(|files| telling.iter().any(|word| files::holds(&files, word)))
-    };
     let here_is = here.place().filter(|place| place.project.is_some());
+    let told = told();
+    // In a project, one shared word is not enough to be about a thing of theirs.
+    let fits = here_is.is_none() || told.explained.is_none_or(|all| all > 0.5);
+    let item = told.exact || told.time || told.item && fits;
+    // "The email" is theirs, so it proves nothing about software.
+    let kind = |word: &str| {
+        let said = |kind: &String| kind.split(' ').next() == Some(word);
+        is_kept(word) || told.kinds.iter().any(said)
+    };
+    // What it is done to: "tests" in "write tests for the inbox".
+    let starts = rest.iter().position(|word| object(&word))?;
+    let done_to = rest[starts..].iter().take_while(object).count();
+    let done_to = starts..starts + done_to;
+    // "The meeting" is theirs, and so are "a note about" and "my list". "A photo gallery" is
+    // still to be made, "the event handler" is no event, and "to jobs" is only a new name.
+    let mine = rest.iter().enumerate().any(|(at, word)| {
+        let before = at.checked_sub(1).map_or("", |at| rest[at].as_str());
+        let points = has("the our this that these those all", before);
+        let last = rest
+            .get(at + 1)
+            .is_none_or(|next| !object(&next) || next == "about");
+        let last = last && (points || done_to.contains(&at));
+        word == "my" || kind(word) && (last || item && points)
+    });
+    // The projects that have something called like that. One word of nearly everything is the
+    // name of some file, so that counts for nothing where a kind of thing is named. Where one of
+    // their things explains the words, one file has to do that as well.
+    let holds = |place: &&Place| {
+        let Some(files) = place.project.as_ref().and_then(files) else {
+            return false;
+        };
+        let mut words = telling.iter().filter(|word| !kind(word));
+        match item {
+            _ if mine => false,
+            true => files::holds_all(&files, &telling),
+            false => words.any(|word| files::holds(&files, word)),
+        }
+    };
     let holding: Vec<&Place> = match here_is {
         Some(place) => Some(place).filter(holds).into_iter().collect(),
         None => here.places.iter().filter(holds).collect(),
-    };
-    let told = told();
-    let item = told.item || told.time;
-    // "The email" is theirs, so it proves nothing about software.
-    let kind = |word: &str| {
-        told.kinds
-            .iter()
-            .any(|said| said.split(' ').next() == Some(word))
     };
     let proves = |word: &&String| about(word) && !kind(word) || files::is_name(word);
     // What AkashOS itself can be told about is software as well: "darker", "shortcuts", "undo".
@@ -238,20 +275,13 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
         || !holding.is_empty()
         || named.is_some();
     let outside = !software && told.refused.is_some_and(|what| !FILES_DO.contains(&what));
-    // "The meeting" is theirs, and so are "a note about" and "my list". "A photo gallery" is
-    // still to be made.
-    let mine = rest.iter().enumerate().any(|(at, word)| {
-        let before = at.checked_sub(1).map_or("", |at| rest[at].as_str());
-        let last = rest
-            .get(at + 1)
-            .is_none_or(|next| !object(&next) || next == "about");
-        word == "my" || kind(word) && (last || has("the our this that these those all", before))
-    });
     let theirs = item || told.person || mine;
+    let part = rest[done_to].last();
+    let part = part.is_some_and(|word| about(&word) && !kind(word));
     let meant = !outside
         && match here_is {
             Some(_) if has(DOES, &verb) => software || !theirs,
-            Some(_) => software && !(mine && has(ASKS, &verb)),
+            Some(_) => software && (part || !(mine && has(ASKS, &verb))),
             None => software && !item,
         };
     if !meant {
