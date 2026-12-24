@@ -107,9 +107,13 @@ fn mail(id: &str, from: &str, importance: Importance) -> Item {
 }
 
 fn event(id: &str, start_ms: i64) -> Item {
+    lasting(id, start_ms, HOUR)
+}
+
+fn lasting(id: &str, start_ms: i64, ms: i64) -> Item {
     let body = Event {
         start_ms,
-        end_ms: start_ms + HOUR,
+        end_ms: start_ms + ms,
         place: None,
         people: vec![],
         detail: None,
@@ -296,4 +300,36 @@ fn who_waits_is_somebody_and_never_a_task() {
         who(&[], &items[..1]),
         "Nobody is waiting for you right now."
     );
+}
+
+/// It is on all day, so nobody has to be there at midnight.
+#[test]
+fn a_whole_day_never_needs_somebody_at_an_hour() {
+    let summer_ends = lasting("event-3", TODAY, DAY + HOUR);
+    let until_the_last_minute = lasting("event-2", TODAY, DAY - MINUTE);
+    let days = [
+        lasting("event-1", TODAY, DAY),
+        until_the_last_minute,
+        summer_ends,
+        lasting("event-4", TODAY, 3 * DAY),
+    ];
+    assert_eq!(told(&[], &days).0, "Nothing needs you right now.");
+    // Ten hours from midnight are a night shift, and that began long ago.
+    let night = lasting("event-5", TODAY, 11 * HOUR);
+    assert_eq!(told(&[], &[night]).0, "Nothing needs you right now.");
+}
+
+#[test]
+fn what_began_counts_for_its_first_quarter_of_an_hour() {
+    let title = |began: i64| {
+        let workshop = lasting("event-1", CLOCK.now_ms - began, 8 * HOUR);
+        told(&[], &[workshop]).0
+    };
+    assert_eq!(title(0), "Something in your calendar began at 10:00.");
+    assert_eq!(
+        title(15 * MINUTE),
+        "Something in your calendar began at 09:45."
+    );
+    assert_eq!(title(16 * MINUTE), "Nothing needs you right now.");
+    assert_eq!(title(5 * HOUR), "Nothing needs you right now.");
 }

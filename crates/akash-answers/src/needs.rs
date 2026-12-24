@@ -14,6 +14,8 @@ use crate::{
 };
 
 const HOUR: i64 = 3_600_000;
+/// Whoever isn't there by then knows about it, or isn't coming.
+const LATE: i64 = 15 * 60_000;
 
 /// Why it needs somebody, and with that how long it can wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -213,7 +215,8 @@ fn own_need(at: usize, item: &Item, clock: Clock) -> Option<Need> {
         }
         ItemBody::Event(event) if event.end_ms > clock.now_ms && today(event.start_ms) => {
             let start = event.start_ms;
-            if !soon(start) {
+            let goes_on = clock.now_ms - start > LATE;
+            if !soon(start) || goes_on || clock.takes_whole_days(start, event.end_ms) {
                 return None;
             }
             let time = clock.time(start);
