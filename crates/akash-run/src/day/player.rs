@@ -268,31 +268,32 @@ impl Now {
 
     /// What only the files had for it doesn't come any more.
     pub fn nothing_else(&mut self, who: &RunId) {
-        self.coming.retain(|event| {
+        let stays = |event: &Event| {
             let told = matches!(
                 event.what,
                 What::Hears { .. } | What::Reads { .. } | What::Answers { .. } | What::Listens
             );
             told || event.who != *who
-        });
+        };
+        self.coming.retain(stays);
+        if let Some(held) = self.held.get_mut(who) {
+            held.events.retain(stays);
+        }
     }
 
     /// Nothing more comes from it until it goes on.
     pub fn hold(&mut self, who: &RunId, since: Time, with: Option<RunId>) {
         let coming = std::mem::take(&mut self.coming);
-        let (hers, others): (Vec<_>, Vec<_>) = coming
+        let (events, others): (Vec<_>, Vec<_>) = coming
             .into_iter()
             .partition(|event| self.doer(event).as_ref() == Some(who));
         self.coming = others.into();
-        let events = hers;
-        self.held.insert(
-            who.clone(),
-            Held {
-                since,
-                with,
-                events,
-            },
-        );
+        let held = Held {
+            since,
+            with,
+            events,
+        };
+        self.held.insert(who.clone(), held);
     }
 
     /// It goes on: everything it had before it comes as much later as it was stopped.

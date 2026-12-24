@@ -20,9 +20,10 @@ use crate::{
 /// How long until an agent has a step in which it takes up what the person did.
 const NOTICES: i64 = 2_500;
 /// Many don't all have it at the same moment.
-const APART: i64 = 2_300;
-/// Until it has asked its question again, or is done again.
-const AGAIN: i64 = 11 * SECOND;
+const APART: i64 = SECOND;
+const ASKS_AGAIN: i64 = 8 * SECOND;
+/// Longer than anything takes that an agent starts because of the person's words.
+const RESTS: i64 = 14 * SECOND;
 
 const NO_RIGHTS: &str = "This is the sample day. There are no files behind it, so there is \
                          nothing to allow or to forbid.";
@@ -71,17 +72,20 @@ impl Day {
                 return Ok(stopped);
             }
             for who in now.scene.below(run) {
-                let it = now.run(&who)?;
-                if !active(it.state) {
+                // Whoever was stopped before stays so when this one goes on.
+                if now.held.contains_key(&who) {
                     continue;
                 }
+                let it = now.run(&who)?;
                 let own = who == *run;
-                let text = match own {
-                    true => "You stopped it.".to_owned(),
-                    false => format!("You stopped {}, and so it stopped too.", stopped.name),
-                };
-                let because = format!("{text} {}", in_its_copy(it.changed as usize));
-                now.does(at, &who, What::Stops { text, because });
+                if active(it.state) {
+                    let text = match own {
+                        true => "You stopped it.".to_owned(),
+                        false => format!("You stopped {}, and so it stopped too.", stopped.name),
+                    };
+                    let because = format!("{text} {}", in_its_copy(it.changed as usize));
+                    now.does(at, &who, What::Stops { text, because });
+                }
                 now.hold(&who, at, (!own).then(|| run.clone()));
             }
             now.run(run)
@@ -131,58 +135,57 @@ impl Day {
     pub(crate) fn say(&self, say: RunSay) -> Result<RunSaid> {
         let text = words(&say.text, WORDS).ok_or(WORDLESS)?;
         self.acts(|now, at| {
-            let id = now.next_id();
-            let meant: Vec<Run> = match &say.to {
+            let mut meant = now.scene.runs();
+            let by_name = match &say.to {
                 RunAudience::Runs { runs } => {
-                    let runs = runs.iter().map(|run| now.run(run));
-                    runs.collect::<Result<_>>()?
+                    for run in runs {
+                        now.run(run)?;
+                    }
+                    meant.retain(|run| runs.contains(&run.run_id));
+                    true
                 }
                 RunAudience::Tree { run } => {
                     let tree = now.scene.below(&now.run(run)?.run_id);
-                    let runs = tree.iter().map(|run| now.run(run));
-                    runs.collect::<Result<_>>()?
+                    meant.retain(|run| tree.contains(&run.run_id));
+                    false
                 }
                 RunAudience::Project { project_id } => {
-                    let mut runs = now.scene.runs();
-                    runs.retain(|run| run.project_id.as_ref() == Some(project_id));
-                    runs
+                    meant.retain(|run| run.project_id.as_ref() == Some(project_id));
+                    false
                 }
-                RunAudience::Everyone => now.scene.runs(),
+                RunAudience::Everyone => false,
             };
-            let by_name = matches!(say.to, RunAudience::Runs { .. });
 
-            let (mut heard, mut missed, mut awake) = (Vec::new(), Vec::new(), 0);
+            let id = now.next_id();
+            let (mut heard, mut missed) = (Vec::new(), Vec::new());
             // Whoever started last is the first to have a step.
-            for run in meant.into_iter().rev() {
-                let why = match by_name && !active(run.state) {
-                    true => {
-                        let message = Some((id.clone(), text.clone()));
-                        now.goes_on(at, &run.run_id, message)
-                            .err()
-                            .map(|error| error.to_string())
+            let mut later = meant.len() as i64;
+            for run in meant {
+                later -= 1;
+                let who = run.run_id;
+                // The one above may just have taken it along.
+                let why = if by_name && !active(now.run(&who)?.state) {
+                    let message = Some((id.clone(), text.clone()));
+                    let went_on = now.goes_on(at, &who, message);
+                    went_on.err().map(|error| error.to_string())
+                } else {
+                    let over = now.over(&who);
+                    if over.is_none() {
+                        now.hears(at, &who, &id, &text, Some(NOTICES + APART * later));
                     }
-                    false => now.over(&run.run_id),
+                    over
                 };
-                if let Some(why) = why {
-                    missed.push(RunMissed {
-                        run_id: run.run_id,
-                        why,
-                    });
-                    continue;
+                match why {
+                    Some(why) => missed.push(RunMissed { run_id: who, why }),
+                    None => heard.push(who),
                 }
-                if active(run.state) || !by_name {
-                    let wakes = Some(NOTICES + APART * awake);
-                    now.hears(at, &run.run_id, &id, &text, wakes);
-                    awake += i64::from(active(run.state));
-                }
-                heard.push(run.run_id);
             }
             if heard.is_empty() {
                 let why = missed.pop().map(|missed| missed.why);
                 let why = why.unwrap_or("Nobody is there who could hear this.".into());
                 return Err(Error::Conflict(why));
             }
-            now.said_to(id, &heard, missed)
+            Ok(now.said_to(id, &heard, missed))
         })
     }
 
@@ -209,7 +212,7 @@ impl Day {
             for who in &spared {
                 now.does(at, who, What::Forgets { id: id.clone() });
             }
-            now.said_to(id, &spared, missed)
+            Ok(now.said_to(id, &spared, missed))
         })
     }
 }
@@ -246,14 +249,14 @@ impl Now {
         })
     }
 
-    fn said_to(&self, id: String, to: &[RunId], missed: Vec<RunMissed>) -> Result<RunSaid> {
+    fn said_to(&self, id: String, to: &[RunId], missed: Vec<RunMissed>) -> RunSaid {
         let mut runs = self.scene.runs();
         runs.retain(|run| to.contains(&run.run_id));
-        Ok(RunSaid {
+        RunSaid {
             message_id: MessageId(id),
             runs,
             missed,
-        })
+        }
     }
 
     /// With everyone who stopped because it did.
@@ -288,22 +291,22 @@ impl Now {
         });
         self.starts_again(at, who, text)?;
         for below in tree {
-            let text = format!("It goes on, because {} does.", run.name);
-            self.starts_again(at, &below, text)?;
+            if self.run(&below)?.state == RunState::Stopped {
+                let text = format!("It goes on, because {} does.", run.name);
+                self.starts_again(at, &below, text)?;
+            } else {
+                self.release(&below, at);
+            }
         }
         if let Some((id, words)) = words {
             self.hears(at, who, &id, &words, None);
         }
-        // Nothing more is written down for it, so it ends as it did before.
         if !stopped {
-            let step = Step::new(RunStepKind::Finished, "Done again. Nothing has changed.");
-            self.plan(at, AGAIN, who, What::Does(step));
-            let ends = What::Ends {
+            let rests = What::Rests {
                 because: run.because,
                 report: run.report.map(|report| report.0),
-                seen: true,
             };
-            self.plan(at, AGAIN, who, ends);
+            self.plan(at, RESTS, who, rests);
         }
         Ok(())
     }
@@ -315,10 +318,10 @@ impl Now {
         self.plan(at, NOTICES, who, What::Listens);
         let taken_back = |state: &QuestionState| matches!(state, QuestionState::Withdrawn { .. });
         if let Some(question) = question.filter(|question| taken_back(&question.state)) {
-            let text = format!("Asked you again: {}", question.before.0);
+            let text = format!("Asked you again: {}", question.sentence());
             let step = Step::new(RunStepKind::Asked, text);
-            self.plan(at, AGAIN, who, What::Does(step));
-            self.plan(at, AGAIN, who, What::Asks);
+            self.plan(at, ASKS_AGAIN, who, What::Does(step));
+            self.plan(at, ASKS_AGAIN, who, What::Asks);
         }
         Ok(())
     }

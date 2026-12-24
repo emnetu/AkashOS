@@ -61,7 +61,7 @@ impl Actor {
 
     pub fn apply(&mut self, what: &What, at_ms: i64, clock: &Clock) {
         match what {
-            What::Begins => {}
+            What::Begins | What::Listens | What::Rests { .. } => {}
             What::Hears {
                 id,
                 from,
@@ -147,7 +147,6 @@ impl Actor {
             }
             What::Seen => self.run.seen = true,
             What::Forgets { id } => self.messages.retain(|message| message.message_id.0 != *id),
-            What::Listens => {}
         }
     }
 

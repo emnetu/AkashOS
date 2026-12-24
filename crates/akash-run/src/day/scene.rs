@@ -57,6 +57,7 @@ impl Scene {
             return;
         };
         match &event.what {
+            What::Listens | What::Rests { .. } => return,
             What::Does(step) => self.makes(place, step, at_ms),
             What::Asks => self.agents[place].run.question = self.question(&event.who, at_ms),
             _ => {}
