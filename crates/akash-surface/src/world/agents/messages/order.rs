@@ -14,10 +14,17 @@ use crate::world::{agents::review, state::Key};
 pub(super) enum Action {
     Words(MessageId),
     Applied { run: RunId, step: u32, at_ms: i64 },
-    Elsewhere(String),
+    Elsewhere { how: String, by: Option<Deed> },
 }
 
 impl Action {
+    fn undo_on_line(&self, shown: &Deed) -> bool {
+        match self {
+            Self::Elsewhere { by, .. } => by.as_ref() == Some(shown),
+            _ => !matches!(shown, Deed::Undo { .. } | Deed::ActOnItem { .. }),
+        }
+    }
+
     fn applied(run: &Run) -> Option<Self> {
         (run.can_undo
             && run.under.is_none()
@@ -53,7 +60,7 @@ fn next<'a>(
     shown: Option<&Deed>,
 ) -> Result<Next<'a>, &'static str> {
     let newer = change.filter(|c| c.seq > before);
-    if newer.is_none() && matches!(action, Action::Elsewhere(_)) {
+    if newer.is_none() && matches!(action, Action::Elsewhere { .. }) {
         return Ok(Next::Local(action));
     }
     match shown {
@@ -95,7 +102,7 @@ impl Mail {
     pub(super) fn remember(self, last: Last) {
         // Confirmations need not come back in the order of the presses.
         self.order.update_value(|all| {
-            if matches!(last.action, Action::Elsewhere(_)) {
+            if matches!(last.action, Action::Elsewhere { .. }) {
                 all.clear();
             }
             let at = all.partition_point(|entry| entry.turn < last.turn);
@@ -103,12 +110,12 @@ impl Mail {
         });
     }
 
-    pub(in super::super) fn elsewhere(self, turn: Key, how: String) {
+    pub(in super::super) fn elsewhere(self, turn: Key, how: String, by: Option<Deed>) {
         // Stop Ctrl Z here immediately, including while History is still answering.
         self.remember(Last {
             turn,
             head: None,
-            action: Action::Elsewhere(how),
+            action: Action::Elsewhere { how, by },
         });
         spawn_local(async move {
             let before = head().await;
@@ -151,8 +158,9 @@ impl Mail {
         let undo = world
             .said
             .with_untracked(|said| said.as_ref()?.undo.clone());
-        if !matches!(last.action, Action::Elsewhere(_))
-            && matches!(&undo, Some(deed) if !matches!(deed, Deed::Undo { .. } | Deed::ActOnItem { .. }))
+        if undo
+            .as_ref()
+            .is_some_and(|deed| last.action.undo_on_line(deed))
         {
             return false;
         }
@@ -164,7 +172,7 @@ impl Mail {
             return true;
         }
         let Some(Ok(before)) = last.head else {
-            if let Action::Elsewhere(how) = last.action {
+            if let Action::Elsewhere { how, .. } = last.action {
                 world.say(how, None);
             } else {
                 world.trouble("The order of changes wasn’t confirmed. Use the button beside what you want to take back.");
@@ -200,7 +208,7 @@ impl Mail {
                     world.said.set(None);
                     world.run(Deed::Undo { change: Some(seq) });
                 }
-                Ok(Next::Local(Action::Elsewhere(how))) => world.say(how.clone(), None),
+                Ok(Next::Local(Action::Elsewhere { how, .. })) => world.say(how.clone(), None),
                 Ok(Next::Local(Action::Words(id))) => {
                     world.said.set(None);
                     self.withdraw(crew, id.clone());
@@ -306,7 +314,10 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let mail = Mail::new();
-        let save = Action::Elsewhere("Open the file and press Undo save.".into());
+        let save = Action::Elsewhere {
+            how: "Open the file and press Undo save.".into(),
+            by: None,
+        };
         let words = Action::Words(MessageId("message".into()));
         mail.remember(Last {
             turn: 1,
@@ -341,6 +352,23 @@ mod tests {
                 Ok(Next::Local(&save))
             );
         });
+    }
+
+    #[test]
+    fn a_project_change_only_yields_to_its_own_undo_on_the_line() {
+        let by = Deed::Undo { change: Some(9) };
+        let later = Action::Elsewhere {
+            how: "Open the project.".into(),
+            by: Some(by.clone()),
+        };
+        assert!(later.undo_on_line(&by));
+        assert!(!later.undo_on_line(&Deed::Undo { change: Some(8) }));
+        assert_eq!(next(&later, 8, None, None), Ok(Next::Local(&later)));
+        let saved = Action::Elsewhere {
+            how: "Open the file.".into(),
+            by: None,
+        };
+        assert!(!saved.undo_on_line(&by));
     }
 
     #[test]
