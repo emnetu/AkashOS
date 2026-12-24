@@ -137,7 +137,7 @@
           "state": "working"
         }
       ],
-      "line": "In one step for 89 minutes. 5 messages are waiting.",
+      "line": "2 of 6 places still don't fit. 5 messages are waiting.",
       "summary": "Joins what five agents made into one evening. Four of them changed the same file, and 2 of 6 places in it still don't fit.",
       "messages_waiting": 5,
       "steps": [
@@ -1286,7 +1286,7 @@
         }
       ],
       "line": "Stuck: finished 2 hours ago, but there's no free place.",
-      "summary": "The fix is ready and passed every check.",
+      "summary": "Every update emptied the folder where Tinwave kept the last station. It's now kept with the settings, and the fix passed every check.",
       "messages_waiting": 0,
       "stuck": {
         "since": { "day": 0, "time": "13:20" },
