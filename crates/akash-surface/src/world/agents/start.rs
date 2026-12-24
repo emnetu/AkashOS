@@ -377,6 +377,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             };
             let text = match run.by {
                 RunAgent::Practice => format!("Started a practice agent in {}.", run.project),
+                RunAgent::Sample => format!("Started {} in {}.", run.name, run.project),
                 RunAgent::Model { .. } => format!("Started Copilot in {}.", run.project),
             };
             super::reader::heard(world, &run);

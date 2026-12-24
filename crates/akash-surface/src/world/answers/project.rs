@@ -150,7 +150,7 @@ impl Asked {
         let before = before.and_then(|id| untrack(|| reader::one(world, id)));
         let same = |run: &Run| match &run.by {
             RunAgent::Model { provider: by, .. } => *by == provider,
-            RunAgent::Practice => true,
+            RunAgent::Practice | RunAgent::Sample => true,
         };
         if let Some(run) = before.filter(same) {
             let again = RunResume {

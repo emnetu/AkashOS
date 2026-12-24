@@ -194,6 +194,10 @@ pub struct Made {
     pub step: u32,
     /// Counts on when the file is written again, also by another agent in the same copy.
     pub version: u32,
+    /// The version before this one, for as long as it can still be fetched. It isn't listed any
+    /// more.
+    #[serde(default)]
+    pub before: Option<MadeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,8 +214,8 @@ pub enum MadeWhat {
 
 /// `POST /api/run/picture`: answers with a PNG, JPEG or WebP picture. AkashOS draws it from
 /// what the agent wrote, also from an SVG. The window never gets the agent's own bytes. 404
-/// when there is a newer version, or when an agent has deleted the file. That one isn't listed
-/// any more either.
+/// when an agent has deleted the file, and for a version that was replaced, unless the newer
+/// one names it as the one [`before`](Made::before).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PictureOf {

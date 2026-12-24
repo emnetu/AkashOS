@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Offer, ProjectId, RunId, SessionId};
+use crate::{Offer, ProjectId, RunId, SampleDay, SessionId};
 
 /// Stable across restarts, unlike a [`ProjectId`]. It never contains a path.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -18,6 +18,9 @@ pub struct World {
     pub places: Vec<Place>,
     /// Where the person was looking last. `PUT /api/world/view`.
     pub view: Option<Viewpoint>,
+    /// Set when everything here is invented.
+    #[serde(default)]
+    pub sample: Option<SampleDay>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

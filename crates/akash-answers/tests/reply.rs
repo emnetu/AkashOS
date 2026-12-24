@@ -15,6 +15,7 @@ fn step(seq: u32, at_ms: i64, kind: RunStepKind, text: &str) -> RunStep {
         path: None,
         said: None,
         run: None,
+        shows: None,
     }
 }
 

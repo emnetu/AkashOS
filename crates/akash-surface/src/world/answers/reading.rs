@@ -211,6 +211,7 @@ mod tests {
                 path: path.map(Into::into),
                 said: said.map(|said| Said(said.into())),
                 run: None,
+                shows: None,
             })
         };
         let says = |text: &str| Some(text.to_owned());
