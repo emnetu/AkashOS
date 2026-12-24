@@ -35,8 +35,17 @@ pub fn Change(work: Work) -> impl IntoView {
     let tallest = pulls.tallest();
     let tallest = move || tallest.get().unwrap_or_default();
     view! {
-        <article class="w-work-one" aria-label=move || name.get() style=("--tall", tallest)>
+        <article class="w-work-one" aria-label=move || name.get() style=("--tall", tallest)
+            style:display=move || work.review_alone().then_some("grid")>
             <div class="w-work-shows">
+                <Show when=move || work.review_alone()>
+                    <div class="line">
+                        <button class="link" data-field="pull-back" on:click=move |_| work.back_to_pulls()>
+                            "Back to pull requests " <kbd>"Esc"</kbd>
+                        </button>
+                        <strong>{move || name.get()}</strong>
+                    </div>
+                </Show>
                 <Sides work />
                 <Spoken work />
                 <For work />

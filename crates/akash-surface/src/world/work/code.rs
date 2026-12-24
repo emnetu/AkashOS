@@ -1,6 +1,7 @@
 //! The files that are open in a project, one below the other. One of them shows its lines.
 
 use leptos::{either::Either, html, prelude::*};
+use wasm_bindgen::JsCast;
 
 use super::{
     areas,
@@ -29,8 +30,16 @@ pub fn Code(work: Work) -> impl IntoView {
     Effect::new(move |_| {
         let shows = if is_empty.get() { "project" } else { "files" };
         let frame = node.get().and_then(|node| node.closest(".w-full").ok()?);
-        if let Some(frame) = frame {
+        if let Some(frame) = frame.and_then(|frame| frame.dyn_into::<web_sys::HtmlElement>().ok()) {
             let _ = frame.set_attribute("data-work", shows);
+            // A project can be wider than the window. Let the review's own
+            // container query see just the usable width, even at reading zoom.
+            if day() {
+                let width = format!("{}px", work.review_width());
+                let _ = frame.style().set_property("max-width", &width);
+            } else {
+                let _ = frame.style().remove_property("max-width");
+            }
         }
     });
     view! {
@@ -39,7 +48,13 @@ pub fn Code(work: Work) -> impl IntoView {
             class="w-work"
             data-empty=move || is_empty.get().then_some("")
             data-pulls=move || has_pulls().then_some("")
-            on:keydown=move |event| {
+            on:keydown=move |event: web_sys::KeyboardEvent| {
+                if !event.default_prevented() && !event.is_composing()
+                    && event.key() == "Escape" && untrack(|| work.review_alone()) {
+                    event.prevent_default();
+                    work.back_to_pulls();
+                    return;
+                }
                 work.area.needed.leads(work, &event);
                 work.hears_yes(&event);
             }
