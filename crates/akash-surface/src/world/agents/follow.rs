@@ -3,12 +3,11 @@ use akash_proto::{
     RunStepKind,
 };
 use leptos::{html, prelude::*};
-use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlElement, KeyboardEvent};
+use web_sys::KeyboardEvent;
 
 use super::{
-    Asked, Crew, New, Place, Thing, World, areas, question, reader, review, things_in, together,
+    Asked, Crew, New, Place, Thing, World, areas, messages, question, reader, review, things_in, together, tree,
 };
 use crate::{
     live,
@@ -18,6 +17,10 @@ use crate::{
 pub(super) fn latest<'a>(runs: impl Iterator<Item = &'a Run>) -> Option<&'a Run> {
     runs.filter(|run| !reader::only_reads(run))
         .max_by_key(|run| (run.since_ms.max(run.last.at_ms), run.started_ms))
+}
+
+pub(super) fn closed(run: &Run) -> bool {
+    run.refused
 }
 
 pub(super) fn status(run: &Run) -> &'static str {
@@ -30,6 +33,8 @@ pub(super) fn status(run: &Run) -> &'static str {
         _ if run.last.kind == RunStepKind::Undone => "Undone",
         RunState::Ready if run.changed == 0 => "No changes",
         RunState::Ready | RunState::Reported => "Finished",
+        RunState::Stopped if run.cut_off => "Interrupted",
+        RunState::Stopped if closed(run) => "Nothing applied. Copy kept.",
         RunState::Stopped => "Stopped",
         RunState::Failed => "Failed",
     }
@@ -122,7 +127,7 @@ pub(super) fn furnish(crew: Crew) {
     });
 }
 
-fn reach(run: &Run) -> String {
+pub(super) fn reach(run: &Run) -> String {
     let change = match &run.may_change {
         MayChange::Everything => "May change text in the copy.".into(),
         MayChange::Only { paths } => format!("May change only {}.", paths.join(", ")),
@@ -134,6 +139,7 @@ fn reach(run: &Run) -> String {
     let who = match run.by {
         RunAgent::Practice => "Practice only. No model takes part.",
         RunAgent::Sample => "Sample data. Nobody is at work.",
+        RunAgent::Model { .. } if super::start::stand_in(&run.by) => "Nothing goes to GitHub.",
         RunAgent::Model {
             provider: ProviderId::Copilot,
             ..
@@ -150,6 +156,7 @@ fn scope(agent: &RunAgent) -> &'static str {
     match agent {
         RunAgent::Practice => "Only its copy. No model.",
         RunAgent::Sample => "Sample data. Nobody is at work.",
+        RunAgent::Model { .. } if super::start::stand_in(agent) => "Local test stand-in. No model.",
         RunAgent::Model { .. } => "Only its copy. Its provider gets your task and what it reads.",
     }
 }
@@ -160,6 +167,7 @@ pub(super) fn project_agent(crew: Crew, place: Place) -> Option<RunId> {
         let mut here = runs.iter().filter(|run| {
             crew.in_place(run, place)
                 && !reader::only_reads(run)
+                && !closed(run)
                 && !matches!(
                     run.state,
                     RunState::Ready | RunState::Reported | RunState::Applied
@@ -173,12 +181,21 @@ pub(super) fn project_agent(crew: Crew, place: Place) -> Option<RunId> {
 #[component]
 pub fn ProjectLine(place: Place) -> impl IntoView {
     let crew = Crew::of(World::expect());
+    let team = Memo::new(move |_| tree::in_project(crew, place));
     let one = Memo::new(move |_| {
         place.project.track();
         place.name.track();
         project_agent(crew, place)
     });
     move || {
+        if team.get() {
+            return Some(view! {
+                <button class="link" hidden=move || reader::deciding(crew.world)
+                    on:click=move |_| { super::open_tree(crew.world, place); }>
+                    "See the agents"
+                </button>
+            }.into_any());
+        }
         let run = crew.find(&one.get()?)?;
         let name = crew.label(&run);
         let id = StoredValue::new(run.run_id);
@@ -224,13 +241,12 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
             })
         };
         Some(view! {
-            <p class="line w-agents-project-line">
+            <p class="line w-agents-project-line" hidden=move || reader::deciding(crew.world)>
                 <button class="link" on:mousedown=|e| e.prevent_default()
                     on:click=move |_| crew.follow(&id.get_value())>"Follow " {name}</button>
                 <span>{now}</span>
                 <small>{scope(&run.by)}</small>
                 <button class="link" aria-keyshortcuts=shortcut on:mousedown=|e| e.prevent_default()
-                    hidden=move || id.with_value(|id| reader::answering(crew.world, id))
                     on:keydown=|e| if super::held_enter(&e) { e.prevent_default(); }
                     disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { crew.toggle(id.get_value()); }>
@@ -238,7 +254,7 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
                     {move || if matches!(status.get(), Some((true, _, _))) { "Let it go on" } else { "Stop" }}
                 </button>
             </p>
-        })
+        }.into_any())
     }
 }
 
@@ -271,10 +287,8 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
     let common = Memo::new(move |_| {
         crew.runs.with(|runs| {
             let practice = runs.first()?.by == RunAgent::Practice;
-            if runs
-                .iter()
-                .any(|run| (run.by == RunAgent::Practice) != practice)
-            {
+            if runs.iter().any(|run| (run.by == RunAgent::Practice) != practice
+                || run.by == RunAgent::Sample || super::start::stand_in(&run.by)) {
                 None
             } else if practice {
                 Some("They can only change their copies. No model takes part.")
@@ -295,19 +309,7 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
         let Some(grid) = grid.get_untracked() else {
             return;
         };
-        let down = e.key() == "ArrowDown";
-        let next = match grid.query_selector("li:focus-within").ok().flatten() {
-            Some(row) if down => row.next_element_sibling(),
-            Some(row) => row.previous_element_sibling(),
-            None if down => grid.first_element_child(),
-            None => grid.last_element_child(),
-        };
-        if let Some(button) = next
-            .and_then(|row| row.query_selector("button").ok().flatten())
-            .and_then(|button| button.dyn_into::<HtmlElement>().ok())
-        {
-            let _ = button.focus();
-        }
+        tree::move_by(&grid, e.key() == "ArrowDown");
     };
     let questions = Memo::new(move |_| {
         crew.runs.with(|runs| {
@@ -323,7 +325,8 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
         })
     });
     view! {
-        <section class="w-agents-follow" aria-label="All agents" on:keydown=key>
+        <section class="w-agents-follow" aria-label="All agents" on:keydown=key
+            inert=move || reader::deciding(crew.world)>
             <div class="w-agents-roll">
                 <Show when=move || rows.with(Vec::is_empty)>
                     <p role="status">"Nobody is working for you."</p>
@@ -337,17 +340,16 @@ pub(super) fn All(crew: Crew, thing: Thing) -> impl IntoView {
                     />
                 </ul>
             </div>
-            <footer class="w-agents-actions">
+            <footer class="w-agents-actions" hidden=move || reader::deciding(crew.world)>
                 {move || questions.get().map(|(asked, label)| view! {
                     <button class="primary" data-first
-                        hidden={let id = asked.run.clone(); move || reader::answering(crew.world, &id)}
                         on:click=move |_| crew.show(asked.clone())>
                         {label}
                     </button>
                 })}
                 <small><kbd>"↑ ↓"</kbd> " Choose " <kbd>"→"</kbd> " Follow"</small>
                 <small>{move || common.get()}</small>
-                <button class="secondary w-agents-back" on:click=move |_| crew.world.close(thing)>
+                <button class="secondary w-agents-back" on:click=move |_| crew.back(thing)>
                     "Back to your line"
                 </button>
             </footer>
@@ -366,7 +368,7 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
             let run = all.iter().find(|r| id.with_value(|id| *id == r.run_id))?;
             let end = settled(run)
                 .then(|| format!("{} · {}", status(run), crew.clock().stamp(run.since_ms)));
-            Some((run.because.clone(), run.state, end))
+            Some((run.because.clone(), run.state, end, closed(run)))
         })
     });
     let read = move || crew.follow(&id.get_value());
@@ -374,6 +376,9 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
     let focused = RwSignal::new(false);
     let key = move |e: KeyboardEvent| {
         if !question::trusted(&e) {
+            return;
+        }
+        if messages::row_key(crew, &e, &id.get_value()) {
             return;
         }
         if keys::pressed("F9", &e) {
@@ -395,30 +400,35 @@ fn Person(crew: Crew, id: RunId, common: Memo<Option<&'static str>>) -> impl Int
     let since = crew.clock().stamp(run.started_ms);
     let reach = scope(&run.by);
     view! {
-        <li class:w-agents-ended=move || now.with(|r| matches!(r, Some((_, _, Some(_)))))
+        <li class:w-agents-ended=move || now.with(|r| matches!(r, Some((_, _, Some(_), _))))
+            data-message-run=id.get_value().0
+            data-recipient=move || messages::selected(crew, &id.get_value()).map(|yes| yes.to_string())
             on:keydown=key on:focusin=move |_| focused.set(true) on:focusout=move |_| focused.set(false)>
             <div>
-                <button class="link" aria-label=task on:click=move |_| read()>{label}</button>
-                " " <small>{move || now.get().and_then(|(_, _, end)| end).unwrap_or_else(|| since.clone())}</small>
+                <button class="link" data-agent-name aria-label=task
+                    aria-pressed=move || messages::selected(crew, &id.get_value()).map(|yes| yes.to_string())
+                    on:click=move |e| if e.detail() < 2 { read(); }>{label}</button>
+                " " <small>{move || now.get().and_then(|(_, _, end, _)| end).unwrap_or_else(|| since.clone())}</small>
                 <p><bdi>{words}</bdi></p>
-                <Show when=move || now.with(|r| matches!(r, Some((_, _, None))))>
-                    <p class:needs=move || matches!(now.get(), Some((_, RunState::NeedsYou, _)))>
+                <Show when=move || now.with(|r| matches!(r, Some((_, _, None, _))))>
+                    <p class:needs=move || matches!(now.get(), Some((_, RunState::NeedsYou, ..)))>
                         {move || now.get().map(|(line, ..)| line)}
                     </p>
                     {move || common.get().is_none().then(|| view! { <small>{reach}</small> })}
                 </Show>
             </div>
             {move || {
-                let label = match now.get()?.1 {
+                let (_, state, _, closed) = now.get()?;
+                let label = match state {
                     RunState::Working | RunState::NeedsYou => "Stop",
-                    RunState::Stopped | RunState::Failed => "Go on",
+                    RunState::Stopped | RunState::Failed if !closed => "Go on",
                     _ => return None,
                 };
                 Some(view! {
                     <button class="secondary" aria-keyshortcuts=move || focused.get().then(|| keys::spoken("F9"))
-                        hidden=move || id.with_value(|id| reader::answering(crew.world, id))
+                        hidden=move || reader::deciding(crew.world)
                         disabled=move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)))
-                        on:click=move |e| if e.is_trusted() { toggle(); }>
+                        on:click=move |e| if e.is_trusted() && e.detail() < 2 { toggle(); }>
                         <Keys of="F9" attr:aria-hidden="true" /> {label}
                     </button>
                 })
@@ -478,6 +488,9 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     let count = Memo::new(move |_| current.with(|run| run.as_ref().map(|r| r.steps)));
     let scope = Memo::new(move |_| current.with(|run| run.as_ref().map(reach)));
     let back = move |e: KeyboardEvent| {
+        if messages::type_here(crew, &e) {
+            return;
+        }
         if super::held_enter(&e) {
             e.prevent_default();
         } else if e.key() == "ArrowLeft" && question::plain(&e) {
@@ -487,16 +500,10 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
             }
         }
     };
+    let can_turn = move || current.with(|run| run.as_ref().is_some_and(can_toggle));
     let stop = move |e: web_sys::MouseEvent| {
-        if !e.is_trusted() {
-            return;
-        }
-        match state.get_untracked() {
-            Some(RunState::Working | RunState::NeedsYou) => world.run(Deed::StopRun {
-                run: id.get_value(),
-            }),
-            Some(RunState::Stopped | RunState::Failed) => crew.resume(id.get_value(), None),
-            _ => world.trouble("That agent isn’t working now."),
+        if e.is_trusted() && e.detail() < 2 && !crew.toggle(id.get_value()) {
+            world.trouble("That agent isn’t working now.");
         }
     };
     let again = format!("Let {} go on", crew.name(&run));
@@ -516,6 +523,8 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     };
     view! {
         <section class="w-agents-follow" class:w-agents-finished=done class:w-agents-compact=compact
+            data-message-run=id.get_value().0
+            hidden=move || reader::deciding(world)
             aria-label="Following the agent" on:keydown=back>
             <div class="w-agents-roll w-agents-stack" tabindex="0" data-first=move || !compact() hidden=compact>
                 {crew.task(&run)}
@@ -530,8 +539,7 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                     </Show>
                 </div>
             </div>
-            <footer class="w-agents-actions" data-first=compact tabindex="-1"
-                hidden=move || id.with_value(|id| reader::answering(world, id))>
+            <footer class="w-agents-actions" data-first=compact tabindex="-1">
                 {move || review.get().map(|label| view! {
                     <button class=move || if waiting.get() { "primary" } else { "link" }
                         on:click=move |_| world.run(Deed::ReviewRun { run: id.get_value() })>
@@ -544,7 +552,7 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                         {if open { "Answer the question" } else { "See the question" }}
                     </button>
                 })}
-                <Show when=move || matches!(state.get(), Some(RunState::Working | RunState::NeedsYou | RunState::Stopped | RunState::Failed))>
+                <Show when=can_turn>
                     <button class=move || if compact() { "link" } else { "secondary" }
                         aria-label=action aria-keyshortcuts=move || (world.at.get().thing == Some(thing.key)).then(|| keys::spoken("F9"))
                         on:click=stop disabled=pending>
@@ -557,10 +565,46 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
     }.into_any()
 }
 
+pub(super) fn can_toggle(run: &Run) -> bool {
+    !closed(run) && matches!(run.state, RunState::Working | RunState::NeedsYou | RunState::Stopped | RunState::Failed)
+}
+
 #[component]
 fn Steps(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>) -> impl IntoView {
-    let detail = RwSignal::new(None::<Result<RunDetail, String>>);
     let again = RwSignal::new(0_u32);
+    let detail = details(crew, id, count, again);
+    let clock = crew.clock();
+    move || match detail.get() {
+        None => view! { <p role="status">"Getting the steps…"</p> }.into_any(),
+        Some(Err(message)) => view! {
+            <p role="alert">{message}</p>
+            <button class="link" on:click=move |_| again.update(|n| *n += 1)>
+                "Try again"
+            </button>
+        }
+        .into_any(),
+        Some(Ok(detail)) => {
+            let steps = detail.steps.into_iter().map(|step| {
+                view! {
+                    <li>
+                        <time>{clock.stamp(step.at_ms)}</time>
+                        <div>
+                            {step.text}
+                            {step.path.map(|path| view! { " " <bdi>{path}</bdi> })}
+                            {step.said.map(|said| view! { <p><q dir="auto">{said.0}</q></p> })}
+                        </div>
+                    </li>
+                }
+            }).collect_view();
+            view! { <ol class="w-agents-steps" aria-label="Steps">{steps}</ol> }.into_any()
+        }
+    }
+}
+
+pub(super) fn details(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>, again: RwSignal<u32>)
+    -> ReadSignal<Option<Result<RunDetail, String>>>
+{
+    let detail = RwSignal::new(None::<Result<RunDetail, String>>);
     Effect::new(move |_| {
         let attempt = again.get();
         let Some(seq) = count.get() else {
@@ -578,43 +622,18 @@ fn Steps(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>) -> impl I
             if count.try_get_untracked() == Some(Some(seq))
                 && again.try_get_untracked() == Some(attempt)
             {
-                detail.set(Some(seen.map_err(|e| e.message)));
+                let result = seen.map_err(|e| e.message).and_then(|detail| {
+                    if detail.run.run_id == request.run_id {
+                        Ok(detail)
+                    } else {
+                        Err("These steps belong to a different agent.".into())
+                    }
+                });
+                detail.set(Some(result));
             }
         });
     });
-    let clock = crew.clock();
-    move || match detail.get() {
-        None => view! { <p role="status">"Getting the steps…"</p> }.into_any(),
-        Some(Err(message)) => view! {
-            <p role="alert">{message}</p>
-            <button class="link" on:click=move |_| again.update(|n| *n += 1)>
-                "Try again"
-            </button>
-        }
-        .into_any(),
-        Some(Ok(detail)) => {
-            let steps = detail
-                .steps
-                .into_iter()
-                .map(|step| {
-                    view! {
-                        <li>
-                            <time>{clock.stamp(step.at_ms)}</time>
-                            <div>
-                                {step.text}
-                                {step.path.map(|path| view! { " " <bdi>{path}</bdi> })}
-                                {step.said.map(|said| view! { <p><q dir="auto">{said.0}</q></p> })}
-                            </div>
-                        </li>
-                    }
-                })
-                .collect_view();
-            view! {
-                <ol class="w-agents-steps" aria-label="Steps">{steps}</ol>
-            }
-            .into_any()
-        }
-    }
+    detail.read_only()
 }
 
 #[cfg(test)]
@@ -663,6 +682,24 @@ mod tests {
             assert!(settled(&run));
             assert_eq!(review::action(&run), Some("See what it did"));
         }
+    }
+
+    #[test]
+    fn a_declined_handover_is_not_a_stop_or_interruption() {
+        let mut run = sample::kite();
+        run.state = RunState::Stopped;
+        run.question = None;
+        run.last.kind = RunStepKind::Stopped;
+        run.report = Some(akash_proto::Said("Done.".into()));
+        assert_eq!(status(&run), "Stopped");
+        run.cut_off = true;
+        assert_eq!(status(&run), "Interrupted");
+        run.cut_off = false;
+        run.report = None;
+        run.refused = true;
+        assert_eq!(status(&run), "Nothing applied. Copy kept.");
+        assert!(closed(&run));
+        assert!(settled(&run));
     }
 
     #[test]

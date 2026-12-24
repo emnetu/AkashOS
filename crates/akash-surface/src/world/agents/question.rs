@@ -87,12 +87,11 @@ fn answers(q: &RunQuestion) -> Vec<Answer> {
 }
 
 #[component]
-pub(super) fn Question(crew: Crew, thing: Thing) -> impl IntoView {
+pub(super) fn Question(crew: Crew, thing: Thing, group: Group) -> impl IntoView {
     // A new word in another agent's report mustn't replace the input or move its caret.
     let shown = Memo::new(move |_| {
-        let group = crew.current.get()?;
         let question = crew.runs.with(|runs| group.lead.find(runs).cloned())?;
-        Some((group, question))
+        Some((group.clone(), question))
     });
     move || {
         let Some((group, q)) = shown.get() else {
@@ -127,7 +126,7 @@ pub(super) fn Question(crew: Crew, thing: Thing) -> impl IntoView {
 
 fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: Draft) -> AnyView {
     let world = crew.world;
-    let who = crew.name(&run);
+    let who = run.name.clone();
     let clock = crew.clock();
     let when = clock.stamp(q.asked_ms);
     let waited = clock.now_ms.saturating_sub(q.asked_ms);
@@ -230,7 +229,7 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         let picked = selected.get_untracked();
         let writing = input && picked.is_none() && draft.with_untracked(|d| !d.text.is_empty());
         match e.key().as_str() {
-            "Escape" => world.close(thing),
+            "Escape" => crew.back(thing),
             "Enter" if input && !e.shift_key() && !pending() => answer(),
             "ArrowDown" if (input || radio.is_some()) && !writing && count > 0 => {
                 pick(picked.map_or(0, |at| (at + 1).min(count - 1)));
@@ -282,13 +281,6 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
             </button>
         }
     }).collect_view();
-    let instructions = if count == 0 {
-        "Type it into the gap."
-    } else if digits {
-        "Type it into the gap, or take one with ↑ ↓."
-    } else {
-        "Or just type: your own words."
-    };
     let context = lines::show(
         q.clone(),
         &who,
@@ -298,24 +290,16 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         let files = q.outdated.join(", ");
         view! { <p role="status">"Changed since the agent asked: " <bdi>{files}</bdi> "."</p> }
     });
-    let (asks, stop_whom, scope) = if n == 1 {
-        (
-            format!("{who} asks"),
-            who.clone(),
-            "It can only change its copy.",
-        )
+    let (stop_whom, scope) = if n == 1 {
+        (run.name.clone(), "It can only change its copy.")
     } else {
-        (
-            format!("{n} agents ask"),
-            format!("all {n}"),
-            "They can only change their copies.",
-        )
+        (format!("all {n}"), "They can only change their copies.")
     };
     let shared = n > 1;
     view! {
         <section class="w-agents-pair w-agents-question" aria-label="A question" data-keys="own" on:keydown=key>
             <div class="w-agents-roll w-agents-stack w-agents-asking" tabindex="0">
-                <p><strong>{asks}</strong> <small>" · " {when} {duration}</small></p>
+                <small>"Asked at " {when} {duration}</small>
                 {if n == 1 { super::model(&run.by) } else { None }}
                 {(!shared || crew.sample.is_some()).then(|| crew.task(&run))}
                 {if shared {
@@ -339,7 +323,6 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
                     <bdi>{q.after.0}</bdi></q>
                 </h2>
                 <div class="choices" role="radiogroup" aria-label="Answers">{rows}</div>
-                <p class="w-agents-quiet">{instructions}</p>
             </div>
             {context}
             <footer class="w-agents-actions">
@@ -348,12 +331,12 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { answer(); }>
                     <Keys of="Enter" attr:class="w-agents-enter" attr:aria-hidden="true" /> {if n == 1 { "Answer".into() } else { format!("Answer all {n}") }}
                 </button>
-                <button class="secondary" aria-keyshortcuts=keys::spoken("F9") disabled=pending on:click=move |e| if e.is_trusted() { stop(); }>
+                <button class="secondary" aria-keyshortcuts=keys::spoken("F9") disabled=pending on:click=move |e| if e.is_trusted() && e.detail() < 2 { stop(); }>
                     <Keys of="F9" attr:aria-hidden="true" /> "Stop " {stop_whom}
                 </button>
                 <small>{scope}</small>
                 <span role="status">{move || if pending() { "Sending…" } else { nudge.get() }}</span>
-                <button class="secondary w-agents-back" on:click=move |_| world.close(thing)>
+                <button class="secondary w-agents-back" on:click=move |_| crew.back(thing)>
                     "Back to your line"
                 </button>
             </footer>
@@ -379,7 +362,7 @@ fn outcome(
 ) -> AnyView {
     let clock = crew.clock();
     let who = crew.name(&run);
-    let resume = (run.state == akash_proto::RunState::Stopped).then(|| {
+    let resume = (run.state == akash_proto::RunState::Stopped && !run.refused).then(|| {
         let who = if group.count() > 1 { "them".into() } else { who.clone() };
         view! {
             <button class="secondary" aria-keyshortcuts=keys::spoken("F9") on:click=move |e| if e.is_trusted() { crew.toggle_question(); }>
@@ -410,7 +393,6 @@ fn outcome(
                 action.get().map(|label| {
                     view! {
                         <button class="secondary" on:click=move |_| {
-                            crew.world.close(thing);
                             crew.world.run(Deed::ReviewRun { run: id.get_value() });
                         }>{label}</button>
                     }
@@ -487,7 +469,14 @@ fn outcome(
     };
     view! {
         <section class="w-agents-pair w-agents-question" aria-label="What became of your answer"
-            on:keydown=move |e| if super::held_enter(&e) { e.prevent_default(); }>
+            on:keydown=move |e| {
+                if super::held_enter(&e) {
+                    e.prevent_default();
+                } else if trusted(&e) && keys::pressed("Esc", &e) {
+                    e.prevent_default();
+                    crew.back(thing);
+                }
+            }>
             <div class="w-agents-roll w-agents-asking" tabindex="0">{people}</div>
             <div class="w-agents-roll w-agents-stack">
                 <h2 class="w-agents-sentence">
@@ -497,7 +486,7 @@ fn outcome(
             </div>
             {context}
             <footer class="w-agents-actions">
-                <button class="primary" data-first on:click=move |_| crew.world.close(thing)>
+                <button class="primary" data-first on:click=move |_| crew.back(thing)>
                     "Back to your line"
                 </button>
                 {resume}
