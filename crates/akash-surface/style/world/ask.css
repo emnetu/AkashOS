@@ -1,53 +1,72 @@
-/* The asking field with what it finds, and what was just done. */
-
-/* At rest it is two words. Asked, it is a line to write on, and what it finds lies above. */
+/* The prompt stays on one baseline from idle through submission. */
 .w-ask {
   --ask-width: min(max(610px, 40 * var(--size-body)), 92vw);
+  width: min(35vw, 510px);
+  max-width: 100%;
+}
+
+.w-ask[data-open] {
+  width: var(--ask-width);
 }
 
 .w-ask-line {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: var(--space-3);
-  color: var(--pressable);
-  cursor: pointer;
+  min-height: max(46px, 3em);
+  padding: 7px 15px 7px 11px;
+  border: 1px solid var(--edge);
+  border-radius: 28px;
+  color: var(--ink);
+  background: var(--frost);
+  backdrop-filter: blur(22px) saturate(135%);
+  box-shadow: var(--rim), var(--w-lift);
+  cursor: text;
+  transition: border-color var(--quick), box-shadow var(--quick);
+}
+
+/* A small lens marks the command field even when its hint has gone. */
+.w-ask-line::before {
+  content: "";
+  flex: none;
+  width: 27px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 38% 25%, #fff, #e1ffff66 15%, transparent 52%),
+    radial-gradient(ellipse at 61% 45%, #151d48 11%, #20459366 44%, transparent 56%),
+    conic-gradient(from -30deg, #67e2ff, #5a87ff, #c5bbff, #3e54de, #57ebff);
+  box-shadow: inset 0 0 0 1px #ffffff50, inset 0 -2px 4px #ffffff47, 0 1px 5px #0e1c4d38;
+}
+
+.w-ask-line:hover {
+  border-color: var(--pressable-edge);
+}
+
+.w-ask[data-open] .w-ask-line {
+  border-color: var(--focus);
+  box-shadow: var(--rim), 0 0 0 3px var(--action-wash), var(--w-lift);
+}
+
+.w-ask input {
+  flex: 1;
+  width: 0;
+  font-size: var(--size-ask);
+  font-weight: var(--weight-text);
+  cursor: text;
 }
 
 .w-ask-line > svg {
   display: none;
   flex: none;
-  width: 23px;
-  height: 23px;
+  width: 20px;
+  height: 20px;
+  color: var(--action);
   fill: none;
   stroke: currentColor;
   stroke-width: var(--stroke);
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.w-ask input {
-  field-sizing: content;
-  min-width: 5em;
-  font-size: var(--size-ask);
-  font-weight: var(--weight-action);
-  cursor: pointer;
-}
-
-.w-ask[data-open] .w-ask-line {
-  width: var(--ask-width);
-  max-width: 100%;
-  padding: 3px 0 6px;
-  border-bottom: 1px solid var(--focus);
-  cursor: text;
-}
-
-.w-ask[data-open] input {
-  flex: 1;
-  color: var(--ink);
-  font-size: var(--size-name);
-  font-weight: var(--weight-text);
-  cursor: text;
 }
 
 .w-ask[data-open] .w-ask-line kbd {
@@ -103,8 +122,7 @@
   overflow: hidden;
   color: var(--w-ink-2);
   font-size: var(--w-small);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .w-entry[aria-selected="true"] {
@@ -124,6 +142,8 @@
 .w-entry .w-entry-file span {
   color: inherit;
   font-size: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .w-entry .w-entry-file + span {

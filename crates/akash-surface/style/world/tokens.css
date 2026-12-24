@@ -1,27 +1,20 @@
-/* The values of the look: type, space, corners, layers, movement and colour. Only inside
-   the new world, so that the wall keeps its own until it goes.
-
-   `--w-size` and `--w-code-size` are the person's own choice. Body text and code are
-   exactly that size, and everything else keeps its proportion to them.
-
-   Plum means that it can be pressed, even at rest. Amber is a decision that waits for the
-   person. Nothing else has these two colours. */
+/* Shared type, geometry and materials for the workspace. */
 .w {
-  --voice: Ysabeau, "Segoe UI", sans-serif;
-  --plain: Commissioner, "Segoe UI", sans-serif;
+  --voice: var(--plain);
+  --plain: system-ui, "Segoe UI", Commissioner, sans-serif;
   --letter: Literata, Georgia, serif;
   --code: "Source Code Pro", ui-monospace, Consolas, "Liberation Mono", monospace;
   --weight-body: 420;
   --weight-action: 540;
-  --weight-title: 430;
+  --weight-title: 600;
   --weight-name: 580;
   --weight-text: 400;
   --size-body: calc(var(--w-size, 15) * 1px);
   --size-code: calc(var(--w-code-size, 15) * 1px);
-  --size-title: calc(var(--size-body) * 43/15);
+  --size-title: calc(var(--size-body) * 32/15);
   --size-clock: calc(var(--size-body) * 2);
   --size-sentence: calc(var(--size-body) * 23/15);
-  --size-summary: calc(var(--size-body) * 21/15);
+  --size-summary: calc(var(--size-body) * 18/15);
   --size-name: calc(var(--size-body) * 19/15);
   --size-project: calc(var(--size-body) * 18/15);
   --size-stepper: calc(var(--size-body) * 20/15);
@@ -44,7 +37,7 @@
   --leading-text: 1.52;
   --leading-code: 1.5;
   --leading-shell: var(--leading-code);
-  --tracking-title: -.015em;
+  --tracking-title: -.028em;
   --tracking-text: -.004em;
   --tracking-control: .002em;
   --tracking-key: .01em;
@@ -92,14 +85,14 @@
   --link-offset: .3em;
   --key-edge: 1px;
 
-  --radius: 21px;
-  --inner: 12px;
-  --control: 10px;
+  --radius: 12px;
+  --inner: 8px;
+  --control: 7px;
   --radius-bar: 18px;
-  --radius-row: 15px;
+  --radius-row: 8px;
   --radius-switch: 10px;
   --radius-option: 7px;
-  --radius-key: 6px;
+  --radius-key: 5px;
   --radius-mark: 4px;
   --radius-glyph: 2.5px;
   --switch-pad: 3px;
@@ -129,74 +122,78 @@
 
 .w {
   color-scheme: dark;
-  --ink: #f6efe6;
-  --body: #e3dae0;
-  --quiet: #c2b8ca;
-  --faint: #ada3b8;
-  --line-number: #d5ccdb;
-  --code-comment: #c2b8ca;
-  --code-string: #ade0dc;
-  --code-keyword: #c6c4ff;
-  --action: #f0bfd6;
-  --pressable-quiet: color-mix(in srgb,var(--action) 76%,#707070);
-  --on-action: #311b30;
-  --needs: #ffb381;
-  --on-needs: #351b10;
-  --tint: 236, 217, 248;
-  --tint-dark: 10, 8, 25;
-  --base: #1b192e;
+  --ink: #f5f8fc;
+  --body: #d6dfe9;
+  --quiet: #afbdcd;
+  --faint: #9daec1;
+  --line-number: #adbed0;
+  --code-comment: #a3b3c5;
+  --code-string: #8cdecb;
+  --code-keyword: #c2b9ff;
+  --action: #a6d4ff;
+  --pressable-quiet: #e0ebfb;
+  --on-action: #091a30;
+  --needs: #ffca83;
+  --on-needs: #352005;
+  --tint: 206, 224, 244;
+  --tint-dark: 0, 4, 12;
+  --base: #0d1118;
   --wall:
-    radial-gradient(ellipse 83% 103% at 4% 117%, #70462f 0%, #463037 27%, rgba(56,37,49,.34) 61%, transparent 82%),
-    radial-gradient(ellipse 88% 120% at 109% 106%, #0c0b1c 3%, transparent 81%),
-    radial-gradient(ellipse 90% 94% at 17% -17%, #2a233a 2%, transparent 78%), var(--base);
-  --surface: linear-gradient(130deg,rgba(248,233,255,.083),rgba(211,199,248,.052));
-  --hollow: rgba(12,8,25,.31);
-  --bright: rgba(255,240,255,.12);
-  --veil: rgba(220,185,230,.04);
-  --glass: rgba(223,201,236,.09);
-  --plus: #b9e0cf;
-  --minus: #f0b0b7;
-  --added: rgba(96,188,155,.125);
-  --removed: rgba(225,128,154,.112);
-  --dust: #d7cce9;
-  --thread: #b6abcb;
-  --spark: #fff6dc;
+    radial-gradient(ellipse 62% 78% at 28% -16%, #253850, transparent),
+    radial-gradient(ellipse 58% 65% at 83% 105%, #18243d, transparent),
+    radial-gradient(ellipse 47% 50% at 0 90%, #102328, transparent), var(--base);
+  --surface: linear-gradient(130deg, #202935f7, #151c26fa);
+  --frost: linear-gradient(155deg, #414f61c9, #202a39dc 72%);
+  --dot: rgba(184, 211, 249, .17);
+  --hollow: #060b136b;
+  --bright: #ffffff25;
+  --veil: #e5efff0c;
+  --glass: #e1ebff17;
+  --plus: #8ce7bc;
+  --minus: #ffabb7;
+  --added: #4ac78822;
+  --removed: #ff647a22;
+  --dust: #bccce1;
+  --thread: #9db4cd;
+  --spark: #ecf8ff;
 }
 
 [data-mode="light"] .w {
   color-scheme: light;
-  --ink: #291e33;
-  --body: #41354b;
-  --quiet: #5a4e62;
-  --faint: #675b71;
-  --line-number: #483a51;
-  --code-comment: #514858;
-  --code-string: #125559;
-  --code-keyword: #413977;
-  --action: #803a62;
-  --pressable-quiet: color-mix(in srgb,var(--action) 66%,#505050);
-  --on-action: #fff6f9;
-  --needs: #9e3a16;
-  --on-needs: #fff8ef;
-  --tint: 48, 28, 61;
-  --tint-dark: 73, 47, 77;
-  --base: #e6e1e8;
+  --ink: #142033;
+  --body: #28394d;
+  --quiet: #475a70;
+  --faint: #536478;
+  --line-number: #435971;
+  --code-comment: #495e70;
+  --code-string: #006854;
+  --code-keyword: #554399;
+  --action: #13559f;
+  --pressable-quiet: #1a3557;
+  --on-action: #fff;
+  --needs: #913e06;
+  --on-needs: #fff;
+  --tint: 40, 62, 87;
+  --tint-dark: 36, 58, 86;
+  --base: #e9eef4;
   --wall:
-    radial-gradient(ellipse 92% 116% at 1% 109%,#f7d9ae,rgba(255,221,187,.27) 55%,transparent 82%),
-    radial-gradient(ellipse 72% 118% at 111% 102%,#c6c3dc,transparent 87%),
-    radial-gradient(ellipse 97% 94% at 13% -3%,#f7efea,transparent 81%),var(--base);
-  --surface: linear-gradient(130deg,rgba(255,251,247,.62),rgba(255,251,251,.42));
-  --hollow: rgba(83,56,82,.064);
-  --bright: rgba(255,255,255,.72);
-  --veil: rgba(255,243,243,.38);
-  --glass: rgba(255,246,246,.49);
-  --plus: #12563d;
-  --minus: #812c43;
-  --added: rgba(21,129,84,.127);
-  --removed: rgba(197,61,96,.112);
-  --dust: #5f4e75;
-  --thread: #817590;
-  --spark: #39263e;
+    radial-gradient(ellipse 65% 84% at 15% -10%, #fff, transparent),
+    radial-gradient(ellipse 60% 75% at 92% 103%, #cedff5, transparent),
+    radial-gradient(ellipse 50% 50% at 4% 96%, #d8edec, transparent), var(--base);
+  --surface: linear-gradient(130deg, #fffffffa, #f7fbfff5);
+  --frost: linear-gradient(155deg, #ffffffed, #f1f6ffc9);
+  --dot: rgba(52, 82, 119, .2);
+  --hollow: #294b7110;
+  --bright: #ffffffed;
+  --veil: #28415812;
+  --glass: #ffffffbb;
+  --plus: #09613a;
+  --minus: #a12c43;
+  --added: #208e571f;
+  --removed: #e23b5521;
+  --dust: #435971;
+  --thread: #5d728b;
+  --spark: #123761;
 }
 
 .w {
@@ -228,9 +225,9 @@
 
 @media (max-height:865px), (max-width:1350px) {
   .w {
-    --size-title: calc(var(--size-body) * 39/15);
+    --size-title: calc(var(--size-body) * 28/15);
     --size-clock: calc(var(--size-body) * 27/15);
-    --size-summary: calc(var(--size-body) * 20/15);
+    --size-summary: calc(var(--size-body) * 17/15);
     --size-quote: calc(var(--size-body) * 21/15);
     --size-project: calc(var(--size-body) * 17/15);
     --leading-text: 1.45;

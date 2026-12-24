@@ -55,6 +55,7 @@
 .w-rail {
   grid-template-columns: minmax(0, 1fr) max-content minmax(max-content, 1fr);
   padding-top: 0.8dvh;
+  letter-spacing: -.01em;
 }
 
 .w-foot {
@@ -126,7 +127,7 @@
 
 .w-rail-end,
 .w-foot-end {
-  gap: var(--space-7);
+  gap: var(--space-5);
 }
 
 /* What needs someone stands before it, and only when there is something. */
@@ -291,7 +292,8 @@
 .w-heading {
   flex: 0 0 100%;
   display: flex;
-  align-items: baseline;
+  /* Keep the same measured height when file controls move down to the editor. */
+  align-items: center;
   justify-content: space-between;
   gap: var(--w-5);
 }
@@ -417,6 +419,7 @@
   border: 1px solid var(--w-line);
   border-radius: var(--w-corner-card);
   background: var(--w-sheet);
+  box-shadow: var(--rim), var(--w-lift);
   transform: scale(var(--s));
   transform-origin: 0 0;
 }
@@ -597,3 +600,143 @@
   color: var(--w-ink-2);
 }
 
+/* Use the camera's own transform for the grid in the overview. Fade the dots
+   where the two fixed rails meet the canvas. */
+.w-far::before {
+  content: "";
+  position: absolute;
+  inset: -40px -5vw;
+  pointer-events: none;
+  background: radial-gradient(circle, var(--dot) .85px, transparent 1.2px) center / 24px 24px;
+  mask-image: linear-gradient(transparent, black 18%, black 80%, transparent);
+  z-index: -1;
+}
+
+.w-where > .line,
+.w-foot-end > button,
+.w-ways > button {
+  color: var(--body);
+}
+
+.w-where > .line > svg {
+  color: var(--action);
+}
+
+.w-foot-end button:hover,
+.w-ways button:hover {
+  color: var(--action);
+}
+
+.w-foot-end kbd,
+.w-rail-end kbd,
+.w-ways kbd {
+  color: var(--quiet);
+  border-color: var(--rule);
+  background: var(--veil);
+}
+
+.w-ways {
+  padding: 4px 12px;
+  border-radius: 12px;
+  background: var(--frost);
+  box-shadow: var(--rim), 0 2px 6px rgba(var(--tint-dark), .1);
+}
+
+.w-bar {
+  background: var(--veil);
+}
+
+@container window (width < 85em) {
+  .w-foot-end,
+  .w-rail-end {
+    gap: var(--space-3);
+  }
+
+  .w-ways {
+    padding-inline: 6px;
+  }
+}
+
+@container window (width < 74em) {
+  .w-foot {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .w-ask {
+    margin-inline: auto;
+    max-width: 54vw;
+  }
+
+  .w-foot-middle {
+    position: static;
+  }
+
+  .w-foot-end button:has(svg) kbd,
+  .w-ways kbd {
+    display: none;
+  }
+
+  .w-foot-end button:has(svg) {
+    font-size: 0;
+    gap: 0;
+    min-width: 32px;
+    min-height: 32px;
+  }
+
+  .w-ask-line {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .w-ask-line kbd {
+    display: none;
+  }
+}
+
+/* The light on the desktop stays still while the grid travels with the projects.
+   Keep it behind the canvas so the caret and the type never pass through a filter. */
+.w::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 97% 63% at 76% -20%, transparent 73%, #6fa9ff0a 89%, #9fd2ff21 98%, #c0ebff36 99.7%, transparent 100%),
+    radial-gradient(ellipse 110% 80% at 92% -34%, transparent 82%, #709dff17 94%, #5e87e926 99.85%, transparent 100%),
+    radial-gradient(ellipse 100% 76% at -26% 118%, transparent 63%, #44d8ff06 81%, #59e0f524 99.7%, transparent 100%),
+    radial-gradient(ellipse 83% 62% at 109% 110%, #4664a740, transparent),
+    radial-gradient(ellipse 48% 68% at 0 100%, #058dae33, transparent);
+}
+
+[data-mode="light"] .w::before {
+  background:
+    radial-gradient(ellipse 97% 63% at 76% -20%, transparent 73%, #fff5 98%, #fff 99.7%, transparent 100%),
+    radial-gradient(ellipse 100% 76% at -26% 118%, transparent 65%, #6fbed83b 99.7%, transparent 100%);
+}
+
+.w[data-near]::before {
+  opacity: .4;
+}
+
+.w[data-near] .w-sky {
+  background: radial-gradient(circle, rgba(var(--tint), .08) .8px, transparent 1.2px) center / 32px 32px;
+}
+
+.w-thing[data-chosen] .w-full {
+  box-shadow: var(--rim), var(--w-lift);
+}
+
+.w-bar {
+  color: var(--body);
+  font-size: var(--size-control);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .w-ask-line,
+  .w-far[data-browser] .w-few {
+    background: var(--surface), var(--base);
+    backdrop-filter: none;
+  }
+}

@@ -51,7 +51,7 @@
   }
   input,textarea { user-select:text; outline:none; caret-color:var(--action); }
   textarea { resize:none; }
-  ::placeholder { color:var(--pressable); opacity:1; }
+  ::placeholder { color:var(--quiet); opacity:1; }
   ::selection { color:var(--ink); background:var(--edge); }
   .field {
     display:block; padding:var(--space-2) var(--space-4); min-height:var(--height-field);
@@ -107,7 +107,7 @@
   :is(button.plane,.project-row):is(:hover,:focus-visible,[data-state=focus]) { background-color:var(--wash); }
   :is(button.plane,.project-row):is(:active,[data-state=pressed]) { background-color:var(--pressed); }
   .project-name { font:var(--weight-name) var(--size-project)/var(--leading-project) var(--voice); font-variant-numeric:lining-nums; }
-  .project-row.quiet .project-name { font-size:var(--size-ask); font-weight:var(--weight-title); }
+  .project-row.quiet .project-name { font-size:var(--size-ask); font-weight:var(--weight-action); }
   .project-row.quiet:enabled { color:var(--pressable-quiet); }
   .project-row.quiet:enabled:is(:hover,:focus,[data-state]) { color:var(--pressable); }
   .project-row.quiet :is(small,time) { opacity:0; }
