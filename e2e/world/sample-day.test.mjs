@@ -440,6 +440,46 @@ if (process.env.AKASH_SAMPLE_DAY === "15:20") {
     });
   }
 
+  test("Tinwave questions stay within the margins while reading review 1183", async () => {
+    const page = await open(chrome, { hash: "#next", width: 720, height: 900, before: first });
+    await ready(page);
+    await page.locator('[data-testid="flag"][data-count="5"]').waitFor();
+    await still(page);
+    const start = await where(page);
+    const row = page.locator('[data-field="pull-1183"][aria-current="true"]:focus');
+    const back = page.locator('[data-field="pull-back"]');
+    const questions = page.locator('[data-id="tinwave"] .w-need');
+    const fits = async () => {
+      await still(page);
+      const bounds = await questions.evaluateAll(nodes => {
+        const margin = parseFloat(document.querySelector(".w").style.getPropertyValue("--beside"));
+        return nodes.flatMap(node => [node, ...node.querySelectorAll("button")]).map(el => {
+          const { left, right } = el.getBoundingClientRect();
+          return [left - margin, innerWidth - right - margin];
+        });
+      });
+      assert(bounds.length >= 4 && bounds.flat().every(gap => gap >= -1), JSON.stringify(bounds));
+    };
+    await page.keyboard.press("Shift+F8");
+    await row.waitFor();
+    await fits();
+    await page.keyboard.press("Enter");
+    await page.locator('[data-field="pull-back"]:focus').waitFor();
+    await page.locator('.w-work-one[aria-label="Pull request 1183"]').waitFor();
+    await fits();
+    for (const width of [840, 1024, 1280, 840, 720]) {
+      await page.setViewportSize({ width, height: 900 });
+      await fits();
+    }
+    await back.click();
+    await row.waitFor();
+    await fits();
+    await page.keyboard.press("Escape");
+    await still(page);
+    assert.equal((await where(page)).view, start.view);
+    await done(page);
+  });
+
   test("Picture digits still inspect the current choice when focus falls back to the page", async () => {
     const page = await open(chrome, { hash: "#next", width: 1280, height: 720, before: first });
     await ready(page);
