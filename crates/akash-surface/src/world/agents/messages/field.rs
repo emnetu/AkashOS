@@ -25,13 +25,15 @@ fn Write(crew: Crew) -> impl IntoView {
     let mail = crew.mail;
     let address = Memo::new(move |_| mail.target.with(|t| Some(t.as_ref()?.address.clone())));
     let fixed = move || address.with(|to| to.as_ref().is_some_and(|a| a.pull.is_some()));
-    let who = move || address.with(|to| {
-        let to = to.as_ref()?;
-        Some(match to.pull {
-            Some(number) => format!("To {}, about {number}", to.who),
-            None => format!("To {}", to.who),
+    let who = move || {
+        address.with(|to| {
+            let to = to.as_ref()?;
+            Some(match to.pull {
+                Some(number) => format!("To {}, about {number}", to.who),
+                None => format!("To {}", to.who),
+            })
         })
-    });
+    };
     let readers = Memo::new(move |_| {
         address.with(|to| {
             let to = to.as_ref()?;
@@ -39,7 +41,9 @@ fn Write(crew: Crew) -> impl IntoView {
                 to.check(runs)?;
                 Ok::<_, &'static str>(match to.ids.as_slice() {
                     [id] => {
-                        let run = runs.iter().find(|run| run.run_id == *id)
+                        let run = runs
+                            .iter()
+                            .find(|run| run.run_id == *id)
                             .ok_or("That agent isn’t here any more.")?;
                         address::when(run, matches!(to.to, RunAudience::Runs { .. }))
                     }
@@ -48,9 +52,13 @@ fn Write(crew: Crew) -> impl IntoView {
             }))
         })
     });
-    let ready = move || !mail.busy.get()
-        && readers.with(|result| matches!(result, Some(Ok(_))))
-        && mail.words.with(|s| !s.trim().is_empty() && s.trim().chars().count() <= 4000);
+    let ready = move || {
+        !mail.busy.get()
+            && readers.with(|result| matches!(result, Some(Ok(_))))
+            && mail
+                .words
+                .with(|s| !s.trim().is_empty() && s.trim().chars().count() <= 4000)
+    };
     let back = move || {
         mail.leave();
         focus::go_on(crew.world);
@@ -126,7 +134,8 @@ fn Sent(crew: Crew) -> impl IntoView {
     };
     let count = move || mail.current(|r| Some(r.waiting())).unwrap_or(0);
     let take = move |event: web_sys::MouseEvent| {
-        if event.is_trusted() && event.detail() < 2
+        if event.is_trusted()
+            && event.detail() < 2
             && let Some(id) = mail.shown.get_untracked()
         {
             mail.withdraw(crew, id);

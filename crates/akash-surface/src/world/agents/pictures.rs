@@ -30,27 +30,36 @@ pub(super) fn pictured(run: &Run) -> Option<&RunQuestion> {
     .then_some(q)
 }
 
-pub(super) fn first<'a>(
-    runs: impl Iterator<Item = &'a Run>,
-) -> Option<(&'a Run, &'a RunQuestion)> {
+pub(super) fn first<'a>(runs: impl Iterator<Item = &'a Run>) -> Option<(&'a Run, &'a RunQuestion)> {
     runs.filter_map(|run| Some((run, pictured(run)?)))
         .max_by_key(|(_, q)| (q.state == QuestionState::Open, q.asked_ms))
 }
 
 pub(super) fn choices(run: &Run) -> Option<Vec<Made>> {
-    pictured(run)?.choices.iter().map(|choice| choice.picture.clone()).collect()
+    pictured(run)?
+        .choices
+        .iter()
+        .map(|choice| choice.picture.clone())
+        .collect()
 }
 
 pub(super) fn title(made: &Made) -> String {
-    made.title.as_ref().map(|title| typeset(&title.0)).unwrap_or_else(|| made.path.clone())
+    made.title
+        .as_ref()
+        .map(|title| typeset(&title.0))
+        .unwrap_or_else(|| made.path.clone())
 }
 
 /// Use the same small image as the wall, never a page or an agent's original bytes.
 #[component]
 pub(super) fn Thumbnail(made: Made) -> impl IntoView {
     let title = title(&made);
-    let picture = matches!(made.what, MadeWhat::Picture { .. })
-        .then(|| live::made(PictureOf { made_id: made.made_id, size: PictureSize::Small }));
+    let picture = matches!(made.what, MadeWhat::Picture { .. }).then(|| {
+        live::made(PictureOf {
+            made_id: made.made_id,
+            size: PictureSize::Small,
+        })
+    });
     view! {
         <span class="w-agents-thumb">
             {move || {
@@ -66,15 +75,19 @@ pub(super) fn Thumbnail(made: Made) -> impl IntoView {
 
 #[component]
 pub(super) fn Pair(run: RunId, pictures: Vec<Made>) -> impl IntoView {
-    let pairs = pictures.into_iter().zip(0..).map(|(made, choice)| {
-        let id = made.made_id.clone();
-        view! {
-            <div>
-                <Thumbnail made />
-                <PictureAnswer run=run.clone() choice made=id />
-            </div>
-        }
-    }).collect_view();
+    let pairs = pictures
+        .into_iter()
+        .zip(0..)
+        .map(|(made, choice)| {
+            let id = made.made_id.clone();
+            view! {
+                <div>
+                    <Thumbnail made />
+                    <PictureAnswer run=run.clone() choice made=id />
+                </div>
+            }
+        })
+        .collect_view();
     view! { <div class="w-agents-pair-of-pictures">{pairs}</div> }
 }
 
@@ -122,8 +135,12 @@ fn still(run: &Run, question: &QuestionId, at: u32, made: &MadeId) -> bool {
 }
 
 fn choose(crew: Crew, run: RunId, question: QuestionId, choice: u32, made: &MadeId) {
-    if !crew.find(&run).is_some_and(|r| still(&r, &question, choice, made)) {
-        crew.world.trouble("That picture no longer belongs to this question.");
+    if !crew
+        .find(&run)
+        .is_some_and(|r| still(&r, &question, choice, made))
+    {
+        crew.world
+            .trouble("That picture no longer belongs to this question.");
         return;
     }
     crew.world.run(Deed::AnswerRun {
@@ -136,7 +153,11 @@ fn choose(crew: Crew, run: RunId, question: QuestionId, choice: u32, made: &Made
 
 /// Use the identity on the visible button, never the current occupant of that number.
 pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
-    if !question::plain(event) || event.shift_key() || world.asking.is_open() || event.default_prevented() {
+    if !question::plain(event)
+        || event.shift_key()
+        || world.asking.is_open()
+        || event.default_prevented()
+    {
         return false;
     }
     let key = event.key();
@@ -165,7 +186,10 @@ pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
             && rect.right() <= f64::from(frame.client_width())
             && rect.bottom() <= f64::from(frame.client_height())
             && document()
-                .element_from_point((rect.x() + rect.width() / 2.0) as f32, (rect.y() + rect.height() / 2.0) as f32)
+                .element_from_point(
+                    (rect.x() + rect.width() / 2.0) as f32,
+                    (rect.y() + rect.height() / 2.0) as f32,
+                )
                 .is_some_and(|top| button.contains(Some(&top)))
     };
     let mut matches = (0..buttons.length())
@@ -177,14 +201,21 @@ pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
     if matches.next().is_some() {
         return false;
     }
-    if !event.repeat() && !button.has_attribute("disabled")
+    if !event.repeat()
+        && !button.has_attribute("disabled")
         && let (Some(run), Some(question), Some(made)) = (
             button.get_attribute("data-run"),
             button.get_attribute("data-question"),
             button.get_attribute("data-made"),
         )
     {
-        choose(Crew::of(world), RunId(run), QuestionId(question), choice, &MadeId(made));
+        choose(
+            Crew::of(world),
+            RunId(run),
+            QuestionId(question),
+            choice,
+            &MadeId(made),
+        );
     }
     true
 }
@@ -229,7 +260,10 @@ fn button(
                 .question
                 .as_ref()
                 .is_some_and(|q| q.question_id == revision && picked(q, choice));
-            (image.with_value(|made| still(run, &revision, choice, made)), chosen)
+            (
+                image.with_value(|made| still(run, &revision, choice, made)),
+                chosen,
+            )
         })
     });
     let busy = move || {
@@ -240,10 +274,18 @@ fn button(
     let chosen = move || state.get().1;
     let primary = choice == 0 && q.suggestion.is_some();
     let answer = typeset(&option.answer.0);
-    let effect = crew.find(&id.get_value()).map(|run| format!("{}: “{}”", run.name, typeset(&option.effect.0)));
+    let effect = crew
+        .find(&id.get_value())
+        .map(|run| format!("{}: “{}”", run.name, typeset(&option.effect.0)));
     let press = move |event: web_sys::MouseEvent| {
         if event.is_trusted() && event.detail() < 2 && state.get_untracked().0 {
-            choose(crew, id.get_value(), question.clone(), choice, &image.get_value());
+            choose(
+                crew,
+                id.get_value(),
+                question.clone(),
+                choice,
+                &image.get_value(),
+            );
         }
     };
     Some(view! {

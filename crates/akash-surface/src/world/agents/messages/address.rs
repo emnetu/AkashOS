@@ -37,13 +37,22 @@ pub(super) fn members<'a>(all: &'a [Run], to: &RunAudience) -> Vec<&'a Run> {
             if matches!(to, RunAudience::Tree { run } if *run == root.run_id) {
                 in_tree = true;
             }
-            let Some(parent) = root.under.as_ref() else { break };
-            let Some(next) = all.iter().find(|r| r.run_id == *parent && r.project_id == run.project_id)
-            else { break };
+            let Some(parent) = root.under.as_ref() else {
+                break;
+            };
+            let Some(next) = all
+                .iter()
+                .find(|r| r.run_id == *parent && r.project_id == run.project_id)
+            else {
+                break;
+            };
             root = next;
         }
         if root.under.is_some()
-            || matches!(root.state, RunState::Applied | RunState::Stopped | RunState::Failed)
+            || matches!(
+                root.state,
+                RunState::Applied | RunState::Stopped | RunState::Failed
+            )
         {
             continue;
         }
@@ -79,7 +88,10 @@ pub(in super::super) fn when(run: &Run, named: bool) -> &'static str {
 }
 
 pub(in super::super) fn waiting(run: &Run) -> usize {
-    run.messages.iter().filter(|m| m.state == MessageState::Queued).count()
+    run.messages
+        .iter()
+        .filter(|m| m.state == MessageState::Queued)
+        .count()
 }
 
 impl Address {
@@ -104,14 +116,23 @@ impl Address {
                 (RunAudience::Everyone, Some(_)) => format!("all {n}, in every project"),
                 (RunAudience::Project { .. }, Some(run)) => format!("all {n} in {}", run.project),
                 (RunAudience::Tree { .. }, Some(_)) => {
-                    let name = people.iter().find(|r| r.run_id == anchor).map(|r| r.name.as_str());
+                    let name = people
+                        .iter()
+                        .find(|r| r.run_id == anchor)
+                        .map(|r| r.name.as_str());
                     format!("{} and their agents ({n})", name.unwrap_or("this agent"))
                 }
                 _ => named(&people.iter().map(|run| crew.name(run)).collect::<Vec<_>>()),
             };
             (ids, who)
         });
-        Self { anchor, to, pull, ids, who }
+        Self {
+            anchor,
+            to,
+            pull,
+            ids,
+            who,
+        }
     }
 
     pub fn next(&self, crew: Crew) -> Option<Self> {
@@ -120,15 +141,25 @@ impl Address {
         }
         let run = crew.find(&self.anchor)?;
         let mut scopes = vec![one(self.anchor.clone())];
-        if crew.runs.with_untracked(|all| all.iter().any(|r| r.under.as_ref() == Some(&self.anchor))) {
-            scopes.push(RunAudience::Tree { run: self.anchor.clone() });
+        if crew
+            .runs
+            .with_untracked(|all| all.iter().any(|r| r.under.as_ref() == Some(&self.anchor)))
+        {
+            scopes.push(RunAudience::Tree {
+                run: self.anchor.clone(),
+            });
         }
         if let Some(project_id) = run.project_id {
             scopes.push(RunAudience::Project { project_id });
         }
         scopes.push(RunAudience::Everyone);
-        let at = scopes.iter().position(|to| *to == self.to).map_or(0, |at| at + 1);
-        scopes.into_iter().skip(at)
+        let at = scopes
+            .iter()
+            .position(|to| *to == self.to)
+            .map_or(0, |at| at + 1);
+        scopes
+            .into_iter()
+            .skip(at)
             .map(|to| Self::new(crew, self.anchor.clone(), to, None))
             .find(|next| !next.ids.is_empty())
     }
@@ -154,13 +185,19 @@ impl Address {
         let now = members(all, &self.to);
         if now.len() != self.ids.len()
             || now.iter().any(|r| !self.ids.contains(&r.run_id))
-            || self.ids.iter().enumerate().any(|(at, id)| self.ids[..at].contains(id))
+            || self
+                .ids
+                .iter()
+                .enumerate()
+                .any(|(at, id)| self.ids[..at].contains(id))
             || matches!(&self.to, RunAudience::Runs { runs } if runs != &self.ids)
         {
             return Err("The recipients have changed. Choose who should hear this again.");
         }
         if now.iter().any(|run| run.project_id.is_none()) {
-            return Err("One of these projects is no longer shared. Choose who should hear this again.");
+            return Err(
+                "One of these projects is no longer shared. Choose who should hear this again.",
+            );
         }
         Ok(())
     }
@@ -174,7 +211,11 @@ impl Address {
         if text.chars().count() > 4000 {
             return Err("The message can have at most 4,000 characters.");
         }
-        Ok(RunSay { to: self.to.clone(), text: text.into(), pull: self.pull })
+        Ok(RunSay {
+            to: self.to.clone(),
+            text: text.into(),
+            pull: self.pull,
+        })
     }
 }
 
@@ -198,8 +239,12 @@ mod tests {
         let mut another = top.clone();
         another.run_id = RunId("another".into());
         another.project_id = Some(akash_proto::ProjectId("labels".into()));
-        let tree = RunAudience::Tree { run: first.run_id.clone() };
-        let project = RunAudience::Project { project_id: top.project_id.clone().unwrap() };
+        let tree = RunAudience::Tree {
+            run: first.run_id.clone(),
+        };
+        let project = RunAudience::Project {
+            project_id: top.project_id.clone().unwrap(),
+        };
         let all = [last, sibling, first, top, another];
         assert_eq!(members(&all, &tree), [&all[0], &all[2]]);
         assert_eq!(members(&all, &project).len(), 4);
@@ -258,7 +303,9 @@ mod tests {
         let mut reopened = saved.clone();
         reopened.anchor = other.clone();
         reopened.ids.reverse();
-        reopened.to = RunAudience::Runs { runs: reopened.ids.clone() };
+        reopened.to = RunAudience::Runs {
+            runs: reopened.ids.clone(),
+        };
         assert!(saved.same_as(&reopened));
         reopened.to = one(other);
         assert!(!saved.same_as(&reopened));

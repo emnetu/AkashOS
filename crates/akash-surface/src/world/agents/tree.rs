@@ -11,7 +11,11 @@ use super::{
 };
 use crate::{
     canvas::cards::format::typeset,
-    world::{flag, icon::{Icon, Sign}, work},
+    world::{
+        flag,
+        icon::{Icon, Sign},
+        work,
+    },
 };
 
 pub(super) fn belongs(run: &Run) -> bool {
@@ -21,7 +25,10 @@ pub(super) fn belongs(run: &Run) -> bool {
 pub(super) fn in_project(crew: Crew, place: Place) -> bool {
     place.project.track();
     place.name.track();
-    crew.runs.with(|all| all.iter().any(|run| belongs(run) && crew.in_place(run, place)))
+    crew.runs.with(|all| {
+        all.iter()
+            .any(|run| belongs(run) && crew.in_place(run, place))
+    })
 }
 
 pub fn open_tree(world: World, place: Place) -> bool {
@@ -34,14 +41,26 @@ pub fn open_tree(world: World, place: Place) -> bool {
 }
 
 pub(super) fn open(crew: Crew, place: Option<Place>) {
-    let day = crew.runs.with_untracked(|all| all.iter().any(|r| r.by == RunAgent::Sample));
+    let day = crew
+        .runs
+        .with_untracked(|all| all.iter().any(|r| r.by == RunAgent::Sample));
     let title = place.map_or_else(|| "Agents".into(), |p| untrack(|| p.called()));
-    let id = place.map_or_else(|| "agents/team".into(), |p| format!("agents/team/{}", p.key));
+    let id = place.map_or_else(
+        || "agents/team".into(),
+        |p| format!("agents/team/{}", p.key),
+    );
     let new = New {
         id,
-        title: if day { format!("{title} · Sample day") } else { title },
+        title: if day {
+            format!("{title} · Sample day")
+        } else {
+            title
+        },
         line: String::new(),
-        body: areas::Body::Agents(Body::Tree { width: crew.world.widest().max(1100.0), place }),
+        body: areas::Body::Agents(Body::Tree {
+            width: crew.world.widest().max(1100.0),
+            place,
+        }),
     };
     crew.open(place, new);
 }
@@ -57,9 +76,16 @@ fn order(runs: &[&Run]) -> Vec<Row> {
         if depth >= akash_proto::RUN_LEVELS || rows.iter().any(|row| row.id == parent.run_id) {
             return;
         }
-        rows.push(Row { id: parent.run_id.clone(), depth });
+        rows.push(Row {
+            id: parent.run_id.clone(),
+            depth,
+        });
         // The stream is newest first. A new child joins *after* its siblings.
-        for run in runs.iter().rev().filter(|r| r.under.as_ref() == Some(&parent.run_id)) {
+        for run in runs
+            .iter()
+            .rev()
+            .filter(|r| r.under.as_ref() == Some(&parent.run_id))
+        {
             below(rows, runs, run, depth + 1);
         }
     }
@@ -76,7 +102,9 @@ fn order(runs: &[&Run]) -> Vec<Row> {
 
 fn first(world: World, rows: &[Row]) -> Option<RunId> {
     for (need, _) in flag::needs(world) {
-        if let NeedFrom::Run { run } = need.from && rows.iter().any(|row| row.id == run) {
+        if let NeedFrom::Run { run } = need.from
+            && rows.iter().any(|row| row.id == run)
+        {
             return Some(run);
         }
     }
@@ -84,7 +112,11 @@ fn first(world: World, rows: &[Row]) -> Option<RunId> {
 }
 
 pub(super) fn move_by(list: &HtmlElement, down: bool) {
-    let row = match list.query_selector("li:focus-within, li[data-current]").ok().flatten() {
+    let row = match list
+        .query_selector("li:focus-within, li[data-current]")
+        .ok()
+        .flatten()
+    {
         Some(row) if down => row.next_element_sibling(),
         Some(row) => row.previous_element_sibling(),
         None if down => list.first_element_child(),
@@ -103,10 +135,20 @@ pub(super) fn keep_in_view(list: NodeRef<html::Ol>, watch: impl Fn() + 'static) 
     Effect::new(move |_| {
         watch();
         request_animation_frame(move || {
-            let Some(list) = list.try_get_untracked().flatten() else { return };
-            let Some(row) = list.query_selector("li[data-current]").ok().flatten()
-                .and_then(|row| row.dyn_into::<HtmlElement>().ok()) else { return };
-            let Some(roll) = list.closest(".w-agents-roll").ok().flatten() else { return };
+            let Some(list) = list.try_get_untracked().flatten() else {
+                return;
+            };
+            let Some(row) = list
+                .query_selector("li[data-current]")
+                .ok()
+                .flatten()
+                .and_then(|row| row.dyn_into::<HtmlElement>().ok())
+            else {
+                return;
+            };
+            let Some(roll) = list.closest(".w-agents-roll").ok().flatten() else {
+                return;
+            };
             let top = row.offset_top();
             let bottom = top + row.offset_height() - roll.client_height();
             roll.set_scroll_top(roll.scroll_top().max(bottom).min(top));
@@ -116,10 +158,15 @@ pub(super) fn keep_in_view(list: NodeRef<html::Ol>, watch: impl Fn() + 'static) 
 
 #[component]
 pub(super) fn Tree(crew: Crew, thing: Thing, place: Option<Place>) -> impl IntoView {
-    let rows = Memo::new(move |_| crew.runs.with(|runs| {
-        let here = runs.iter().filter(|run| place.is_none_or(|p| crew.in_place(run, p))).collect::<Vec<_>>();
-        order(&here)
-    }));
+    let rows = Memo::new(move |_| {
+        crew.runs.with(|runs| {
+            let here = runs
+                .iter()
+                .filter(|run| place.is_none_or(|p| crew.in_place(run, p)))
+                .collect::<Vec<_>>();
+            order(&here)
+        })
+    });
     let chosen = RwSignal::new(untrack(|| rows.with(|rows| first(crew.world, rows))));
     let near = RwSignal::new(false);
     let list = NodeRef::<html::Ol>::new();
@@ -129,7 +176,8 @@ pub(super) fn Tree(crew: Crew, thing: Thing, place: Option<Place>) -> impl IntoV
     });
     Effect::new(move |_| {
         rows.with(|rows| {
-            let still_here = chosen.with_untracked(|at| rows.iter().any(|row| Some(&row.id) == at.as_ref()));
+            let still_here =
+                chosen.with_untracked(|at| rows.iter().any(|row| Some(&row.id) == at.as_ref()));
             if !still_here {
                 chosen.set(untrack(|| first(crew.world, rows)));
             }
@@ -138,7 +186,11 @@ pub(super) fn Tree(crew: Crew, thing: Thing, place: Option<Place>) -> impl IntoV
     let action = Memo::new(move |_| {
         let run = reader::one(crew.world, &chosen.get()?)?;
         follow::can_toggle(&run).then(|| {
-            let verb = if matches!(run.state, RunState::Working | RunState::NeedsYou) { "Stop" } else { "Resume" };
+            let verb = if matches!(run.state, RunState::Working | RunState::NeedsYou) {
+                "Stop"
+            } else {
+                "Resume"
+            };
             (run.run_id, format!("{verb} {}", run.name))
         })
     });
@@ -150,7 +202,9 @@ pub(super) fn Tree(crew: Crew, thing: Thing, place: Option<Place>) -> impl IntoV
             event.prevent_default();
             return;
         }
-        let Some(id) = chosen.get_untracked() else { return };
+        let Some(id) = chosen.get_untracked() else {
+            return;
+        };
         if messages::row_key(crew, &event, &id) {
             return;
         }
@@ -226,7 +280,8 @@ fn sign(run: &Run) -> Icon {
 
 /// Prefer the current facts to a summary written before the last decision.
 pub(super) fn now(crew: Crew, run: &Run) -> Option<String> {
-    if run.state == RunState::Working && let Some(q) = pictures::pictured(run)
+    if run.state == RunState::Working
+        && let Some(q) = pictures::pictured(run)
         && matches!(q.state, QuestionState::Answered { .. })
     {
         return Some(format!("{} has your answer.", run.name));
@@ -235,7 +290,9 @@ pub(super) fn now(crew: Crew, run: &Run) -> Option<String> {
         && let Some(line) = work::pulls(crew.world, place).with(|list| {
             let list = list.as_ref()?;
             let next = list.next.iter().find(|n| n.run.run_id == run.run_id)?;
-            if next.ready && let Some(most) = list.places.most {
+            if next.ready
+                && let Some(most) = list.places.most
+            {
                 if list.places.taken >= most {
                     return Some(format!("All {most} places are taken."));
                 }
@@ -255,11 +312,19 @@ fn standing(crew: Crew, run: &Run, near: bool) -> String {
     if let Some(line) = now(crew, run) {
         return line;
     }
-    if let Some(q) = run.question.as_ref().filter(|q| q.state == QuestionState::Open) {
+    if let Some(q) = run
+        .question
+        .as_ref()
+        .filter(|q| q.state == QuestionState::Open)
+    {
         return format!("“{}”", typeset(&q.sentence()));
     }
     if follow::settled(run) && run.state != RunState::Reported {
-        return format!("{} · {}", follow::status(run), crew.clock().stamp(run.since_ms));
+        return format!(
+            "{} · {}",
+            follow::status(run),
+            crew.clock().stamp(run.since_ms)
+        );
     }
     if near && let Some(summary) = &run.summary {
         return format!("“{}”", typeset(&summary.0));
@@ -271,18 +336,35 @@ fn standing(crew: Crew, run: &Run, near: bool) -> String {
 }
 
 #[component]
-fn Member(crew: Crew, row: Row, chosen: RwSignal<Option<RunId>>, near: RwSignal<bool>, all: bool) -> impl IntoView {
+fn Member(
+    crew: Crew,
+    row: Row,
+    chosen: RwSignal<Option<RunId>>,
+    near: RwSignal<bool>,
+    all: bool,
+) -> impl IntoView {
     let world = crew.world;
     let id = StoredValue::new(row.id);
-    let Some(run) = crew.find(&id.get_value()) else { return ().into_any() };
+    let Some(run) = crew.find(&id.get_value()) else {
+        return ().into_any();
+    };
     let current = Memo::new(move |_| reader::one(world, &id.get_value()));
     let active = move || chosen.with(|at| at.as_ref() == Some(&id.get_value()));
     let selected = move || messages::selected(crew, &id.get_value()).map(|yes| yes.to_string());
-    let part = run.part.clone().unwrap_or_else(|| super::task_words(&run, &in_short(&run.task)));
+    let part = run
+        .part
+        .clone()
+        .unwrap_or_else(|| super::task_words(&run, &in_short(&run.task)));
     let who = crew.name(&run);
-    let label = if all && row.depth == 0 { format!("{} · {who}", run.project) } else { who };
-    let name = run.under.as_ref().and_then(|id| crew.find(id))
-        .map_or_else(|| format!("Follow {label}"), |p| format!("Follow {label}, started by {}", p.name));
+    let label = if all && row.depth == 0 {
+        format!("{} · {who}", run.project)
+    } else {
+        who
+    };
+    let name = run.under.as_ref().and_then(|id| crew.find(id)).map_or_else(
+        || format!("Follow {label}"),
+        |p| format!("Follow {label}, started by {}", p.name),
+    );
     let look = move |e: web_sys::MouseEvent| {
         if e.detail() < 2 {
             open_agent(world, id.get_value(), None);
@@ -290,52 +372,80 @@ fn Member(crew: Crew, row: Row, chosen: RwSignal<Option<RunId>>, near: RwSignal<
     };
     let status = move || {
         if let Some(delivery) = messages::delivery(crew, &id.get_value()) {
-            let answer = delivery.answer().map(|a| format!(" “{a}”")).unwrap_or_default();
+            let answer = delivery
+                .answer()
+                .map(|a| format!(" “{a}”"))
+                .unwrap_or_default();
             return Some(format!("{}{answer}", delivery.line(crew.clock())));
         }
         current.with(|r| Some(standing(crew, r.as_ref()?, near.get())))
     };
-    let extra = move || current.with(|run| {
-        let run = run.as_ref()?;
-        if let Some(later) = messages::later(crew, run) {
-            return Some(later.into());
-        }
-        if near.get() && let Some(q) = run.question.as_ref().filter(|q| q.state == QuestionState::Open) {
-            return Some(format!("“{}”", typeset(&q.waiting.0)));
-        }
-        let queued = messages::waiting(run);
-        match queued {
-            0 if near.get() && run.state == RunState::Working => Some(format!("{} · {}", crew.clock().stamp(run.last.at_ms), super::record::line(&run.last))),
-            0 => None,
-            1 => Some("1 message queued".into()),
-            _ => Some(format!("{queued} messages queued")),
-        }
-    });
+    let extra = move || {
+        current.with(|run| {
+            let run = run.as_ref()?;
+            if let Some(later) = messages::later(crew, run) {
+                return Some(later.into());
+            }
+            if near.get()
+                && let Some(q) = run
+                    .question
+                    .as_ref()
+                    .filter(|q| q.state == QuestionState::Open)
+            {
+                return Some(format!("“{}”", typeset(&q.waiting.0)));
+            }
+            let queued = messages::waiting(run);
+            match queued {
+                0 if near.get() && run.state == RunState::Working => Some(format!(
+                    "{} · {}",
+                    crew.clock().stamp(run.last.at_ms),
+                    super::record::line(&run.last)
+                )),
+                0 => None,
+                1 => Some("1 message queued".into()),
+                _ => Some(format!("{queued} messages queued")),
+            }
+        })
+    };
     let pair = Memo::new(move |_| current.with(|r| pictures::choices(r.as_ref()?)));
-    let outcome = Memo::new(move |_| current.with(|r| {
-        let run = r.as_ref()?;
-        Some((run.newest.clone(), run.stuck.as_ref().and_then(|s| s.same.clone()), run.changed))
-    }));
-    let action = Memo::new(move |_| current.with(|r| {
-        let run = r.as_ref()?;
-        if review::waiting(run) {
-            return Some(format!("Review {}", run.name));
-        }
-        if run.state == RunState::NeedsYou && pictures::pictured(run).is_none() {
-            return Some("See the question".into());
-        }
-        if run.stuck.is_some() {
-            let place = crew.project(run)?;
-            let can_write = place.standing.with(|s| s.needs.iter().any(|n| {
-                matches!(&n.from, NeedFrom::Run { run: who } if *who == run.run_id)
-                    && n.offers.iter().any(|o| matches!(o.deed, Deed::SayToRuns { .. }))
-            }));
-            return can_write.then(|| format!("Tell {}", run.name));
-        }
-        None
-    }));
+    let outcome = Memo::new(move |_| {
+        current.with(|r| {
+            let run = r.as_ref()?;
+            Some((
+                run.newest.clone(),
+                run.stuck.as_ref().and_then(|s| s.same.clone()),
+                run.changed,
+            ))
+        })
+    });
+    let action = Memo::new(move |_| {
+        current.with(|r| {
+            let run = r.as_ref()?;
+            if review::waiting(run) {
+                return Some(format!("Review {}", run.name));
+            }
+            if run.state == RunState::NeedsYou && pictures::pictured(run).is_none() {
+                return Some("See the question".into());
+            }
+            if run.stuck.is_some() {
+                let place = crew.project(run)?;
+                let can_write = place.standing.with(|s| {
+                    s.needs.iter().any(|n| {
+                        matches!(&n.from, NeedFrom::Run { run: who } if *who == run.run_id)
+                            && n.offers
+                                .iter()
+                                .any(|o| matches!(o.deed, Deed::SayToRuns { .. }))
+                    })
+                });
+                return can_write.then(|| format!("Tell {}", run.name));
+            }
+            None
+        })
+    });
     let press = move |_| {
-        let Some(run) = current.get_untracked() else { return };
+        let Some(run) = current.get_untracked() else {
+            return;
+        };
         if run.stuck.is_some() {
             messages::direct(crew, run.run_id);
         } else if review::waiting(&run) {
@@ -403,16 +513,28 @@ fn Member(crew: Crew, row: Row, chosen: RwSignal<Option<RunId>>, near: RwSignal<
 #[component]
 fn Pulls(world: World, place: Place, id: StoredValue<RunId>) -> impl IntoView {
     let pulls = work::pulls(world, place);
-    let mine = Memo::new(move |_| pulls.with(|list| {
-        list.iter().flat_map(|list| &list.mine).filter_map(|pull| {
-            (pull.agent.as_ref()?.run_id == id.get_value()).then_some(pull.number)
-        }).collect::<Vec<_>>()
-    }));
-    move || mine.get().into_iter().map(move |number| view! {
-        <button class="link" on:click=move |_| work::open_pull(world, place, number)>
-            <Sign icon=Icon::Pull /> {number}
-        </button>
-    }).collect_view()
+    let mine = Memo::new(move |_| {
+        pulls.with(|list| {
+            list.iter()
+                .flat_map(|list| &list.mine)
+                .filter_map(|pull| {
+                    (pull.agent.as_ref()?.run_id == id.get_value()).then_some(pull.number)
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    move || {
+        mine.get()
+            .into_iter()
+            .map(move |number| {
+                view! {
+                    <button class="link" on:click=move |_| work::open_pull(world, place, number)>
+                        <Sign icon=Icon::Pull /> {number}
+                    </button>
+                }
+            })
+            .collect_view()
+    }
 }
 
 #[cfg(test)]
@@ -433,8 +555,18 @@ mod tests {
         grandchild.run_id = RunId("grandchild".into());
         root.state = RunState::Working;
         let before = order(&[&grandchild, &second, &first, &root]);
-        assert_eq!(before.iter().map(|r| (r.id.0.as_str(), r.depth)).collect::<Vec<_>>(),
-            [(root.run_id.0.as_str(), 0), ("first", 1), ("grandchild", 2), ("second", 1)]);
+        assert_eq!(
+            before
+                .iter()
+                .map(|r| (r.id.0.as_str(), r.depth))
+                .collect::<Vec<_>>(),
+            [
+                (root.run_id.0.as_str(), 0),
+                ("first", 1),
+                ("grandchild", 2),
+                ("second", 1)
+            ]
+        );
         grandchild.state = RunState::Reported;
         assert_eq!(order(&[&grandchild, &second, &first, &root]), before);
     }

@@ -200,13 +200,20 @@ pub struct Form {
 impl Form {
     fn open(self, crew: Crew, place: Option<Place>) {
         let world = crew.world;
-        let title = place.map_or_else(|| "New agent".into(), |p| format!("New agent in {}", untrack(|| p.called())));
+        let title = place.map_or_else(
+            || "New agent".into(),
+            |p| format!("New agent in {}", untrack(|| p.called())),
+        );
         crew.open(
             place,
             New {
                 id: format!("agents/prepare/{}", world.key()),
                 title,
-                line: if world.sample { "Sample data".into() } else { String::new() },
+                line: if world.sample {
+                    "Sample data".into()
+                } else {
+                    String::new()
+                },
                 body: areas::Body::Agents(Body::Prepare(self)),
             },
         );
@@ -373,7 +380,9 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             let text = match run.by {
                 RunAgent::Practice => format!("Started a practice agent in {}.", run.project),
                 RunAgent::Sample => format!("Started {} in {}.", run.name, run.project),
-                RunAgent::Model { .. } if stand_in(&run.by) => format!("Started a local test in {}.", run.project),
+                RunAgent::Model { .. } if stand_in(&run.by) => {
+                    format!("Started a local test in {}.", run.project)
+                }
                 RunAgent::Model { .. } => format!("Started Copilot in {}.", run.project),
             };
             super::reader::heard(world, &run);
@@ -520,7 +529,9 @@ fn selection(form: Form) -> Option<impl IntoView> {
         1 => Some(format!("line {first}")),
         n => Some(format!("lines {first} to {}", first as usize + n - 1)),
     };
-    let label = lines.as_ref().map(|lines| format!("Include {lines} of {} with the task", about.path));
+    let label = lines
+        .as_ref()
+        .map(|lines| format!("Include {lines} of {} with the task", about.path));
     let whole_file = lines.is_none();
     Some(view! {
         <div>
@@ -572,7 +583,10 @@ mod tests {
         assert!(!confirmed(&request, &RunAgent::Practice));
         assert!(!confirmed(&practice, &model(ProviderId::Copilot)));
         assert!(!stand_in(&model(ProviderId::Copilot)));
-        let local = |provider| RunAgent::Model { provider, model: STAND_IN.into() };
+        let local = |provider| RunAgent::Model {
+            provider,
+            model: STAND_IN.into(),
+        };
         assert!(stand_in(&local(ProviderId::Copilot)));
         assert!(!stand_in(&local(ProviderId::Gpt)));
     }

@@ -7,7 +7,8 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::KeyboardEvent;
 
 use super::{
-    Asked, Crew, New, Place, Thing, World, areas, messages, question, reader, review, things_in, together, tree,
+    Asked, Crew, New, Place, Thing, World, areas, messages, question, reader, review, things_in,
+    together, tree,
 };
 use crate::{
     live,
@@ -189,12 +190,15 @@ pub fn ProjectLine(place: Place) -> impl IntoView {
     });
     move || {
         if team.get() {
-            return Some(view! {
-                <button class="link" hidden=move || reader::deciding(crew.world)
-                    on:click=move |_| { super::open_tree(crew.world, place); }>
-                    "See the agents"
-                </button>
-            }.into_any());
+            return Some(
+                view! {
+                    <button class="link" hidden=move || reader::deciding(crew.world)
+                        on:click=move |_| { super::open_tree(crew.world, place); }>
+                        "See the agents"
+                    </button>
+                }
+                .into_any(),
+            );
         }
         let run = crew.find(&one.get()?)?;
         let name = crew.label(&run);
@@ -566,7 +570,11 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
 }
 
 pub(super) fn can_toggle(run: &Run) -> bool {
-    !closed(run) && matches!(run.state, RunState::Working | RunState::NeedsYou | RunState::Stopped | RunState::Failed)
+    !closed(run)
+        && matches!(
+            run.state,
+            RunState::Working | RunState::NeedsYou | RunState::Stopped | RunState::Failed
+        )
 }
 
 #[component]
@@ -584,26 +592,33 @@ fn Steps(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>) -> impl I
         }
         .into_any(),
         Some(Ok(detail)) => {
-            let steps = detail.steps.into_iter().map(|step| {
-                view! {
-                    <li>
-                        <time>{clock.stamp(step.at_ms)}</time>
-                        <div>
-                            {step.text}
-                            {step.path.map(|path| view! { " " <bdi>{path}</bdi> })}
-                            {step.said.map(|said| view! { <p><q dir="auto">{said.0}</q></p> })}
-                        </div>
-                    </li>
-                }
-            }).collect_view();
+            let steps = detail
+                .steps
+                .into_iter()
+                .map(|step| {
+                    view! {
+                        <li>
+                            <time>{clock.stamp(step.at_ms)}</time>
+                            <div>
+                                {step.text}
+                                {step.path.map(|path| view! { " " <bdi>{path}</bdi> })}
+                                {step.said.map(|said| view! { <p><q dir="auto">{said.0}</q></p> })}
+                            </div>
+                        </li>
+                    }
+                })
+                .collect_view();
             view! { <ol class="w-agents-steps" aria-label="Steps">{steps}</ol> }.into_any()
         }
     }
 }
 
-pub(super) fn details(crew: Crew, id: StoredValue<RunId>, count: Memo<Option<u32>>, again: RwSignal<u32>)
-    -> ReadSignal<Option<Result<RunDetail, String>>>
-{
+pub(super) fn details(
+    crew: Crew,
+    id: StoredValue<RunId>,
+    count: Memo<Option<u32>>,
+    again: RwSignal<u32>,
+) -> ReadSignal<Option<Result<RunDetail, String>>> {
     let detail = RwSignal::new(None::<Result<RunDetail, String>>);
     Effect::new(move |_| {
         let attempt = again.get();

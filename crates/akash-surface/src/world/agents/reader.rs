@@ -41,10 +41,11 @@ pub(crate) fn deciding(world: World) -> bool {
 
 /// The question beside this agent already has its actions, including Stop.
 pub fn answering(world: World, id: &RunId) -> bool {
-    deciding(world) && Crew::of(world).current.with(|current| match current {
-        Some(Decision::Question(group)) => group.members().any(|asked| asked.run == *id),
-        _ => false,
-    })
+    deciding(world)
+        && Crew::of(world).current.with(|current| match current {
+            Some(Decision::Question(group)) => group.members().any(|asked| asked.run == *id),
+            _ => false,
+        })
 }
 
 /// Takes in what the service has just said about it. The shared stream may be slower.

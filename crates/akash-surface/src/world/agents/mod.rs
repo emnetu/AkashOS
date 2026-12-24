@@ -37,8 +37,8 @@ use super::{
 use crate::{canvas::cards::format::Clock, live};
 use follow::Following;
 pub use follow::ProjectLine;
-pub use messages::{Messages, address_key as address, take_back};
 pub(crate) use messages::Interrupted;
+pub use messages::{Messages, address_key as address, take_back};
 use question::{Draft, Question};
 pub use record::open_agent;
 pub use start::StartWay;
@@ -62,7 +62,11 @@ fn model(agent: &RunAgent) -> Option<impl IntoView + use<>> {
     let RunAgent::Model { model, .. } = agent else {
         return None;
     };
-    let label = if start::stand_in(agent) { "" } else { "Model: " };
+    let label = if start::stand_in(agent) {
+        ""
+    } else {
+        "Model: "
+    };
     Some(view! { <small class="w-agents-quiet">{label} <bdi>{model.clone()}</bdi></small> })
 }
 
@@ -163,7 +167,10 @@ impl Crew {
     }
 
     fn task(self, run: &Run) -> impl IntoView + use<> {
-        let who = run.under.as_ref().and_then(|id| self.find(id))
+        let who = run
+            .under
+            .as_ref()
+            .and_then(|id| self.find(id))
             .map(|parent| format!("{}: ", parent.name));
         view! { <p>{who}<bdi>{task_words(run, &run.task)}</bdi></p> }
     }
@@ -207,7 +214,10 @@ impl Crew {
     }
 
     fn agents(self) {
-        if self.runs.with_untracked(|runs| runs.iter().any(tree::belongs)) {
+        if self
+            .runs
+            .with_untracked(|runs| runs.iter().any(tree::belongs))
+        {
             return tree::open(self, None);
         }
         let only = self
@@ -249,7 +259,9 @@ impl Crew {
     fn follow(self, id: &RunId) {
         if let Some(run) = self.find(id) {
             if tree::belongs(&run)
-                || self.runs.with_untracked(|all| all.iter().any(|r| r.under.as_ref() == Some(id)))
+                || self
+                    .runs
+                    .with_untracked(|all| all.iter().any(|r| r.under.as_ref() == Some(id)))
             {
                 return open_agent(self.world, id.clone(), None);
             }
@@ -318,7 +330,9 @@ impl Crew {
         // A sheet can change decisions in place, but its frame belongs to one project.
         let sheet = reader::sheet(world).filter(|thing| thing.place == place.map(|p| p.key));
         if let Some(thing) = sheet
-            && self.current.with_untracked(|open| open.as_ref() == Some(&decision))
+            && self
+                .current
+                .with_untracked(|open| open.as_ref() == Some(&decision))
         {
             focus::into(world, thing);
             return;
@@ -392,11 +406,11 @@ impl Crew {
     }
 
     fn toggle(self, id: RunId) -> bool {
-        let Some(run) = self.find(&id) else { return false };
+        let Some(run) = self.find(&id) else {
+            return false;
+        };
         match run.state {
-            RunState::Working | RunState::NeedsYou => {
-                self.world.run(Deed::StopRun { run: id })
-            }
+            RunState::Working | RunState::NeedsYou => self.world.run(Deed::StopRun { run: id }),
             RunState::Stopped | RunState::Failed if !follow::closed(&run) => self.resume(id, None),
             _ => return false,
         }
@@ -498,9 +512,18 @@ fn task_words(run: &Run, task: &str) -> String {
 
 #[derive(Clone)]
 pub enum Body {
-    Decision { width: f64 },
-    Tree { width: f64, place: Option<Place> },
-    Record { width: f64, id: RunId, step: Option<u32> },
+    Decision {
+        width: f64,
+    },
+    Tree {
+        width: f64,
+        place: Option<Place>,
+    },
+    Record {
+        width: f64,
+        id: RunId,
+        step: Option<u32>,
+    },
     All,
     Following(RunId),
     Prepare(start::Form),
@@ -509,7 +532,9 @@ pub enum Body {
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
-            Self::Decision { width } | Self::Tree { width, .. } | Self::Record { width, .. } => Size { w: width, h: 0.0 },
+            Self::Decision { width } | Self::Tree { width, .. } | Self::Record { width, .. } => {
+                Size { w: width, h: 0.0 }
+            }
             Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
             Self::Prepare(_) => Size { w: 534.0, h: 468.0 },
@@ -523,11 +548,16 @@ impl Body {
                 crew.current.get().map(|decision| match decision {
                     Decision::Question(group) => view! { <Question crew thing group /> }.into_any(),
                     Decision::Review(id) => view! { <review::Review crew thing id /> }.into_any(),
-                    Decision::Agent(id) => view! { <record::Record crew thing id step=None /> }.into_any(),
+                    Decision::Agent(id) => {
+                        view! { <record::Record crew thing id step=None /> }.into_any()
+                    }
                 })
-            }).into_any(),
+            })
+            .into_any(),
             Self::Tree { place, .. } => view! { <tree::Tree crew thing place /> }.into_any(),
-            Self::Record { id, step, .. } => view! { <record::Record crew thing id step /> }.into_any(),
+            Self::Record { id, step, .. } => {
+                view! { <record::Record crew thing id step /> }.into_any()
+            }
             Self::All => view! { <follow::All crew thing /> }.into_any(),
             Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
             Self::Prepare(form) => view! { <start::Prepare crew thing form /> }.into_any(),
@@ -539,7 +569,9 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     let crew = Crew::of(world);
     crew.runs.with_untracked(|runs| {
         runs.iter()
-            .filter(|run| !tree::belongs(run) && !reader::only_reads(run) && crew.in_place(run, place))
+            .filter(|run| {
+                !tree::belongs(run) && !reader::only_reads(run) && crew.in_place(run, place)
+            })
             .map(|run| follow::card(crew, run))
             .collect()
     })
@@ -574,7 +606,10 @@ pub fn receipt(world: World, run: &RunId, pull: u64) -> Option<String> {
 }
 
 #[component]
-pub fn Attention(place: Place, #[prop(optional)] beside: Option<Signal<Vec<u64>>>) -> impl IntoView {
+pub fn Attention(
+    place: Place,
+    #[prop(optional)] beside: Option<Signal<Vec<u64>>>,
+) -> impl IntoView {
     view! { <attention::Attention place beside=beside /> }
 }
 
@@ -680,7 +715,8 @@ pub fn hears(world: World, event: &StreamEvent) {
             crew.mail.hear(updates, after);
             crew.runs.update(|runs| receive(runs, after, updates));
         }
-        crew.is_known.maybe_update(|known| !std::mem::replace(known, true));
+        crew.is_known
+            .maybe_update(|known| !std::mem::replace(known, true));
     }
 }
 
@@ -719,7 +755,10 @@ pub(crate) fn action_label(world: World, need: &Need) -> Option<String> {
     let NeedFrom::Run { run } = &need.from else {
         return None;
     };
-    if need.offers.iter().any(|offer| matches!(&offer.deed, Deed::ReviewRun { run: id } if id == run))
+    if need
+        .offers
+        .iter()
+        .any(|offer| matches!(&offer.deed, Deed::ReviewRun { run: id } if id == run))
         && let Some(run) = Crew::of(world).find(run)
     {
         return Some(format!("Review {}", run.name));
@@ -747,8 +786,13 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
         all.retain(|(need, _)| {
             if let NeedFrom::Run { run } = &need.from
                 && !stuck(need)
-                && runs.iter().any(|r| r.run_id == *run && r.question.is_some())
-                && need.offers.iter().all(|offer| matches!(offer.deed, Deed::AnswerRun { .. }))
+                && runs
+                    .iter()
+                    .any(|r| r.run_id == *run && r.question.is_some())
+                && need
+                    .offers
+                    .iter()
+                    .all(|offer| matches!(offer.deed, Deed::AnswerRun { .. }))
             {
                 waiting.insert(need.id.clone(), need.clone());
                 return false;
@@ -852,7 +896,9 @@ pub fn press(world: World, key: &Pressed) -> bool {
     }
     let crew = Crew::of(world);
     match key.thing.map(|thing| thing.body.get_value()) {
-        Some(areas::Body::Agents(Body::Following(id) | Body::Record { id, .. })) => event.repeat() || crew.toggle(id),
+        Some(areas::Body::Agents(Body::Following(id) | Body::Record { id, .. })) => {
+            event.repeat() || crew.toggle(id)
+        }
         Some(areas::Body::Answer(body)) => body
             .reads()
             .is_some_and(|id| event.repeat() || crew.toggle(id)),
