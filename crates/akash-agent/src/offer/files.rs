@@ -282,12 +282,36 @@ fn piece(text: &str) -> (String, Option<u32>) {
     } else {
         text
     };
+    let name = name.trim_end_matches(['"', '”', '\'', '’']);
     (name.replace('\\', "/").to_lowercase(), line)
+}
+
+/// Keep a quoted path with spaces together, including a line number
+/// immediately after the closing quote. Leave unfinished input usable.
+fn path_pieces(mut text: &str) -> impl Iterator<Item = (String, Option<u32>)> + '_ {
+    std::iter::from_fn(move || {
+        text = text.trim_start();
+        let first = text.chars().next()?;
+        let close = match first {
+            '"' | '\'' => Some(first),
+            '“' => Some('”'),
+            '‘' => Some('’'),
+            _ => None,
+        };
+        let after = close
+            .and_then(|end| text[first.len_utf8()..].split_once(end))
+            .filter(|(inside, _)| written(inside))
+            .map_or(text, |(_, rest)| rest);
+        let end = text.len() - after.len() + after.find(char::is_whitespace).unwrap_or(after.len());
+        let (word, rest) = text.split_at(end);
+        text = rest;
+        Some(piece(word))
+    })
 }
 
 /// Whether there is a name in it that was written like one.
 pub(super) fn written_in(text: &str) -> bool {
-    text.split_whitespace().any(|it| written(&piece(it).0))
+    path_pieces(text).any(|(name, _)| written(&name))
 }
 
 /// Whether this word was written like a name.
@@ -297,7 +321,7 @@ pub(crate) fn is_name(word: &str) -> bool {
 
 /// The words, where a name that was written like one stays whole.
 pub(super) fn pieces(text: &str) -> Vec<String> {
-    let pieces = text.split_whitespace().map(|it| piece(it).0);
+    let pieces = path_pieces(text).map(|(name, _)| name);
     let words = pieces.flat_map(|name| {
         if written(&name) {
             vec![name]
@@ -336,7 +360,7 @@ fn asked(text: &str, here: &Here) -> Option<Asked> {
         ..Asked::default()
     };
     let mut said = vec![];
-    for (name, line) in text.split_whitespace().map(piece) {
+    for (name, line) in path_pieces(text) {
         if written(&name) {
             asked.line = asked.line.or(line);
             said.push(name);

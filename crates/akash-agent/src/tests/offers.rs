@@ -84,6 +84,118 @@ fn routes(agent: &Agent, here: Here, query: &str, names: crate::Files<'_>) -> Gl
 }
 
 #[test]
+fn a_missing_project_path_is_not_an_instruction() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let mut wrong = Vec::new();
+    for query in [
+        "Harbor src/maim.rs",
+        "Harbor src/missing.rs",
+        "harbor \"src/other/missing.rs\"",
+        "Harbor: “src/other/missing.rs:19”",
+        r"Harbor src\other\missing.rs",
+        "Harbor \"src/old pages/Missing file.rs\"",
+        "Harbor notes/index.md",
+        "Paper Boats src/other/missing.rs",
+        "Paperboats src/other/missing.rs",
+    ] {
+        for at in ["", "harbor", "akash-notes"] {
+            let glance = routes(&agent, here(at), query, &files);
+            if glance.offers.iter().any(|o| {
+                matches!(
+                    o.deed,
+                    Deed::PrepareRun { .. } | Deed::OpenFile { .. } | Deed::AskProject { .. }
+                )
+            }) {
+                wrong.push(format!("[{at}] {query}: {:?}", glance.offers));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn project_paths_keep_real_files_and_explicit_instructions_in_scope() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let mut context = here("akash-notes");
+    let mut fix = context.places[0].clone();
+    fix.name = "Fix".into();
+    fix.id = PlaceId("fix".into());
+    fix.project = Some(ProjectId("fix".into()));
+    context.places.push(fix);
+    let inventory = |id: &ProjectId| match id.0.as_str() {
+        "fix" => Some(vec!["src/inside.rs".to_owned()].into()),
+        "paper boats" => Some(vec!["src/old pages/Panel view.rs".to_owned()].into()),
+        _ => files(id),
+    };
+    for (query, project, path, line) in [
+        ("Harbor src/main.rs", "harbor", "src/main.rs", None),
+        (
+            "Harbor \"src/world/ask/mod.rs:12\"",
+            "harbor",
+            "src/world/ask/mod.rs",
+            Some(12),
+        ),
+        ("Fix src/inside.rs", "fix", "src/inside.rs", None),
+        (
+            "Paper Boats “src/old pages/Panel view.rs:9”",
+            "paper boats",
+            "src/old pages/Panel view.rs",
+            Some(9),
+        ),
+        (
+            "Paper Boats \"src/old pages/Panel view.rs\":23",
+            "paper boats",
+            "src/old pages/Panel view.rs",
+            Some(23),
+        ),
+        (
+            "akash-notes notes/index.md",
+            "akash-notes",
+            "notes/index.md",
+            None,
+        ),
+    ] {
+        let glance = routes(&agent, context.clone(), query, &inventory);
+        assert_eq!(
+            glance.offers.first().map(|o| &o.deed),
+            Some(&Deed::OpenFile {
+                project: ProjectId(project.into()),
+                path: path.into(),
+                line
+            }),
+            "{query}"
+        );
+    }
+    for (query, project) in [
+        ("create src/other/Missing.rs in Harbor", "harbor"),
+        ("fix src/other/Missing.rs in Harbor", "harbor"),
+        ("refactor src/inside.rs in Fix", "fix"),
+        ("fix src/other/Missing.rs", "akash-notes"),
+        ("polish src/inside.rs in Fix", "fix"),
+        ("rename notes/index.md to notes/guide.md", "akash-notes"),
+    ] {
+        let glance = routes(&agent, context.clone(), query, &inventory);
+        assert_eq!(
+            glance.offers.first().map(|o| &o.deed),
+            Some(&Deed::PrepareRun {
+                project: Some(ProjectId(project.into())),
+                task: query.into(),
+                practice: false
+            }),
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn a_description_must_fit_the_name_and_the_requested_kind() {
     let agent = Agent::new(
         planted(TODAY),

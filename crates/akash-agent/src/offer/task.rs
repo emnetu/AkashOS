@@ -111,7 +111,7 @@ fn is_kept(word: &str) -> bool {
 }
 
 /// The verb, and where its object begins. After "would you mind" it is "fixing".
-fn verb(words: &[String], polite: bool) -> Option<(String, usize)> {
+fn verb(words: &[String], polite: bool, places: &[String]) -> Option<(String, usize)> {
     let first = words.first()?;
     let next = words.get(1).map_or("", String::as_str);
     // "A fix for the checkout"
@@ -120,7 +120,7 @@ fn verb(words: &[String], polite: bool) -> Option<(String, usize)> {
     }
     // "Find and fix"
     if next == "and" {
-        let (verb, from) = verb(&words[2..], polite)?;
+        let (verb, from) = verb(&words[2..], polite, places)?;
         return Some((verb, from + 2));
     }
     let all = [SOFTWARE, DOES, ASKS, NOUNS].join(" ");
@@ -142,6 +142,14 @@ fn verb(words: &[String], polite: bool) -> Option<(String, usize)> {
     if has(&all, first) {
         // "Test results" are a thing, "test the checkout" and "test checkout.rs" are not.
         return (points || !has(NOUNS, first)).then(|| (first.clone(), 1));
+    }
+    // A failed lookup of "Project path" doesn't make the project a verb.
+    // Explicit verbs above still work even when a project shares their name.
+    if points
+        && words[1..].iter().any(|word| files::is_name(word))
+        && said::read(words, places)[0].place.is_some()
+    {
+        return None;
     }
     // Any other word in front of "the" is a verb, unless it is a small one or tells what was.
     let told = first.ends_with("ed") && !has("embed speed feed seed shed", first)
@@ -183,7 +191,7 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
         Some("let" | "go" | "todo") => &words[1..],
         _ => &words[..],
     };
-    let (verb, from) = verb(words, polite)?;
+    let (verb, from) = verb(words, polite, &names)?;
     let rest = &words[from..];
     let object = |word: &&String| {
         let said = &said::read(std::slice::from_ref(*word), &[])[0];
