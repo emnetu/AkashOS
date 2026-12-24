@@ -285,8 +285,14 @@ impl Now {
             .partition(|event| self.doer(event).as_ref() == Some(who));
         self.coming = others.into();
         let events = hers;
-        self.held
-            .insert(who.clone(), Held { since, with, events });
+        self.held.insert(
+            who.clone(),
+            Held {
+                since,
+                with,
+                events,
+            },
+        );
     }
 
     /// It goes on: everything it had before it comes as much later as it was stopped.
