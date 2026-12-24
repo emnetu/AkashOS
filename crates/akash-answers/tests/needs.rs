@@ -201,8 +201,8 @@ fn whatever_can_wait_the_least_comes_first_whoever_it_is_from() {
         rows,
         [
             "Your calendar: Begins at 10:20",
-            "Practice run Eva: Waits for your answer",
             "Bo: Waits for your answer",
+            "Practice run Eva: Waits for your answer",
             "Cleo: 3 files to review",
             "Your task: Two days late",
             "Your task: Due today at 17:00",
