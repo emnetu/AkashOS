@@ -1,15 +1,18 @@
 //! Agents on the person's own sign-ins. What an agent can do is up to `akash-run`: from
 //! here it only gets a model's words and calls, and the model only gets what it answers.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use akash_proto::{ProviderId, RunAgent};
 use akash_run::{Brief, Desk};
 #[cfg(feature = "test-hooks")]
 use serde_json::{Value, json};
 
-use super::{Problem, copilot, status, vault::Access};
+use super::{Problem, copilot, status, talk, vault::Access};
 use crate::Agent;
+
+/// How long a model may stay silent. Writing a long file shows as signs of life.
+pub(super) const SILENCE: Duration = Duration::from_secs(300);
 
 /// The models that can work on a project, as the person is signed in right now.
 pub struct Workers(Arc<Agent>);
@@ -25,9 +28,7 @@ impl akash_run::Agents for Workers {
         let agent = &self.0;
         if !provider.works_on_projects() {
             let name = label(provider);
-            return Err(format!(
-                "{name} can't work on a project yet. Copilot can, with a GitHub sign-in."
-            ));
+            return Err(format!("{name} can't work on a project yet."));
         }
         #[cfg(feature = "test-hooks")]
         if agent.providers.project_test {
@@ -208,10 +209,7 @@ impl akash_run::Agent for Worker {
 
     async fn work(&self, brief: Brief, desk: Desk) -> Result<(), String> {
         let done = self.agent.work(self.provider, &brief, desk).await;
-        done.map_err(|halt| match halt {
-            Halt::Problem(problem) => why(self.provider, problem),
-            Halt::Because(why) => why,
-        })
+        done.map_err(|halt| halt.why(self.provider))
     }
 }
 
@@ -221,6 +219,35 @@ pub(super) enum Halt {
     Problem(Problem),
     /// One sentence for the person.
     Because(String),
+    /// The model doesn't want to.
+    Declined,
+    /// There is more to hear than the model can take in.
+    TooLong,
+    /// What the model said didn't arrive whole, twice in a row.
+    CutOff,
+    /// What came back contained the key that AkashOS sends along.
+    Echoed,
+}
+
+impl Halt {
+    fn why(self, provider: ProviderId) -> String {
+        let name = label(provider);
+        match self {
+            Self::Problem(problem) => why(provider, problem),
+            Self::Because(why) => why,
+            Self::Declined => format!("{name} declined to go on with this task."),
+            Self::TooLong => format!(
+                "The conversation got too long for {name}. You can let it go on in a new one."
+            ),
+            Self::CutOff => {
+                format!("What {name} wrote was cut off twice in a row. You can let it go on.")
+            }
+            Self::Echoed => format!(
+                "What {name} wrote contained the key that AkashOS uses there, so it was stopped. \
+                 None of that is kept."
+            ),
+        }
+    }
 }
 
 impl From<Problem> for Halt {
@@ -236,14 +263,19 @@ impl Agent {
         }
         // Subscribe before reading the credential. Signing out stops an agent at once.
         let signed_out = self.providers.signed_out.of(provider).notified();
-        let access = Access::load(&self.fs, self.kernel.as_ref(), provider)?;
-        let Access::Copilot(account) = access.ok_or(Problem::Missing)? else {
-            return Err(Problem::Method.into());
+        let working = async {
+            if provider != ProviderId::Copilot {
+                return talk::work(self, provider, brief, desk).await;
+            }
+            let Access::Copilot(account) = self.access(provider).await? else {
+                return Err(Problem::Method.into());
+            };
+            copilot::work(self.kernel.as_ref(), &account, brief, desk).await
         };
         tokio::select! {
             biased;
             _ = signed_out => Err(Problem::Disconnected.into()),
-            done = copilot::work(self.kernel.as_ref(), &account, brief, desk) => done,
+            done = working => done,
         }
     }
 }
@@ -257,13 +289,14 @@ fn label(provider: ProviderId) -> String {
 fn why(provider: ProviderId, problem: Problem) -> String {
     let name = label(provider);
     match problem {
-        Problem::Missing => format!("Nobody is signed in to {name}. Sign in first."),
-        Problem::Disconnected => {
-            format!("You signed out of {name} while it was at work. Sign in to let it go on.")
-        }
-        Problem::SignIn | Problem::Expired | Problem::Unreadable | Problem::Storage => {
-            format!("The sign-in to {name} doesn't work any more. Sign in again to let it go on.")
-        }
+        Problem::Missing => format!("{name} isn't connected. Connect it first."),
+        Problem::Disconnected => format!(
+            "You disconnected {name} while it was at work. Connect it again to let it go on."
+        ),
+        Problem::SignIn | Problem::Expired | Problem::Unreadable | Problem::Storage => format!(
+            "The saved connection to {name} doesn't work any more. Connect it again to let it go \
+             on."
+        ),
         Problem::Cli => {
             format!("AkashOS can't start the {name} program, or it is another version.")
         }

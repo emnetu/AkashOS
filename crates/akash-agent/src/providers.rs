@@ -18,6 +18,7 @@ mod notice;
 mod numbers;
 mod prompt;
 mod sentences;
+mod talk;
 #[cfg(test)]
 mod tests;
 mod vault;

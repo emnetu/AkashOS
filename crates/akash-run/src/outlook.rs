@@ -161,6 +161,7 @@ impl Runs {
                 Some(_) => None,
                 None => Some("AkashOS can't see your computer's own Git ignore list.".into()),
             },
+            crowd: None,
         })
     }
 }

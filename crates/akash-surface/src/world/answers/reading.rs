@@ -210,6 +210,8 @@ mod tests {
                 text: "Read lines 1 to 40 of this file.".into(),
                 path: path.map(Into::into),
                 said: said.map(|said| Said(said.into())),
+                run: None,
+                shows: None,
             })
         };
         let says = |text: &str| Some(text.to_owned());

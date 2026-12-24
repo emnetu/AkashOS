@@ -155,7 +155,7 @@ impl Asked {
         let before = before.and_then(|id| untrack(|| reader::one(world, id)));
         let same = |run: &Run| match &run.by {
             RunAgent::Model { provider: by, .. } => *by == provider,
-            RunAgent::Practice => true,
+            RunAgent::Practice | RunAgent::Sample => true,
         };
         if let Some(run) = before.filter(same) {
             let again = RunResume {
@@ -172,6 +172,7 @@ impl Asked {
             task: self.question.clone(),
             about: None,
             may_change: MayChange::Nothing,
+            others: 0,
             with: RunWith::Model { provider },
         };
         live::post("/api/run/start", &start, None).await

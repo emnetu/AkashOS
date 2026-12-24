@@ -129,7 +129,7 @@ pub fn reply(told: &RunDetail, review: &RunReview, place: Option<&PlaceId>) -> O
         followups: Vec::new(),
         words: None,
         provenance: match run.by.clone() {
-            RunAgent::Practice => Provenance::Local,
+            RunAgent::Practice | RunAgent::Sample => Provenance::Local,
             RunAgent::Model { provider, model } => Provenance::Model { provider, model },
         },
         created_ms: end.at_ms,

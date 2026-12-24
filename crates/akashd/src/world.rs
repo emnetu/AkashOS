@@ -289,6 +289,7 @@ impl Services {
         Ok(World {
             places,
             view: view.and_then(|bytes| readable(WORLD, &bytes)),
+            sample: None,
         })
     }
 

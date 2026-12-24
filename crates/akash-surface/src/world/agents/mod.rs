@@ -124,7 +124,7 @@ impl Crew {
         }
         match run.by {
             RunAgent::Practice => format!("Practice run {}", run.name),
-            RunAgent::Model { .. } => run.name.clone(),
+            RunAgent::Model { .. } | RunAgent::Sample => run.name.clone(),
         }
     }
 

@@ -9,6 +9,7 @@ use crate::{
 
 fn plan(may_change: MayChange) -> RunPlan {
     RunPlan {
+        others: 0,
         project_id: shop(),
         about: None,
         may_change,
