@@ -21,7 +21,8 @@ const files = {
   "docs/day.md": "Why is my computer slow?\nwhat did I change\nmake it dark\nbigger text\n",
 };
 
-let root, service, chrome, page, window;
+let root, chrome, page, window;
+const services = [];
 
 function freePort() {
   return new Promise((done, failed) => {
@@ -33,25 +34,24 @@ function freePort() {
   });
 }
 
-before(async () => {
-  root = await mkdtemp(join(process.env.WORLD_SCRATCH ?? tmpdir(), "akash-meant-"));
-  for (const [path, text] of Object.entries(files)) {
-    await mkdir(dirname(join(root, "crossing", path)), { recursive: true });
-    await writeFile(join(root, "crossing", path), text);
-  }
+async function start(projects) {
   const address = `127.0.0.1:${await freePort()}`;
-  const [data, keys] = [join(root, "data"), join(root, "keys")];
-  service = spawn(process.env.WORLD_SERVICE, {
+  const dir = await mkdtemp(join(root, "store-"));
+  const data = join(dir, "data"), keys = join(dir, "keys"), scratch = join(dir, "scratch");
+  await Promise.all([data, keys, scratch].map(path => mkdir(path)));
+  const service = spawn(process.env.WORLD_SERVICE, {
     env: {
-      ...process.env,
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: dir, TMP: dir,
+      AKASH_SCRATCH: scratch,
       AKASH_ADDR: address,
       AKASH_DATA: data,
       AKASH_KEYS: keys,
-      AKASH_PROJECTS: JSON.stringify([{ path: join(root, "crossing") }]),
+      AKASH_PROJECTS: JSON.stringify(projects),
     },
     stdio: "ignore",
     windowsHide: true,
   });
+  services.push(service);
   for (let left = 100; ; left -= 1) {
     const is = await fetch(`http://${address}/`).then(answer => answer.ok, () => false);
     if (is) break;
@@ -59,7 +59,17 @@ before(async () => {
     await new Promise(done => setTimeout(done, 100));
   }
   Object.assign(process.env, { WORLD_ORIGIN: `http://${address}`, WORLD_DATA: data, WORLD_KEYS: keys });
-  window = await import("./window.mjs");
+  // Each import captures this service's origin and store for its own window tickets.
+  return import(`./window.mjs?${address}`);
+}
+
+before(async () => {
+  root = await mkdtemp(join(process.env.WORLD_SCRATCH ?? tmpdir(), "akash-meant-"));
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, "crossing", path)), { recursive: true });
+    await writeFile(join(root, "crossing", path), text);
+  }
+  window = await start([{ path: join(root, "crossing") }]);
   chrome = await window.browser();
   page = await window.open(chrome, { hash: "#next" });
   await window.ready(page);
@@ -70,7 +80,8 @@ before(async () => {
 
 after(async () => {
   await chrome?.close();
-  if (service?.exitCode === null) {
+  for (const service of services) {
+    if (service.exitCode !== null || service.signalCode !== null) continue;
     const ended = new Promise(done => service.once("exit", done));
     service.kill();
     await ended;
@@ -133,6 +144,17 @@ test("The words of every line the window offers lead to that line", async () => 
   }
 });
 
+test("Enter on a file command asks what to find instead of searching for its label", async () => {
+  const field = page.getByTestId("ask");
+  for (const [label, prefix] of [["Find a file", "file "], ["Find in files", "find "]]) {
+    assert.equal((await say(label)).taken, label);
+    await enter();
+    assert.equal(await field.inputValue(), prefix);
+    assert.ok(await field.evaluate(node => node === document.activeElement));
+    await page.keyboard.press("Escape");
+  }
+});
+
 // A file has the first of these sentences in it, and mail could mention the others.
 test("What the computer is doing has a page, and is never looked for in files or mail", async () => {
   for (const words of ["Why is my computer slow?", "What is using my computer?", "What takes so much memory?"]) {
@@ -144,18 +166,58 @@ test("What the computer is doing has a page, and is never looked for in files or
   }
 });
 
-test("What needs me is one list of everything that can need somebody, and each row leads there", async () => {
+test("An ordinary project with no needs stays empty without sample mail", async () => {
+  const before = await things();
   assert.equal((await say("what needs me?")).taken, "Show what needs you");
   await enter();
-  const answer = page.locator(".w-answer-body").last();
-  await answer.locator("h1").filter({ hasText: /need you|needs you|waits for|is due|late/ }).waitFor({ timeout: 5000 });
-  const mail = answer.getByRole("row").filter({ hasText: "Waits for your reply" });
-  assert.ok(await mail.count() > 0, await answer.innerText());
-  assert.match(await answer.innerText(), /sample mail, tasks and plans/);
-  await mail.first().getByRole("button").first().click();
-  await window.still(page);
-  assert.ok((await things()).some(name => /headcount/i.test(name)), (await things()).join(" | "));
+  const message = "Nothing in your projects needs you right now.";
+  await page.getByTestId("said").getByText(message, { exact: true }).waitFor();
+  assert.equal(await said(), message);
+  assert.deepEqual(await things(), before);
+  assert.equal(await page.locator(".w-answer-body").count(), 0);
+  assert.ok(await page.getByTestId("ask").evaluate(field => field === document.activeElement));
   await page.keyboard.press("Escape");
+});
+
+test("With no projects the selected waiting sample message opens from the needs list", async t => {
+  const samples = await start([]);
+  const desk = await samples.open(chrome, { hash: "#next" });
+  t.after(() => desk.context().close());
+  await samples.ready(desk);
+  await samples.still(desk);
+  await desk.keyboard.press("Control+k");
+  await desk.keyboard.type("what needs me?");
+  await desk.getByRole("option", { selected: true }).getByText("Show what needs you", { exact: true }).waitFor();
+  await desk.keyboard.press("Enter");
+  const answer = desk.locator(".w-answer-body");
+  await answer.locator("h1").filter({ hasText: /need you|needs you|waits for|is due|late/ }).waitFor({ timeout: 5000 });
+  assert.match(await answer.locator("h1").innerText(), /^Sample data · /);
+  assert.match(await answer.innerText(), /sample mail, tasks and plans/);
+  const row = answer.getByRole("row").filter({ hasText: "Waits for your reply" }).first();
+  const link = row.getByTestId("drill");
+  // The needs table identifies the record on the row. Its button runs ShowItem.
+  const record = await row.getAttribute("data-item-id");
+  assert.match(record, /^item-.+/);
+  const id = record.slice("item-".length);
+  const mail = await desk.evaluate(async id => {
+    const headers = { "x-akash-window": sessionStorage.getItem("akash.window") };
+    const response = await fetch(`/api/item/${encodeURIComponent(id)}`, { headers });
+    return (await response.json()).item;
+  }, id);
+  assert.equal(mail.id, id);
+  assert.ok(mail.sample && mail.body.kind === "email" && mail.body.needs_reply);
+  assert.equal(await link.innerText(), mail.body.from.name);
+  assert.ok((await row.innerText()).includes(mail.title));
+  const drill = desk.waitForRequest("**/api/ask");
+  await link.click();
+  assert.deepEqual((await drill).postDataJSON().ask, { type: "drill", target: { to: "item", id } });
+  const letter = desk.getByTestId("view").filter({ has: desk.getByRole("heading", { name: mail.title, exact: true }) });
+  await letter.getByTestId("delete").waitFor();
+  assert.equal(await letter.locator("footer .tail").innerText(), "Sample mail");
+  await desk.keyboard.press("Escape");
+  await samples.still(desk);
+  assert.ok(await row.isVisible());
+  samples.clean(desk);
 });
 
 test("What somebody has stands after the question, with who it is from and when", async () => {
@@ -240,7 +302,9 @@ test("Memory files need a press, consent and a preview, and never supply typed w
       requests.push(path);
     }
   };
-  let picked = 0;
+  let picked = 0, downloaded = 0;
+  const downloading = () => { downloaded += 1; };
+  page.on("download", downloading);
   const choosing = () => { picked += 1; };
   page.on("request", watch);
   page.on("filechooser", choosing);
@@ -257,19 +321,28 @@ test("Memory files need a press, consent and a preview, and never supply typed w
     return JSON.parse(await readFile(await file.path(), "utf8"));
   };
   await say("export my memory");
+  assert.deepEqual(requests, []);
+  assert.equal(downloaded, 0);
   await enter();
   assert.ok(await button("Export").evaluate(node => node === document.activeElement));
   assert.deepEqual(requests, []);
+  assert.equal(downloaded, 0);
   await button("Export").click();
   await page.getByTestId("said").getByText("There's nothing to save.").waitFor();
+  assert.equal(downloaded, 0, "An empty export saves no file");
   await say("import my memory");
   await enter();
-  assert.ok(await button("Import").evaluate(node => node === document.activeElement));
-  assert.equal(await sheet.locator("#remember-question").count(), 0);
-  await button("Import").click();
-  await sheet.getByText("Turn on memory to import a file?").waitFor();
+  await sheet.getByText("Turn on memory to import a file?", { exact: true }).waitFor();
+  const consent = button("Only when I say so");
+  assert.ok(await consent.evaluate(node => node === document.activeElement));
   assert.equal(picked, 0);
-  await button("Only when I say so").click();
+  assert.deepEqual(requests, ["/api/memory/export"]);
+  await consent.click();
+  await button("Import").and(page.locator(":focus")).waitFor();
+  assert.equal(await sheet.locator("#remember-question").count(), 0);
+  assert.equal(picked, 0, "Consent does not open a file picker");
+  assert.equal(downloaded, 0);
+  assert.deepEqual(requests, ["/api/memory/export"]);
   await choose('{"some":"other file"}');
   await page.getByTestId("said").getByText("That isn't a valid AkashOS memory file.").waitFor();
   const entry = (id, sentence) => ({
@@ -318,6 +391,7 @@ test("Memory files need a press, consent and a preview, and never supply typed w
   await sheet.getByText(/^From a file/).nth(1).waitFor();
   page.off("request", watch);
   page.off("filechooser", choosing);
+  page.off("download", downloading);
   await button("Pause memory").click();
   await button("Forget all memories").click();
   await sheet.getByTestId("sure").click();
