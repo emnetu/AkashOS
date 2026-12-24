@@ -37,7 +37,7 @@ pub fn SettingLine() -> impl IntoView {
             read(book, "/api/memory/status", || serde_json::json!({}));
         let focused = RwSignal::new(false);
         let sentence = move || match status.get() {
-            None => "Checking memory...".to_owned(),
+            None => "Checking memory…".to_owned(),
             Some(Ok(state)) => match (state.enabled, state.automatic) {
                 (true, true) => "AkashOS also remembers useful things you type.".into(),
                 (true, false) => "AkashOS remembers only when you ask.".into(),
@@ -112,13 +112,7 @@ pub(super) fn draw(book: Book, thing: Thing) -> AnyView {
     Effect::new(move |_| {
         book.pending.track();
         is_off.track();
-        spawn_local(async move {
-            tick().await;
-            if world.at.get_untracked().thing == Some(thing.key) && !world.asking.is_open() {
-                thing.last.set_value(None);
-                focus::into(world, thing);
-            }
-        });
+        refocus(world, thing);
     });
     on_cleanup(move || {
         if book.page().is_none_or(|page| page.key == thing.key) {
@@ -132,15 +126,26 @@ pub(super) fn draw(book: Book, thing: Thing) -> AnyView {
                 (Some(draft), _) => consent(book, thing, Some(draft)),
                 (None, None) => looking(),
                 (None, Some(true)) if !is_cited.get() => consent(book, thing, None),
-                _ => list(book, status),
+                _ => list(book, thing, status),
             }}
         </div>
     }
     .into_any()
 }
 
+/// The caret goes to what the page has open now, once that is drawn.
+fn refocus(world: World, thing: Thing) {
+    spawn_local(async move {
+        tick().await;
+        if world.at.get_untracked().thing == Some(thing.key) && !world.asking.is_open() {
+            thing.last.set_value(None);
+            focus::into(world, thing);
+        }
+    });
+}
+
 fn looking() -> AnyView {
-    view! { <p class="w-system-note" role="status">"Looking..."</p> }.into_any()
+    view! { <p class="w-system-note" role="status">"Looking…"</p> }.into_any()
 }
 
 /// The question before memory is turned on: with a sentence to remember, or by itself.
@@ -211,10 +216,26 @@ fn consent(book: Book, thing: Thing, draft: Option<Pending>) -> AnyView {
     .into_any()
 }
 
-fn list(book: Book, status: Reading<MemoryStatus>) -> AnyView {
+fn list(book: Book, thing: Thing, status: Reading<MemoryStatus>) -> AnyView {
     let rows: Reading<Vec<Memory>> = read(book, "/api/memory/search", move || MemoryQuery {
         words: book.filter.with(|filter| filter.words.clone()),
         scope: None,
+    });
+    // Without any memory there is nothing to narrow down. While they're read again, what was
+    // known holds.
+    let has_field = Memo::new(move |before: Option<&bool>| match rows.get() {
+        Some(Ok(rows)) => {
+            !rows.is_empty() || book.filter.with(|filter| *filter != Filter::default())
+        }
+        Some(Err(_)) => true,
+        None => before.copied().unwrap_or(true),
+    });
+    Effect::new(move |before: Option<bool>| {
+        let now = has_field.get();
+        if before.is_some_and(|before| before != now) {
+            refocus(book.world, thing);
+        }
+        now
     });
     let reset = move |_| book.filter.set(Filter::default());
     let typing = StoredValue::new(false);
@@ -241,7 +262,7 @@ fn list(book: Book, status: Reading<MemoryStatus>) -> AnyView {
                     } else if !filter.words.trim().is_empty() {
                         "No memories match those words."
                     } else {
-                        "Nothing remembered yet. Type \"remember this\" and a sentence in the asking field."
+                        "Nothing remembered yet. Type “remember this” and a sentence in the asking field."
                     };
                     return view! { <p class="w-system-note" role="status">{nothing}</p> }
                         .into_any();
@@ -258,33 +279,35 @@ fn list(book: Book, status: Reading<MemoryStatus>) -> AnyView {
         }
     };
     view! {
-        <input
-            class="field"
-            data-first
-            data-field="memories"
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="Search memories"
-            placeholder="Type to narrow this down"
-            maxlength=akash_cards::MAX_REQUEST
-            prop:value=move || book.filter.with(|filter| filter.words.clone())
-            on:input=move |event| {
-                typing.set_value(true);
-                book.filter.set(Filter {
-                    words: event_target_value(&event),
-                    ..Filter::default()
-                });
-            }
-            on:keydown=move |event| {
-                if !typing.get_value() && keys::pressed("Ctrl Z", &event) {
-                    event.prevent_default();
-                    if !event.repeat() {
-                        book.world.undo();
+        <Show when=move || has_field.get()>
+            <input
+                class="field"
+                data-first
+                data-field="memories"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Search memories"
+                placeholder="Type to narrow this down"
+                maxlength=akash_cards::MAX_REQUEST
+                prop:value=move || book.filter.with(|filter| filter.words.clone())
+                on:input=move |event| {
+                    typing.set_value(true);
+                    book.filter.set(Filter {
+                        words: event_target_value(&event),
+                        ..Filter::default()
+                    });
+                }
+                on:keydown=move |event| {
+                    if !typing.get_value() && keys::pressed("Ctrl Z", &event) {
+                        event.prevent_default();
+                        if !event.repeat() {
+                            book.world.undo();
+                        }
                     }
                 }
-            }
-        />
+            />
+        </Show>
         <div class="w-system-filters">
             {move || {
                 let state = status.get()?.ok()?;

@@ -19,7 +19,7 @@ impl Memories {
             ("Memory is off.", Some(turn_on()))
         } else {
             (
-                "Memory is off. Your memories are still here, but AkashOS won't use them.",
+                "Memory is paused. Your memories are still here, but AkashOS won't use them.",
                 Some(self.offer(&book, Forget::All)?),
             )
         };
