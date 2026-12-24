@@ -14,13 +14,15 @@ afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 const words = "show my mail";
-const card = id => `[data-testid="place-card"][data-id="${id}"]`;
+const card = (page, name) => page.getByTestId("place-card").filter({ hasText: name });
 
 async function overview(options) {
   const page = await open(chrome, { hash: "#next", ...options });
   await ready(page);
   await page.keyboard.press("0");
   await still(page);
+  // A folder without a repository says so while the page loads.
+  page.wrong.length = 0;
   return page;
 }
 
@@ -112,7 +114,7 @@ for (const [width, height] of [[1280, 720], [1920, 1080], [3440, 1440]]) {
     staysOnce(await ask(page, words));
     await page.keyboard.press("0");
     await still(page);
-    await page.locator(card("lighthouse")).click();
+    await card(page, "lighthouse").first().locator("button").first().click();
     await page.locator('[data-testid="world"][data-near]').waitFor();
     await still(page);
     staysOnce(await ask(page, words));

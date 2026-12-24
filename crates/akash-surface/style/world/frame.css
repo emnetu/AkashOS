@@ -210,6 +210,12 @@
   transform-origin: 0 0;
 }
 
+/* Without movement everything else fades. One of the two is always there in full. */
+.w-far,
+.w-near {
+  transition: none !important;
+}
+
 .w[data-near] .w-far,
 .w:not([data-near]) .w-near {
   opacity: 0;
