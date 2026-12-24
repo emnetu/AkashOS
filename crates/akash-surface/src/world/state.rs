@@ -1015,6 +1015,9 @@ impl World {
 
     /// Back: ends what interrupted, or goes one step out.
     pub fn escape(&self) {
+        if self.asking.sent.waits.get_untracked() {
+            return self.asking.close();
+        }
         if self.asking.is_open() {
             self.asking.close();
             self.trail.back_to(*self, Why::Asked);
