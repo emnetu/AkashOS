@@ -55,7 +55,7 @@ pub fn plain(text: &str) -> String {
 pub fn beginning(text: &str) -> &str {
     const LINES: usize = 6;
     const LETTERS: usize = 360;
-    let lines = text.match_indices('\n').nth(LINES).map(|(at, _)| at);
+    let lines = text.match_indices('\n').nth(LINES - 1).map(|(at, _)| at);
     let letters = text.char_indices().nth(LETTERS).map(|(at, _)| at);
     let is_little_more = lines.is_none() && text.chars().count() < LETTERS + LETTERS / 4;
     let Some(end) = [lines, letters]

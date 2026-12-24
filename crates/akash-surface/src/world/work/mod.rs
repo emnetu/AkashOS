@@ -37,7 +37,7 @@ mod typing;
 mod unsaved;
 mod wanted;
 
-use akash_proto::{Deed, Offer, ProjectId, RunAbout};
+use akash_proto::{Deed, Offer, ProjectId, PullRequests, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -141,6 +141,17 @@ pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView>
 /// Whether that says all there is to say about a project nobody works in.
 pub fn tells(world: World, place: Place) -> bool {
     place.project.with(Option::is_some) && Area::of(world).work(place).start.tells()
+}
+
+/// The pull requests of a project as they were last read, without asking for them. `None`:
+/// nobody has said yet.
+pub fn pulls(world: World, place: Place) -> ReadSignal<Option<PullRequests>> {
+    Area::of(world).work(place).pulls.now.read_only()
+}
+
+/// Goes to one of them. `Esc` leads back to where that was asked for.
+pub fn open_pull(world: World, place: Place, number: u64) {
+    Area::of(world).work(place).open_pull(number);
 }
 
 /// The ways to every file, in the line with the project's name. Below an open file they
