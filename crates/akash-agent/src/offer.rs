@@ -404,6 +404,7 @@ fn help() -> Offer {
 /// One honest sentence. Taking it does nothing.
 pub(crate) fn not_possible(what: &str, why: WhyNot) -> Offer {
     let (label, effect) = match why {
+        WhyNot::NoMatch => (what.to_owned(), ""),
         WhyNot::Yet => (format!("AkashOS can't {what} yet"), ""),
         WhyNot::OutOfReach => (
             format!("AkashOS can't {what}"),

@@ -59,12 +59,13 @@ impl World {
             }
             Deed::ShowNeeds => flag::next(world, false),
             Deed::Help => help::open(world),
-            Deed::NotPossible { what, why } => world.trouble(match why {
-                WhyNot::Yet => format!("AkashOS can't {what} yet."),
-                WhyNot::OutOfReach => {
-                    format!("AkashOS can't {what}. The computer around it looks after that.")
-                }
-            }),
+            Deed::NotPossible { what, why } => match why {
+                WhyNot::NoMatch => world.asking.no_match(what),
+                WhyNot::Yet => world.trouble(format!("AkashOS can't {what} yet.")),
+                WhyNot::OutOfReach => world.trouble(format!(
+                    "AkashOS can't {what}. The computer around it looks after that."
+                )),
+            },
             deed => {
                 if world.lasting(|| areas::run(world, deed)).is_some() {
                     world.trouble("AkashOS can't do this here yet.");

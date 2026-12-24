@@ -9,13 +9,15 @@ pub mod meant;
 pub mod sent;
 pub mod words;
 
-use akash_proto::{Deed, ItemId, MemoryInput, Offer};
+use akash_proto::{Deed, ItemId, MemoryInput, Offer, WhyNot};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, FocusEvent, FocusOptions, KeyboardEvent, MouseEvent};
 
 use super::{
-    answers, areas, flag,
+    answers, areas,
+    deeds::Said,
+    flag,
     focus::{self, Why},
     icon::{Icon, Sign},
     keys::{self, Keys},
@@ -321,6 +323,12 @@ impl Asking {
 
     /// Does what a line says, from where the person was before they asked.
     fn take(&self, world: World, offer: Offer) {
+        if is_miss(&offer) {
+            if !untrack(|| self.meant.is_pending(world)) {
+                world.run(offer.deed);
+            }
+            return;
+        }
         if !offer.way_back && !self.sure.get_untracked() {
             self.sure.set(true);
             return;
@@ -348,6 +356,19 @@ impl Asking {
         self.submitted.set_value(None);
     }
 
+    /// Retire any earlier submission. Keep the field editable, without a retry
+    /// action, a trip to the service, or a change to the previous Undo.
+    pub(super) fn no_match(&self, text: String) {
+        self.send();
+        self.given.set(self.text.get_untracked());
+        self.sent.line.set_value(None);
+        self.sent.waits.set(false);
+        self.sent.missed.set(Some(Said {
+            text,
+            ..Said::default()
+        }));
+    }
+
     /// Opens everything that belongs to one of their things.
     fn take_related(&self, world: World, id: ItemId, title: &str) {
         self.end(world);
@@ -370,10 +391,33 @@ fn writes(event: &KeyboardEvent) -> bool {
     matches!(key.as_str(), "Dead" | "Process") || key.chars().count() == 1 && !command
 }
 
+fn is_miss(offer: &Offer) -> bool {
+    matches!(
+        offer.deed,
+        Deed::NotPossible {
+            why: WhyNot::NoMatch,
+            ..
+        }
+    )
+}
+
+fn scoped(search: bool, offers: &[Offer]) -> Option<Lines> {
+    if search {
+        return Some(Lines::default());
+    }
+    // The scope is known. An unrelated local shortcut or ordinary Ask must
+    // not replace the miss, even when a project has matching words in its status.
+    let first = offers.first()?;
+    is_miss(first).then(|| Lines {
+        above: vec![first.clone()],
+        below: vec![],
+    })
+}
+
 /// Every line that fits the words, but for the files that an area found.
 fn lines(world: World, found: Option<&Found>, understood: Understood) -> Lines {
-    if found.is_some_and(|found| found.asks.is_some()) {
-        return Lines::default();
+    if let Some(lines) = scoped(found.is_some_and(|f| f.asks.is_some()), &understood.offers) {
+        return lines;
     }
     let words = Words::new(&world.asking.text.get());
     let mut named = projects(world, &words);
@@ -381,6 +425,27 @@ fn lines(world: World, found: Option<&Found>, understood: Understood) -> Lines {
     named.extend(own(world, &words));
     let question = answers::offer(world, &words);
     meant::ordered(&words, understood, named, question, found)
+}
+
+#[test]
+fn a_scoped_miss_keeps_its_place_except_in_an_explicit_search() {
+    let miss = Offer {
+        label: "No pending agent question in Boats.".into(),
+        effect: String::new(),
+        way_back: true,
+        deed: Deed::NotPossible {
+            what: "No pending agent question in Boats.".into(),
+            why: WhyNot::NoMatch,
+        },
+    };
+    let other = Offer {
+        deed: Deed::Help,
+        ..miss.clone()
+    };
+    let both = [miss.clone(), other.clone()];
+    assert_eq!(scoped(false, &both).unwrap().above, [miss]);
+    assert_eq!(scoped(true, &both), Some(Lines::default()));
+    assert!(scoped(false, &[other]).is_none());
 }
 
 /// The projects with this name. If there is none, those that say something with these words.

@@ -689,6 +689,7 @@ fn brief(offer: &Offer) -> String {
             )
         }
         Deed::NotPossible { what, why } => match why {
+            WhyNot::NoMatch => format!("miss {what}"),
             WhyNot::Yet => format!("can't {what} yet"),
             WhyNot::OutOfReach => format!("can't {what}"),
         },
