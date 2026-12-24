@@ -1,4 +1,10 @@
-use std::{io::Write, panic, sync::Arc, time::Duration};
+use std::{
+    future::pending,
+    io::{self, Write},
+    panic,
+    sync::Arc,
+    time::Duration,
+};
 
 use akash_kernel::{Kernel, LinuxKernel};
 use akashd::Surface;
@@ -36,6 +42,8 @@ async fn run() -> anyhow::Result<()> {
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
+        // The terminal can be gone before AkashOS is. A line it can't show ends nothing.
+        .log_internal_errors(false)
         .init();
     // A formatted panic message can quote the person's own words, so only fixed ones and
     // the place in the code reach the log.
@@ -55,27 +63,64 @@ async fn run() -> anyhow::Result<()> {
         kernel = kernel.with_surface(folder.unwrap_or("crates/akash-surface/dist".into()));
         Surface::Folder
     };
-    akashd::serve(Arc::new(kernel), surface, stopped()).await
-}
-
-/// Ctrl-C, or the system asking politely. In a container this process is the first one,
-/// which Linux only stops if it listens.
-async fn stopped() {
-    let interrupt = async {
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
+    let stop = async {
+        if let Err(error) = stopped().await {
+            tracing::warn!(%error, "AkashOS won't notice Ctrl-C");
+            pending::<()>().await;
         }
     };
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                () = interrupt => {}
-                _ = terminate.recv() => {}
-            }
-            return;
-        }
+    akashd::serve(Arc::new(kernel), surface, stop).await
+}
+
+/// Waits for Ctrl-C, for the terminal to close or for the system to ask politely. In a
+/// container this process is the first one, which Linux only stops if it listens.
+#[cfg(unix)]
+async fn stopped() -> io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let stays = outlives_terminal();
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = (!stays).then(|| signal(SignalKind::hangup())).transpose()?;
+    tokio::select! {
+        _ = interrupt.recv() => {}
+        _ = terminate.recv() => {}
+        Some(()) = async { hangup.as_mut()?.recv().await } => {}
     }
-    interrupt.await;
+    Ok(())
+}
+
+/// Whether whoever started AkashOS, `nohup` for example, wants it to stay when the terminal
+/// closes.
+#[cfg(unix)]
+fn outlives_terminal() -> bool {
+    let mut now = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: without a new action, this only writes the present one to `now`.
+    unsafe {
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), now.as_mut_ptr()) == 0
+            && now.assume_init().sa_sigaction == libc::SIG_IGN
+    }
+}
+
+/// Waits for Ctrl-C, or for the window to close, the person to log off or Windows to shut
+/// down. After the last three, Windows gives AkashOS five seconds.
+#[cfg(windows)]
+async fn stopped() -> io::Result<()> {
+    use tokio::signal::windows::{ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
+
+    // These listen until AkashOS is gone. Once nobody does, Windows ends it at the next
+    // event and cuts short what the first one began.
+    let (interrupt, close, logoff, shutdown) = Box::leak(Box::new((
+        ctrl_c()?,
+        ctrl_close()?,
+        ctrl_logoff()?,
+        ctrl_shutdown()?,
+    )));
+    tokio::select! {
+        _ = interrupt.recv() => {}
+        _ = close.recv() => {}
+        _ = logoff.recv() => {}
+        _ = shutdown.recv() => {}
+    }
+    Ok(())
 }

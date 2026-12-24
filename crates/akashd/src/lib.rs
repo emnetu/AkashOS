@@ -119,8 +119,10 @@ pub async fn serve(
         .into_future();
     tokio::pin!(server);
     tokio::select! {
-        result = &mut server => return Ok(result?),
+        // First, so that whoever has an answer from AkashOS can also stop it.
+        biased;
         () = stop => {}
+        result = &mut server => return Ok(result?),
     }
     // Stop generation first. An open window can keep HTTP busy for the
     // whole deadline even when every conversation has been deleted.
