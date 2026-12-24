@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { browser, clean, first, open, ready, still, where } from "./window.mjs";
 
 const question = "Who is waiting for me?";
-const subject = "Final headcount for Kura Hall";
 
 function shown(view) {
   return view.evaluate(view => {
@@ -14,6 +13,7 @@ function shown(view) {
       at: [left, top],
       kept: view.querySelector("[data-testid=pin]").ariaPressed,
       headline: view.querySelector("h1").innerText,
+      source: view.querySelector("footer .tail").innerText,
       rows: Array.from(view.querySelectorAll("tbody tr"), row => row.innerText),
       links: Array.from(view.querySelectorAll("h1 button, tbody tr:first-child button"), b => b.innerText),
     };
@@ -46,21 +46,51 @@ test("A kept answer loses deleted mail and its links, and a fresh window puts th
   await still(page);
   const saved = page.waitForResponse("**/api/canvas/*");
   await pin.click();
-  assert.ok((await saved).ok());
+  const response = await saved;
+  assert.ok(response.ok());
+  // Which mail comes first depends on the local hour the sample store was seeded.
+  const { title, evidence } = response.request().postDataJSON().view;
+  const lead = evidence.records.find(record => record.id === evidence.parts[0].rows[0]);
+  assert.equal(lead.opens.do, "show_item");
+  const { id } = lead.opens;
+  const mail = await page.evaluate(async id => {
+    const headers = { "x-akash-window": sessionStorage.getItem("akash.window") };
+    const response = await fetch(`/api/item/${encodeURIComponent(id)}`, { headers });
+    return (await response.json()).item;
+  }, id);
+  assert.equal(mail.id, id);
+  assert.equal(mail.sample, true);
+  assert.equal(mail.body.kind, "email");
+  const subject = mail.title;
+  const sender = mail.body.from.name;
+  assert.deepEqual(evidence.mentions[0], { words: sender, record: lead.id });
   const original = await shown(answer);
   assert.equal(original.kept, "true");
+  assert.equal(original.headline, title);
+  assert.ok(original.headline.startsWith(`Sample data · ${sender} waits for your reply`));
+  assert.match(original.source, / from sample mail$/);
   assert.ok(original.rows[0].includes(subject));
-  assert.deepEqual(original.links, ["Kenji Mori", "Kenji Mori"]);
+  assert.deepEqual(original.links, [sender, sender]);
 
-  await answer.locator("h1 button").click();
   const letter = page.getByTestId("view").filter({ has: page.getByRole("heading", { name: subject }) });
   const remove = letter.getByTestId("delete");
-  await remove.waitFor();
+  async function follow(link) {
+    const opened = page.waitForRequest("**/api/ask");
+    await link.click();
+    assert.deepEqual((await opened).postDataJSON().ask, { type: "drill", target: { to: "item", id } });
+    await remove.waitFor();
+    await still(page);
+    assert.equal(await letter.locator("footer .tail").innerText(), "Sample mail");
+  }
+  await follow(answer.locator("tbody tr:first-child button"));
+  await page.keyboard.press("Escape");
+  await remove.waitFor({ state: "detached" });
   await still(page);
+  await follow(answer.locator("h1 button"));
   const requests = asked;
   // Begin a new question while the deletion is on its way.
   const gate = Promise.withResolvers();
-  await page.route("**/api/item/*", async route => {
+  await page.route(`**/api/item/${encodeURIComponent(id)}`, async route => {
     await gate.promise;
     await route.continue();
   }, { times: 1 });
@@ -70,7 +100,7 @@ test("A kept answer loses deleted mail and its links, and a fresh window puts th
   await page.keyboard.press("ArrowLeft");
   gate.resolve();
   await remove.filter({ hasText: "Put it back" }).waitFor();
-  await page.getByTestId("said").filter({ hasText: "Deleted Final headcount" }).waitFor({ state: "attached" });
+  await page.getByTestId("said").filter({ hasText: `Deleted ${subject}` }).waitFor({ state: "attached" });
   await still(page);
   assert.equal(await page.getByTestId("ask").inputValue(), "next draft");
   const { focus, caret, end } = await where(page);
@@ -90,11 +120,12 @@ test("A kept answer loses deleted mail and its links, and a fresh window puts th
   const missing = await shown(kept);
   const bin = await where(fresh);
   await restore.click();
-  await fresh.getByTestId("said").filter({ hasText: "Brought back Final headcount" }).waitFor();
+  await fresh.getByTestId("said").filter({ hasText: `Brought back ${subject}` }).waitFor();
   await still(fresh);
   assert.deepEqual(await where(fresh), bin);
   assert.equal(asked, requests, "Refreshing the kept answer never asks again");
   assert.equal(missing.headline, question);
+  assert.equal(missing.source, original.source);
   assert.match(missing.rows[0], /This was deleted/);
   assert.deepEqual(missing.links, []);
   assert.deepEqual(missing.rows.slice(1), original.rows.slice(1));
