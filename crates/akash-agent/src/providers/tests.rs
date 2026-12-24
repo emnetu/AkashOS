@@ -97,6 +97,7 @@ enum Script {
     Status(StatusCode),
     Stall,
     Speaking,
+    Interrupted(bool),
     Limit,
 }
 
@@ -221,7 +222,10 @@ async fn complete(
             return (status, Json(json!({ "message": sample }))).into_response();
         }
         Script::Stall => return std::future::pending().await,
-        Script::Speaking | Script::Limit => lines.push("{\"says\":\"Unfinished".into()),
+        Script::Interrupted(false) => lines = vec!["{\"says\":\"Unfinished".into()],
+        Script::Speaking | Script::Interrupted(true) | Script::Limit => {
+            lines.push("{\"says\":\"Unfinished".into());
+        }
     }
     let text = lines.join("\r\n");
     let mut events = String::new();
@@ -236,6 +240,9 @@ async fn complete(
     if matches!(s.script, Script::Speaking) {
         let start = stream::iter([Ok::<_, std::convert::Infallible>(events)]);
         return Body::from_stream(start.chain(stream::pending())).into_response();
+    }
+    if matches!(s.script, Script::Interrupted(_)) {
+        return ([("content-type", "text/event-stream")], events).into_response();
     }
     if matches!(s.script, Script::Limit) {
         let data = if s.provider == ProviderId::Claude {
@@ -456,7 +463,36 @@ async fn both_adapters_treat_even_hostile_mail_as_data_and_refuse_embedded_instr
         let server = stand_in(id, Script::FollowMail).await;
         let (said, problem) = run(id, &server).await;
         assert!(said.is_empty());
-        assert_eq!(problem.unwrap().reason, NoticeReason::InvalidView);
+        let notice = problem.unwrap();
+        assert_eq!(notice.reason, NoticeReason::InvalidView);
+        let name = status(id, ProviderState::Disconnected).label;
+        assert_eq!(
+            notice.detail,
+            format!("What {name} wrote couldn't be checked, so it isn't shown.")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cut_stream_explains_which_words_are_missing_beside_the_local_view() {
+    for (id, name) in [(ProviderId::Claude, "Claude"), (ProviderId::Gpt, "GPT")] {
+        for spoke in [false, true] {
+            let server = stand_in(id, Script::Interrupted(spoke)).await;
+            let (said, problem) = run(id, &server).await;
+            assert_eq!(said.len(), usize::from(spoke));
+            let notice = problem.unwrap();
+            assert_eq!(notice.reason, NoticeReason::ProviderUnreachable);
+            let missing = if spoke {
+                "The rest of"
+            } else {
+                "The results are here, but"
+            };
+            assert_eq!(
+                notice.detail,
+                format!("{missing} {name}'s answer didn't come through.")
+            );
+            assert!(!notice.can_compose_locally);
+        }
     }
 }
 

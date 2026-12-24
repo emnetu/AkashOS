@@ -21,11 +21,8 @@ impl Agent {
         speaker: &mut Speaker<'_, C>,
         timing: &mut Timing,
     ) -> Result<(), Notice> {
-        let signed_out = self
-            .providers
-            .signed_out
-            .of(telling.coming.provider)
-            .notified();
+        let provider = telling.coming.provider;
+        let signed_out = self.providers.signed_out.of(provider).notified();
         // Keep the receipt outside the deadline. Even an interrupted turn can
         // have put a question on disk and words in the window.
         let mut conversation = None;
@@ -40,13 +37,13 @@ impl Agent {
             None => Ok(()),
         };
         if let Err(problem) = answer.and(speaker.first_ms.ok_or(Problem::InvalidOutput)) {
-            let mut notice = Notice::from(problem);
+            let mut notice = problem.stopped(provider, speaker.first_ms.is_some());
             if let Err(deletion) = deleted {
                 notice.detail = format!("{} {deletion}", notice.detail);
             }
             return Err(notice);
         }
-        Ok(deleted?)
+        deleted.map_err(|problem| problem.stopped(provider, true))
     }
 
     async fn sentences<C: Fn() -> f64>(

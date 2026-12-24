@@ -132,27 +132,36 @@ impl From<Problem> for AgentError {
     }
 }
 
-impl From<Problem> for Notice {
-    fn from(problem: Problem) -> Self {
-        let reason = match problem {
-            Problem::Offline
-            | Problem::Outage
-            | Problem::Timeout
-            | Problem::Cli
-            | Problem::Interrupted => NoticeReason::ProviderUnreachable,
-            Problem::InvalidInput | Problem::InvalidOutput => NoticeReason::InvalidView,
-            Problem::Storage | Problem::Unreadable | Problem::Undeleted => NoticeReason::Internal,
-            Problem::RateLimit => NoticeReason::UsageLimit,
+impl Problem {
+    fn stopped(self, provider: ProviderId, spoke: bool) -> Notice {
+        let reason = match self {
+            Self::Offline | Self::Outage | Self::Timeout | Self::Cli | Self::Interrupted => {
+                NoticeReason::ProviderUnreachable
+            }
+            Self::InvalidInput | Self::InvalidOutput => NoticeReason::InvalidView,
+            Self::Storage | Self::Unreadable | Self::Undeleted => NoticeReason::Internal,
+            Self::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
         };
-        let mut stopped = notice(reason, &problem.to_string(), false);
-        match problem {
-            Problem::Undeleted => stopped.title = "Deletion wasn't confirmed".into(),
-            Problem::InvalidInput
-            | Problem::InvalidOutput
-            | Problem::Storage
-            | Problem::Unreadable => {
-                stopped.title = "The model couldn't add an answer".into();
+        let name = status(provider, ProviderState::Disconnected).label;
+        let detail = match self {
+            Self::InvalidOutput => {
+                format!("What {name} wrote couldn't be checked, so it isn't shown.")
+            }
+            Self::Offline | Self::Interrupted if spoke => {
+                format!("The rest of {name}'s answer didn't come through.")
+            }
+            Self::Offline | Self::Interrupted => {
+                format!("The results are here, but {name}'s answer didn't come through.")
+            }
+            _ => self.to_string(),
+        };
+        let mut stopped = notice(reason, &detail, false);
+        match self {
+            Self::Undeleted => stopped.title = "Deletion wasn't confirmed".into(),
+            _ if spoke => stopped.title = format!("{name} stopped before finishing"),
+            Self::InvalidInput | Self::InvalidOutput | Self::Storage | Self::Unreadable => {
+                stopped.title = format!("{name} couldn't add an answer");
             }
             _ => {}
         }
