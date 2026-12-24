@@ -192,7 +192,7 @@ impl Work {
             }
             let is_free = pulls.is_here.get() && !pulls.is_planning.get_value();
             let next = pulls.unplanned().filter(|_| is_free);
-            if let Some(((pull, does, action), project_id)) = next.zip(work.project()) {
+            if let Some(((pull, does, action), project_id)) = next.zip(work.pull_project()) {
                 pulls.is_planning.set_value(true);
                 spawn_local(work.read_plan(project_id, pull, does, action));
             }
