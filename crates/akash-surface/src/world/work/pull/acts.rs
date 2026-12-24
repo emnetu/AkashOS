@@ -273,6 +273,6 @@ mod tests {
             at_ms: 0,
         };
         let ways = [MergeWay::Squash];
-        assert_eq!(acts(&row, &ways, &PullPlaces::default(), Some(&did)), []);
+        assert!(acts(&row, &ways, &PullPlaces::default(), Some(&did)).is_empty());
     }
 }

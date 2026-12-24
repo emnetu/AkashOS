@@ -223,3 +223,136 @@ pub fn facts(pull: &PullRequest) -> Vec<(Speaks, Vec<Part>)> {
         .flatten()
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::{PullTurn, Said};
+
+    use super::super::samples::{checks, list, pull, review};
+    use super::*;
+
+    const HOUR: i64 = 60 * 60_000;
+    const DAY: i64 = 24 * HOUR;
+    /// Wednesday, 23 December 2026, 15:20.
+    const NOW: i64 = 1_798_039_200_000;
+
+    fn clock() -> Clock {
+        Clock {
+            now_ms: NOW,
+            offset_min: 0,
+        }
+    }
+
+    fn row(pull: PullRequest) -> Row {
+        Row {
+            pull,
+            is_mine: true,
+            is_gone: false,
+        }
+    }
+
+    #[test]
+    fn the_title_says_how_many_places_are_left() {
+        let places = |taken, most| {
+            let mut list = list(&[]);
+            list.places = akash_proto::PullPlaces { taken, most };
+            title(&list)
+        };
+        assert_eq!(places(3, Some(3)), "All three places are taken.");
+        assert_eq!(places(4, Some(3)), "All three places are taken.");
+        assert_eq!(places(2, Some(3)), "One of three places is free.");
+        assert_eq!(places(1, Some(3)), "Two of three places are free.");
+        assert_eq!(places(2, Some(2)), "Both places are taken.");
+        assert_eq!(places(1, Some(1)), "The only place is taken.");
+        assert_eq!(places(3, Some(12)), "Nine of 12 places are free.");
+    }
+
+    #[test]
+    fn without_a_limit_it_says_what_can_go_in() {
+        let mut two = list(&[31, 32]);
+        two.mine[1].checks = checks(&[Check::Failed, Check::Passed]);
+        assert_eq!(title(&two), "Two are open. One can go in.");
+        two.merges.clear();
+        assert_eq!(title(&two), "Two are open.");
+        assert_eq!(title(&list(&[31])), "One is open. It can go in.");
+    }
+
+    #[test]
+    fn a_row_says_how_it_stands_and_since_when() {
+        let mut one = pull(32);
+        one.standing.line = "1 of 4 checks failed. Rook is repairing it.".into();
+        one.standing.since_ms = Some(NOW - HOUR);
+        let said = |one: &PullRequest, ready| line(&row(one.clone()), None, ready, &clock());
+        assert_eq!(said(&one, true), "Ready since 14:20.");
+        assert_eq!(said(&one, false), "1 of 4 checks failed.");
+
+        one.checks = checks(&[Check::Failed, Check::Passed]);
+        one.standing.turn = PullTurn::Others;
+        assert_eq!(said(&one, false), "Rook is repairing it.");
+        assert_eq!(sign(&one, None), Icon::Ring);
+
+        one.merging = PullMerging::Conflicts;
+        one.standing.since_ms = Some(NOW - DAY);
+        assert_eq!(said(&one, false), "Conflict since yesterday.");
+    }
+
+    #[test]
+    fn what_somebody_did_comes_before_what_github_knows() {
+        let mut one = row(pull(31));
+        let did = |what| Did {
+            number: 31,
+            what,
+            at_ms: NOW,
+        };
+        let said = |row: &Row, what| line(row, Some(&did(what)), true, &clock());
+        assert_eq!(said(&one, Done::SentBack), "You sent it back at 15:20.");
+        one.is_gone = true;
+        assert_eq!(said(&one, Done::Merged), "Merged at 15:20.");
+        let gone = line(&one, None, true, &clock());
+        assert_eq!(gone, "It isn't open any more.");
+    }
+
+    #[test]
+    fn a_name_from_github_never_stands_inside_a_sentence() {
+        let mut one = pull(1183);
+        one.merging = PullMerging::Conflicts;
+        let conflict = vec![own("Conflict with "), Part::Branch("main".into())];
+        let passed = vec![own("All 2 checks passed"), own(", before the conflict")];
+        assert_eq!(
+            facts(&one),
+            [(Speaks::For, passed), (Speaks::Against, conflict)]
+        );
+
+        one.merging = PullMerging::Clean;
+        one.checks = checks(&[Check::Failed, Check::Passed]);
+        let failed = [own("1 of 2 checks failed"), own(": ")];
+        let failed = [&failed[..], &[Part::Name("test 1".into())]].concat();
+        assert_eq!(facts(&one)[0], (Speaks::Against, failed));
+    }
+
+    #[test]
+    fn a_reviewer_speaks_before_the_agent_that_made_it() {
+        let mut one = pull(1176);
+        assert_eq!(spoken(&one), None);
+        one.says = Some(Said("Mine keeps one for all.".into()));
+        assert_eq!(spoken(&one).unwrap().by, "Dunlin");
+        one.reviews = vec![
+            review("Ilya", PullVerdict::Approved, ""),
+            review("Odile", PullVerdict::Commented, "Tomorrow."),
+        ];
+        let said = spoken(&one).unwrap();
+        assert_eq!((said.by.as_str(), said.words.as_str()), ("Odile", "Tomorrow."));
+    }
+
+    #[test]
+    fn what_it_changes_is_whole_sentences() {
+        let mut one = pull(31);
+        assert!(what(&one).starts_with("The water closes behind the boat."));
+        one.about.0 = "Short. ".to_owned() + &"long ".repeat(90);
+        assert_eq!(what(&one), "Short.");
+        one.about.0 = "long ".repeat(90);
+        assert!(what(&one).starts_with("long long"));
+        one.what = Some(Said("It wakes.".into()));
+        assert_eq!(what(&one), "It wakes.");
+    }
+}
