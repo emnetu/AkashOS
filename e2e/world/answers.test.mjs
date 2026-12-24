@@ -525,8 +525,10 @@ test("A week stands in the order of its hours, and the keys go along it", async 
     return { from: from / box.width, inside: words.left >= box.left - 1 && words.right <= box.right + 1 };
   }));
   assert.ok(drawn.every(one => one.inside), JSON.stringify(drawn));
-  const hour = ms => ms / 3_600_000 % 24;
-  const [early, late] = [0, events.length - 1].map(at => [hour(starts[at]), drawn[at].from]);
+  // The schedule uses the window's local offset, even when UTC has already changed days.
+  const offset = await page.evaluate(() => new Date().getTimezoneOffset());
+  const minute = ms => (Math.floor(ms / 60_000) - offset) % 1440;
+  const [early, late] = [0, events.length - 1].map(at => [minute(starts[at]), drawn[at].from]);
   assert.equal(Math.sign(early[0] - late[0]), Math.sign(early[1] - late[1]));
 
   await page.keyboard.press("ArrowDown");
