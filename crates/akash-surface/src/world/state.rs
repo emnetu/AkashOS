@@ -181,11 +181,6 @@ impl Place {
             .with(|things| things.iter().map(|thing| thing.slot.get()).collect());
         table.extent(&slots).h + GAP
     }
-
-    /// How wide a question is. Its answers stand beside it, so it is no wider than work.
-    pub fn asks_across(&self) -> f64 {
-        self.table.with(|table| table.most.min(table.width))
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -1535,7 +1530,11 @@ impl World {
     pub fn needs(&self, place: Place) -> Rect {
         let Point { x, y } = layout::corner(place.spot.get_untracked());
         let takes = place.takes.get_untracked();
-        let (top, across) = untrack(|| (place.foot(), place.asks_across()));
+        let top = untrack(|| place.foot());
+        let across = self
+            .room
+            .get_untracked()
+            .asks_across(&place.table.get_untracked());
         Rect::new(x, y + top, across, takes.needs)
     }
 

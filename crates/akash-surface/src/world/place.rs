@@ -37,16 +37,18 @@ pub fn Ground(place: Place) -> impl IntoView {
     });
     let style = move || {
         let spot = place.spot.get();
-        let frame = world.room.with(|room| room.frame(spot));
+        let room = world.room.get();
+        let frame = room.frame(spot);
+        let table = place.table.get();
         format!(
             "left:{}px;top:{}px;width:{}px;height:{}px;--head:{}px;--foot:{}px;--asks:{}px",
             frame.x,
             frame.y,
             frame.w,
             frame.h,
-            place.table.with(|table| table.head) - GAP,
+            table.head - GAP,
             place.foot(),
-            place.asks_across(),
+            room.asks_across(&table),
         )
     };
     let open = move || {
