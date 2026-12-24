@@ -45,6 +45,12 @@ impl Body {
         })
     }
 
+    /// Whether somebody reads for it at this moment.
+    pub(super) fn is_read_for(self, world: World) -> bool {
+        let run = self.reads().and_then(|run| reader::one(world, &run));
+        run.is_some_and(|run| run.state == RunState::Working)
+    }
+
     /// Whether the last thing they were asked is answered here, or will be.
     pub(super) fn is_of(self, run: &Run) -> bool {
         self.state.with_untracked(|state| match state {

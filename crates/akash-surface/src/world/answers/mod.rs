@@ -54,7 +54,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
 use super::{
-    focus, memory,
+    areas, focus, memory,
     state::{Key, Thing, World},
     system::connect::{self, Composer},
 };
@@ -86,7 +86,7 @@ pub struct Answers {
     /// Whose answers somebody stands in front of, or waits for right there.
     attended: RwSignal<Vec<(Key, RunId)>>,
     /// Requests that are out.
-    out: RwSignal<u32>,
+    out: RwSignal<usize>,
 }
 
 impl Answers {
@@ -99,19 +99,26 @@ impl Answers {
             out: RwSignal::new(0),
         }
     }
+}
 
-    /// Whether anybody is still at work on something that was asked, down to the last word
-    /// about it. It begins with `Enter`, and ends when the answer is over or was closed.
-    pub fn at_work(&self) -> bool {
-        self.out.get() > 0
-    }
+/// How many questions somebody is at work on, down to the last word about them. One counts
+/// from `Enter` until its answer is over or was closed. Whoever reads a project for it and
+/// waits for the person isn't at work.
+pub fn at_work(world: World) -> usize {
+    let read_for = |thing: &&Thing| match thing.body.get_value() {
+        areas::Body::Answer(body) => body.is_read_for(world),
+        _ => false,
+    };
+    let reads = |loose: &Vec<Thing>| loose.iter().filter(read_for).count();
+    world.answers.out.get() + world.loose.with(reads)
 }
 
 /// A request that is out, for as long as this exists.
-struct Out(RwSignal<u32>);
+struct Out(RwSignal<usize>);
 
 impl Out {
-    fn new(out: RwSignal<u32>) -> Self {
+    fn new(world: World) -> Self {
+        let out = world.answers.out;
         out.update(|out| *out += 1);
         Self(out)
     }
@@ -191,6 +198,7 @@ pub struct Body {
     /// Nothing more comes, neither an answer nor a word about it.
     over: RwSignal<bool>,
     asking: StoredValue<Option<AbortController>, LocalStorage>,
+    out: StoredValue<Option<Out>>,
     /// Somebody asked for it in this window, and it wasn't kept from before.
     asked: bool,
 }
@@ -208,6 +216,7 @@ impl Body {
             spoken: RwSignal::new(None),
             over: RwSignal::new(false),
             asking: StoredValue::new_local(None),
+            out: StoredValue::new(None),
             asked: true,
         }
     }
@@ -298,9 +307,8 @@ impl Body {
                 locally,
             }),
         }
-        let out = Out::new(world.answers.out);
+        self.out.set_value(Some(Out::new(world)));
         spawn_local(async move {
-            let _out = out;
             let mut arrived = Some(arrived);
             let mut show = |state| {
                 self.state.set(state);
@@ -327,6 +335,7 @@ impl Body {
                 return;
             }
             self.asking.set_value(None);
+            self.out.set_value(None);
             memory::came(world, self.asking, &request, &answer);
             match answer {
                 Answer::View(..) => {}
@@ -361,6 +370,7 @@ impl Body {
         if let Some(asking) = self.asking.try_update_value(Option::take).flatten() {
             asking.abort();
         }
+        self.out.try_set_value(None);
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
