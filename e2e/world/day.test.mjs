@@ -3,6 +3,7 @@ import test from "node:test";
 import { withChrome, withPage } from "../browser.mjs";
 import { openReview, practiceReceipt, readChanges, reviewChoice, startPractice } from "../day-practice.mjs";
 import { file, halfName, projectName, word } from "../day-project.mjs";
+import { checkSupportingLine } from "../day-question.mjs";
 import { bringBack, openNote, restartWindow, terminal, whySlow } from "../day-system.mjs";
 import { crowdedPanels, requireContent, textInSight, use } from "../day-ui.mjs";
 import { compare, edits, find, pauseLine, previewTitleInSight } from "../day-work.mjs";
@@ -140,6 +141,37 @@ test("comparison in a file checks both numbered changes and scrolls to read the 
     assert.deepEqual(photos, ["changes", "changes-end"]);
     await page.getByRole("code").last().evaluate((el, text) => { el.textContent = text; }, draft.line);
     await assert.rejects(check(), /Wrong lines/);
+  }), { checkGraphics: false }));
+
+test("The cited declaration must appear once on the right line among the finding's context", () =>
+  withChrome(browser => withPage(browser, async page => {
+    const source = "<b>const</b> WORKDAY: (i64, i64) = (9, 17);";
+    const line = (number, code, current = false) => `
+      <li ${current ? 'aria-current="location"' : ""}>
+        <span aria-hidden="true">${number}</span> <code>${code}</code>
+      </li>`;
+    const cited = line(42, source, true);
+    const check = async (excerpt, style = "") => {
+      await page.setContent(`
+        <style>${style}</style>
+        <ul>
+          <li><q>Another finding.</q><ol start="42">${cited}</ol></li>
+          <li><q>WORKDAY fixes the minimum range.</q><ol start="41">${excerpt}</ol></li>
+        </ul>`);
+      const row = page.getByRole("listitem").filter({ hasText: "WORKDAY fixes the minimum range." });
+      await checkSupportingLine(row, 42);
+    };
+    const context = line(41, "// Hours") + cited + line(43, "") + line(44, "// Next");
+    await check(context);
+    await check(cited, "li:only-child > span { display: none }");
+    await assert.rejects(check(line(42, source.replace("17", "18"), true)), /one exact WORKDAY/);
+    await assert.rejects(check(line(42, `// ${source}`, true)), /one exact WORKDAY/);
+    await assert.rejects(check(context + line(45, source)), /one exact WORKDAY/);
+    await assert.rejects(check(line(142, source, true)), /Wrong line number/);
+    await assert.rejects(check(line(41, "// Hours", true) + line(42, source)), /must be the cited line/);
+    await assert.rejects(check(context, "code { display: none }"), /out of sight/);
+    await assert.rejects(check(context, "code { position: absolute; left: -3000px }"), /out of sight/);
+    await assert.rejects(check(context, "li > span { visibility: hidden }"), /line number is out of sight/);
   }), { checkGraphics: false }));
 
 test("an off-camera key hint is not an advertised alternative to Save", () =>
