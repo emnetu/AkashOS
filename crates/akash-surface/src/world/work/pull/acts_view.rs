@@ -65,9 +65,7 @@ pub fn Acts(work: Work) -> impl IntoView {
     let offer = move |at: usize| Memo::new(move |_| offers.with(|all| all.get(at).cloned()));
     let first = move |at: usize| Memo::new(move |_| at == 0 && leads.get());
     view! {
-        <footer class="w-work-acts" on:keydown=|key| counts_once(&key)
-            style:grid-template-columns=move || (work.review_alone() && many.get() <= 2)
-                .then_some("repeat(2, minmax(0, 1fr))")>
+        <footer class="w-work-acts" on:keydown=|key| counts_once(&key) data-actions=move || many.get()>
             // They stay while others are chosen, and the focus with them.
             <For each=move || 0..many.get() key=|at| *at let:at>
                 <One work offer=offer(at) leads=first(at) at />
@@ -126,6 +124,11 @@ fn One(work: Work, offer: Memo<Option<Offer>>, leads: Memo<bool>, at: usize) -> 
     let says = format!("w-work-act-{}-{at}", work.place.key);
     let can = Memo::new(move |_| offer.with(|offer| Some(offer.as_ref()?.can)));
     let is = move |which: Can| can.get() == Some(which);
+    // Keep the key's place while another button is waiting for confirmation.
+    // Answer never has a shortcut, even when it comes first.
+    let can_lead = move || {
+        at == 0 && offer.with(|one| one.as_ref().is_some_and(|one| one.does != Does::Answer))
+    };
     let label =
         move |at: usize| move || offer.with(|offer| Some(offer.as_ref()?.labels()[at].to_owned()));
     let what: Memo<Vec<Part>> = Memo::new(move |_| {
@@ -155,7 +158,7 @@ fn One(work: Work, offer: Memo<Option<Offer>>, leads: Memo<bool>, at: usize) -> 
             >
                 // As wide as the longer of both, so nothing moves when it is pressed.
                 <span class="w-work-does" data-other=label(1)>{label(0)}</span>
-                <Show when=move || leads.get()><Keys of="Ctrl Enter" /></Show>
+                <Show when=can_lead><Keys of="Ctrl Enter" /></Show>
             </button>
             <p id=says>{move || written(what.get())}</p>
         </div>

@@ -824,6 +824,7 @@
 
 .w-work-one {
   --right: calc(100cqw - var(--list) - var(--between));
+  container: review / size;
   display: grid;
   grid-template-rows: minmax(0, calc(var(--tall, var(--least)) + 12em)) auto;
   align-content: start;
@@ -1006,31 +1007,82 @@
   color: var(--ink);
 }
 
-/* What one can do, and under each what it does. There is always room for three lines of it,
-   so nothing moves under the hand when another one is chosen. */
+/* Keep each action and its effect together. The first may carry a shortcut, the last
+   is usually Close. Size the tracks independently of the current labels and effects. */
 
 .w-work-acts {
   --row: calc(var(--size-control) * var(--leading-rail));
-  --high: calc(var(--space-3) + var(--height-control) + var(--space-2) + 3 * var(--row));
+  --high: calc(var(--hairline) + var(--space-3) + var(--height-control) + var(--space-2) + var(--lines, 3) * var(--row));
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 22em));
+  grid-template-columns: repeat(2, minmax(0, 22em));
   align-items: start;
-  gap: var(--space-6);
+  gap: var(--space-5);
   min-height: var(--high);
   padding-top: var(--space-3);
   border-top: var(--hairline) solid var(--rule);
 }
 
+.w-work-acts[data-actions="3"] {
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr) minmax(0, .85fr);
+  max-width: 68em;
+}
+
+/* Leave room for a complete focus ring even when a long explanation needs scrolling. */
+.w-work-one > .w-work-acts {
+  --ring: calc(var(--focus-offset) + var(--focus-width));
+  margin-inline: calc(-1 * var(--ring));
+  padding-inline: var(--ring);
+  min-height: min(var(--high), 75cqh);
+  max-height: 75cqh;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
 .w-work-acts > div {
+  container: action / inline-size;
   display: grid;
   grid-area: 1 / var(--at);
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: var(--space-2);
+}
+
+.w-work-acts button {
+  max-width: 100%;
+}
+
+.w-work-acts button:not([aria-keyshortcuts]) kbd {
+  visibility: hidden;
+}
+
+.w-work-does {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Ctrl Enter still works when its hint would crowd the label. */
+@container action (width < calc(9.5em + 40px)) {
+  .w-work-acts kbd {
+    display: none;
+  }
+}
+
+@container action (width < 8em) {
+  .w-work-acts button {
+    padding-inline: var(--space-2);
+  }
 }
 
 .w-work-acts p {
   font-size: var(--size-control);
   line-height: var(--leading-rail);
+  overflow-wrap: anywhere;
+}
+
+/* A branch name in the code face must not add height to the line it sits on. */
+.w-work-acts p code {
+  line-height: 1;
 }
 
 /* What came of it stands where the first button was. */
@@ -1040,11 +1092,35 @@
   pointer-events: none;
 }
 
+@container review (width < 36em) {
+  .w-work-acts {
+    --lines: 4;
+  }
+}
+
+@container review (width < 27em) {
+  .w-work-acts {
+    --lines: 5;
+  }
+}
+
+@container review (width < 22em) {
+  .w-work-acts > div,
+  .w-work-acts > p {
+    grid-area: auto / 1 / auto / -1;
+  }
+
+  .w-work-acts > p:empty {
+    display: none;
+  }
+}
+
 /* A button is as wide as the longer of what it says now and what it says next. */
 .w-work-does::after {
   content: attr(data-other);
   display: block;
   height: 0;
+  overflow: clip;
   visibility: hidden;
 }
 
