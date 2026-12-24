@@ -6,9 +6,7 @@
 
 use std::collections::HashMap;
 
-use akash_proto::{
-    Deed, History, HistoryEntry, HistoryTarget, HistoryVersion, Item, ItemId, PastChange,
-};
+use akash_proto::{Deed, History, HistoryEntry, HistoryTarget, HistoryVersion, ItemId, PastChange};
 use leptos::prelude::*;
 
 use super::past;
@@ -23,8 +21,6 @@ pub struct Bin {
     pub items: RwSignal<HashMap<ItemId, PastChange>>,
     /// Whether the service has said what is in it.
     pub is_known: RwSignal<bool>,
-    /// The last item that a way back has changed, as it is now.
-    pub put_back: RwSignal<Option<Item>>,
     asked: StoredValue<bool>,
 }
 
@@ -35,7 +31,6 @@ impl Bin {
                 let bin = Self {
                     items: RwSignal::new(HashMap::new()),
                     is_known: RwSignal::new(false),
-                    put_back: RwSignal::new(None),
                     asked: StoredValue::new(false),
                 };
                 provide_context(bin);
@@ -113,7 +108,7 @@ impl Bin {
     }
 
     /// `change` took something back, and `now` is what is there since.
-    pub fn follow(self, change: &PastChange, now: Option<&HistoryVersion>) {
+    pub fn follow(self, world: World, change: &PastChange, now: Option<&HistoryVersion>) {
         let HistoryTarget::Item { id, .. } = &change.target else {
             return;
         };
@@ -123,7 +118,7 @@ impl Bin {
                     items.remove(id);
                 });
             }
-            self.put_back.set(Some(item.clone()));
+            world.answers.is_now(item.clone(), change.at_ms);
         } else {
             self.items.update(|items| {
                 items.insert(id.clone(), change.clone());

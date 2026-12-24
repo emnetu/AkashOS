@@ -2,7 +2,9 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use akash_proto::{Ask, Item, ItemId, Notice, NoticeReason, Placement, PlacementContent, ViewSpec};
+use akash_proto::{
+    Acted, Ask, Item, ItemId, Notice, NoticeReason, Placement, PlacementContent, ViewSpec,
+};
 use leptos::{ev, html, prelude::*};
 use wasm_bindgen_futures::spawn_local;
 
@@ -263,7 +265,7 @@ pub fn CanvasLayer() -> impl IntoView {
         act: Callback::new(move |(id, action)| {
             spawn_local(async move {
                 match live::act(id, action).await {
-                    Ok(item) => canvas.latest.update(|all| {
+                    Ok(Acted { item, .. }) => canvas.latest.update(|all| {
                         all.insert(item.id.clone(), item);
                     }),
                     Err(error) => canvas.trouble("This item didn't change", error),
