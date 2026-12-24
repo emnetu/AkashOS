@@ -37,6 +37,8 @@ impl TryFrom<String> for Name {
 }
 
 const NONCE: usize = 24;
+/// By so many bytes a piece is longer when it is sealed.
+pub(crate) const LONGER: u32 = 16;
 
 /// Belongs to one project. It is random, and stored sealed with the key of this machine.
 pub(crate) struct Keys {

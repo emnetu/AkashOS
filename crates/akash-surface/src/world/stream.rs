@@ -70,8 +70,9 @@ fn listen(world: World, patience: Duration) {
         machine,
         checkpoints,
         memory,
+        pulls,
     } = &request;
-    let is_quiet = !places && !machine && !checkpoints && !memory;
+    let is_quiet = !places && !machine && !checkpoints && !memory && !pulls;
     if terminals.is_empty() && files.is_empty() && runs.is_none() && is_quiet {
         return;
     }
