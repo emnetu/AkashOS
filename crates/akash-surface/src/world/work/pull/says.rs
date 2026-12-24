@@ -137,11 +137,14 @@ pub fn told(row: &Row, did: Option<&Did>, ways: &[MergeWay], clock: &Clock) -> T
     }
 }
 
-pub fn told_next(next: &PullWaiting, clock: &Clock) -> Told {
-    let agent = &next.run.name;
+pub fn named_next(next: &PullWaiting) -> String {
     let has = if next.ready { "has finished" } else { "works on" };
+    format!("What {} {has}", next.run.name)
+}
+
+pub fn told_next(next: &PullWaiting, clock: &Clock) -> Told {
     Told {
-        name: format!("What {agent} {has}"),
+        name: named_next(next),
         sign: if next.ready { Icon::Clock } else { Icon::Ring },
         number: None,
         title: next.title.0.clone(),
@@ -149,7 +152,7 @@ pub fn told_next(next: &PullWaiting, clock: &Clock) -> Told {
             Some(ms) => format!("Finished {}.", at(ms, clock)),
             None => first(&next.line).0.to_owned(),
         },
-        maker: agent.clone(),
+        maker: next.run.name.clone(),
         at: String::new(),
     }
 }

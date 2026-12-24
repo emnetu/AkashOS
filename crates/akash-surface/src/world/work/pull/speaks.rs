@@ -2,7 +2,7 @@
 //! and what speaks for it and against it. A few words each. All of it stands one step closer.
 
 use akash_proto::{
-    PullCheckState as Check, PullClash, PullMerging, PullRequest, PullVerdict,
+    PullCheckState as Check, PullClash, PullMerging, PullRequest, PullVerdict, PullWaiting,
 };
 
 use super::{
@@ -40,6 +40,10 @@ pub fn what(pull: &PullRequest) -> String {
             begun.to_owned()
         }
     }
+}
+
+pub fn what_next(next: &PullWaiting) -> String {
+    next.what.as_ref().unwrap_or(&next.title).0.clone()
 }
 
 /// The newest words about it: from whoever looked at it, or from its own agent.

@@ -21,12 +21,14 @@ mod decide;
 mod facts;
 mod offer;
 pub mod page;
+mod paths;
 mod places;
 mod press;
 pub mod rows;
 #[cfg(test)]
 mod samples;
 mod says;
+mod sides;
 mod speaks;
 mod talk;
 mod trouble;
@@ -70,6 +72,8 @@ pub struct Pulls {
     pub chosen: Memo<Option<Row>>,
     pub waiting: Memo<Option<PullWaiting>>,
     pub picked: RwSignal<Option<Which>>,
+    /// Somebody is in this project.
+    is_here: Memo<bool>,
     /// What was decided here, until GitHub's list says the same.
     pub did: RwSignal<Vec<Did>>,
     plans: RwSignal<Vec<Plan>>,
@@ -161,6 +165,7 @@ impl Pulls {
             chosen,
             waiting,
             picked,
+            is_here,
             did: RwSignal::new(Vec::new()),
             plans: RwSignal::new(Vec::new()),
             tried: RwSignal::new(Vec::new()),
@@ -233,8 +238,9 @@ impl Pulls {
 
     /// Whether there is anything one step closer. A size alone opens nothing.
     pub fn can_show_lines(&self, pull: &PullRequest) -> bool {
+        let is_missing = |files: &Files| matches!(files, Files::Missing);
         let changes = self.known(&seen(pull));
-        !changes.is_some_and(|changes| matches!(changes.files.get(), Files::Missing))
+        !changes.is_some_and(|changes| changes.files.with_untracked(is_missing))
     }
 
     /// What shows, and what someone is likely to open next.
@@ -263,11 +269,8 @@ impl Pulls {
         let open = self.open.get_untracked();
         let is_wanted = |changes: &Changes| {
             changes.of.with_value(|of| {
-                let is_listed = |now: &PullRequests| {
-                    find(now, of.number).is_some_and(|pull| pull.head == of.head)
-                };
-                let listed = |now: &Option<PullRequests>| now.as_ref().is_some_and(is_listed);
-                open.as_ref() == Some(of) || self.now.with_untracked(listed)
+                let has_it = |rows: &Vec<Row>| rows.iter().any(|row| seen(&row.pull) == *of);
+                open.as_ref() == Some(of) || self.rows.with_untracked(has_it)
             })
         };
         self.all.update_value(|all| {
@@ -346,7 +349,6 @@ impl Work {
     pub fn open_lines(&self, number: u64) {
         self.area.world.draw_place(self.place);
         let pulls = self.pulls;
-        pulls.picked.set(Some(Which::Pull(number)));
         let is_it = |open: &Option<Seen>| open.as_ref().is_some_and(|open| open.number == number);
         let is_open = self.current.get_untracked().is_none() && pulls.open.with_untracked(is_it);
         if !is_open {
@@ -360,6 +362,8 @@ impl Work {
                 number,
                 head: String::new(),
             })));
+            // What it goes back to is the row someone came from.
+            pulls.picked.set(Some(Which::Pull(number)));
             self.read_ahead();
         }
         self.go_in();
