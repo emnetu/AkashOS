@@ -520,9 +520,12 @@ if (process.env.AKASH_SAMPLE_DAY === "15:20") {
     const font = size => page.waitForFunction(n =>
       document.querySelector(".w").style.getPropertyValue("--w-size") === String(n), size);
     const size = async n => {
+      await page.keyboard.press("Control+,");
+      const row = page.locator('[data-setting="text_size"]');
+      await row.click();
+      await row.locator('[role="spinbutton"]:focus').waitFor();
       const saved = page.waitForResponse("**/api/setting");
-      await page.getByTestId("ask").fill(`text size ${n}`);
-      await page.keyboard.press("Enter");
+      await page.keyboard.type(String(n));
       const change = await (await saved).json();
       await font(n);
       await undo.waitFor();
