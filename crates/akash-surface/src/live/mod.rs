@@ -25,7 +25,7 @@ use crate::{
 };
 pub use entry::{Reopen, window_open};
 pub use http::{Refused, leave};
-pub use picture::{Picture, picture};
+pub use picture::{Picture, made, picture};
 pub use stream::{Answer, Heard, why};
 
 const NO_SERVICE: &str = "A preview has no service to ask.";
