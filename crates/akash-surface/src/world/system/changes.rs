@@ -189,8 +189,8 @@ impl Page {
             "PageDown" => self.turn(LEAP),
             "Home" if whole_list => self.turn(isize::MIN),
             "End" if whole_list => self.turn(isize::MAX),
-            "Enter" if page::is_at_button(event) => return,
             // Held down, it would undo and bring back over and over.
+            "Enter" if !event.repeat() && page::is_at_button(event) => return,
             "Enter" if !event.repeat() && self.is_of_project() => ahead::enter(self),
             "Enter" if !event.repeat() => self.take_way_back(),
             "Enter" => {}

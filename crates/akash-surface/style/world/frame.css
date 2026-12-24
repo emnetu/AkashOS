@@ -228,7 +228,9 @@
   visibility: hidden;
 }
 
-.w[data-moving] :is(.w-world, .w-far) {
+/* While they move, both stay as they were last drawn. For one frame `camera.rs` takes that back
+   when they have become much too large or too small. */
+.w[data-moving] :is(.w-world:not([data-anew]), .w-world:not([data-anew]) .w-far) {
   will-change: transform;
 }
 
