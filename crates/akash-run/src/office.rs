@@ -68,6 +68,8 @@ struct Shown {
     reserved: u64,
     /// Whoever saw less than this doesn't know which runs are gone.
     gone: u64,
+    /// AkashOS is about to end, so nobody is set to work any more.
+    closed: bool,
 }
 
 struct Live {
@@ -321,6 +323,7 @@ impl Office {
                 cursor,
                 reserved,
                 gone: cursor,
+                closed: false,
             }),
             changed: watch::Sender::new(cursor),
         })
@@ -635,6 +638,9 @@ impl Office {
         let desk = Desk::new(self.clone(), run.clone(), project, stop.clone());
         // Whatever the agent does first has to wait until it is the run's worker.
         let mut shown = self.shown();
+        if shown.closed {
+            return;
+        }
         let work = self.runtime.spawn({
             let desk = desk.clone();
             async move {
@@ -672,8 +678,10 @@ impl Office {
         }
     }
 
-    pub fn interrupt_all(&self) {
+    /// Ends whatever anybody is doing. From then on nobody is set to work.
+    pub fn close_down(&self) {
         let mut shown = self.shown();
+        shown.closed = true;
         for live in shown.runs.values_mut() {
             if let Some(worker) = live.worker.take() {
                 worker.end();

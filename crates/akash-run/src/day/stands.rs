@@ -30,7 +30,9 @@ impl Scene {
             };
             let stuck = self.run(run).is_some_and(|run| run.stuck.is_some());
             if !stuck {
-                need.holds_up.extend(self.held_up(agent));
+                let mut held = self.held_up(agent);
+                held.retain(|name| !need.holds_up.contains(name));
+                need.holds_up.extend(held);
             } else if let Some(help) = help(agent) {
                 need.offers.insert(0, help);
             } else {

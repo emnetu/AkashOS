@@ -53,8 +53,14 @@ async fn the_sample_day_answers_where_real_agents_do_and_says_what_it_is() {
         "with": {"agent": "practice", "script": []},
     });
     let run = json!({"run_id": "yarrow"});
-    for (path, body) in [("start", start), ("review", run.clone()), ("undo", run)] {
-        let refused = post(&app, &format!("/api/run/{path}"), body).await;
+    let project = json!({"project_id": "foldmouth"});
+    for (path, body) in [
+        ("run/start", start),
+        ("run/review", run.clone()),
+        ("run/undo", run),
+        ("live/repository", project),
+    ] {
+        let refused = post(&app, &format!("/api/{path}"), body).await;
         assert!(refused.status.is_client_error(), "{path}");
         let why: ApiError = refused.json();
         assert!(why.message.starts_with("This is the sample day."), "{path}");

@@ -126,6 +126,9 @@ impl Actor {
                     question.map(|question| &mut question.state)
                 {
                     *read_ms = Some(at_ms);
+                    if self.run.state == RunState::Working {
+                        self.run.because = "It has your answer and goes on.".into();
+                    }
                 }
             }
             What::Stops { text, because } => {
@@ -176,8 +179,7 @@ impl Actor {
             };
         }
         self.does(&step, at_ms);
-        let because = "It has your answer and goes on.";
-        self.stands(RunState::Working, because, at_ms);
+        self.stands(RunState::Working, "It hasn't read your answer yet.", at_ms);
     }
 
     /// Nobody waits for an answer any more when it is stopped.
