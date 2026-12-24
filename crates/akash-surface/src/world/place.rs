@@ -56,7 +56,12 @@ pub fn Ground(place: Place) -> impl IntoView {
             .loose
             .with(|loose| loose.iter().any(|thing| thing.place == Some(place.key)))
     };
-    let empty = move || !place.desk && place.things.with(Vec::is_empty) && !open();
+    let empty = move || {
+        !place.desk
+            && world.sample_day.get().is_none()
+            && place.things.with(Vec::is_empty)
+            && !open()
+    };
     view! {
         <section
             class="w-place"

@@ -34,10 +34,11 @@ const entries = page => page.getByTestId("entry").locator("strong");
 async function windowFor({ sample = true, places = [place], runs = [], width = 1280 } = {}) {
   let view = null;
   const streams = [];
+  const kept = memory({ runs: () => runs });
   const page = await open(chrome, {
     hash: "#next", width, height: 720,
     before: async page => {
-      await memory({ runs: () => runs }).before(page);
+      await kept.before(page);
       if (places.length) await page.addInitScript(() => {
         function firstProject() {
           const shown = el => el?.checkVisibility({ visibilityProperty: true, opacityProperty: true });
@@ -62,6 +63,11 @@ async function windowFor({ sample = true, places = [place], runs = [], width = 1
       await page.route("**/api/live/repository", route => route.fulfill({
         status: 404, json: { message: "This folder has no Git repository." },
       }));
+      // Only this window has a sample day. The ordinary service has no pull requests for it.
+      await page.route("**/api/live/pulls", route => route.fulfill({ json: {
+        project_id: project, version: 1, line: "", looking: false, places: { taken: 0 },
+        merges: [], mine: [], to_review: [], left_out: 0,
+      } }));
       await page.route("**/api/live/search", route => route.fulfill({
         json: { matches: [], cursor: null, partial: false },
       }));
@@ -76,7 +82,7 @@ async function windowFor({ sample = true, places = [place], runs = [], width = 1
   };
   await ready(page);
   await still(page);
-  return { page, streams, refresh };
+  return { page, streams, refresh, appear: kept.appear };
 }
 
 async function firstFrame(page, sample) {
@@ -118,16 +124,68 @@ test("A streamed agent belongs to its project by ID and does not decide the day"
   const run = agent(place, "Seed", "working", "Checking the order.");
   run.by = { agent: "sample" };
   run.project = "Earlier name";
-  const { page, refresh } = await windowFor({ runs: [run] });
+  const { page, refresh, appear } = await windowFor({ runs: [run] });
   await page.getByRole("button", { name: "Open project" }).click();
-  const card = page.locator('[data-testid="place"][data-id="green"] [data-id="agents/run/run-Seed"]');
-  await card.waitFor();
+  const orchard = page.locator('[data-testid="place"][data-id="green"]');
+  await orchard.getByRole("button", { name: "See the agents" }).click();
+  const seed = page.getByTestId("agent-tree").locator('[data-message-run="run-Seed"]');
+  await seed.getByText("2 files changed").waitFor();
   assert(await mark(page).isVisible());
+  // The window must decode the next run on the shared stream too.
+  await appear(page, [{ ...run, changed: 3 }]);
+  await seed.getByText("3 files changed").waitFor();
   await refresh(false);
-  assert(await card.isVisible());
+  assert(await seed.isVisible());
   assert.equal(await mark(page).count(), 0);
   await done(page);
 });
+
+for (const key of ["Ctrl Z", "Alt Z", "Ctrl Z in History"]) {
+  test(`${key} checks the agent order once after a sample message receipt closes`, async () => {
+    const run = agent(place, "Seed", "working", "Checking the order.");
+    run.by = { agent: "sample" };
+    const { page } = await windowFor({ runs: [run] });
+    const text = "Keep the old order.";
+    const message = { message_id: "order", from: null, at_ms: Date.now(), text, state: { is: "queued" } };
+    const to = { are: "runs", runs: [run.run_id] };
+    const withdrawn = [];
+    let checks = 0;
+    await page.route("**/api/history/next", route => {
+      checks++;
+      return route.fulfill({ contentType: "application/json", body: "null" });
+    });
+    await page.route("**/api/glance", route => route.fulfill({ json: {
+      seq: route.request().postDataJSON().seq, hits: [], suggestions: [], took_us: 0,
+      offers: [offer("Tell Seed", { do: "say_to_runs", to, text })],
+    } }));
+    await page.route("**/api/run/say", route => route.fulfill({ json: {
+      message_id: message.message_id, runs: [{ ...run, messages: [message] }], missed: [],
+    } }));
+    await page.route("**/api/run/unsay", route => {
+      withdrawn.push(route.request().postDataJSON().message_id);
+      return route.fulfill({ json: { message_id: message.message_id, runs: [run], missed: [] } });
+    });
+    await page.keyboard.press("Control+k");
+    await page.getByTestId("ask").fill("Tell Seed to keep the old order");
+    await entries(page).filter({ hasText: "Tell Seed" }).waitFor();
+    await page.keyboard.press("Enter");
+    await page.getByTestId("agent-message").locator("button.primary").click();
+    const receipt = page.getByTestId("agent-receipt");
+    await receipt.getByRole("button", { name: "Close" }).click();
+    await receipt.waitFor({ state: "hidden" });
+    if (key === "Ctrl Z in History") {
+      await page.keyboard.press("Control+h");
+      await page.locator("#changes-lines:focus").waitFor();
+    }
+    await still(page);
+    checks = 0;
+    await page.keyboard.press(key === "Alt Z" ? "Alt+z" : "Control+z");
+    await receipt.waitFor();
+    assert.deepEqual(withdrawn, [message.message_id]);
+    assert.equal(checks, 1);
+    await done(page);
+  });
+}
 
 test("Refresh filters the open field and late replies without losing the selection", async () => {
   const { page, refresh } = await windowFor({ sample: false });
@@ -173,29 +231,48 @@ test("Refresh filters the open field and late replies without losing the selecti
   await done(page);
 });
 
-test("The day refuses service starts, project questions, files and servers but keeps reviews and messages", async () => {
+test("The day explains unavailable service actions and keeps reviews and messages", async () => {
   const { page } = await windowFor();
+  const files = "The sample day has no project files.";
+  const versions = "Earlier versions aren’t available in the sample day.";
+  const connections = "Connections are off in the sample day.";
+  const provider = value => ({ setting: "provider", value });
   const blocked = [
-    start.deed,
-    { do: "ask_project", project, question: "How does it work?" },
-    { do: "open_file", project, path: "README.md" },
-    { do: "find", project, words: "branch" },
-    { do: "compare", project },
-    { do: "open_server", port: 4173 },
+    [start.deed, refused],
+    [{ do: "ask_project", project, question: "How does it work?" }, files],
+    [{ do: "open_file", project, path: "README.md" }, files],
+    [{ do: "find", project, words: "branch" }, files],
+    [{ do: "compare", project }, files],
+    [{ do: "open_server", port: 4173 }, "You can’t open a local server in the sample day."],
+    [{ do: "show_versions", project }, versions],
+    [{ do: "go_back", project, to: "then", scope: "files", seen: "now" }, versions],
+    [{ do: "keep_version", project }, versions],
+    [{ do: "connect", provider: "gpt" }, connections],
+    [{ do: "disconnect", provider: "gpt" }, connections],
+    [{ do: "show_settings", about: "provider" }, connections],
+    [{ do: "set", was: provider(null), to: provider("gpt") }, connections],
+    [{ do: "set", was: provider("gpt"), to: provider(null) }, connections],
   ];
   const review = offer("Review the result", { do: "review_run", run: "pear" });
   const message = offer("Tell the team", { do: "say_to_runs", to: { are: "everyone" }, text: "Thank you" });
+  const attempts = [];
+  await page.route(/\/api\/(providers\/|settings?$|live\/checkpoints)/, route => {
+    attempts.push(new URL(route.request().url()).pathname);
+    return route.abort();
+  });
   let offers;
   await page.route("**/api/glance", route => route.fulfill({
     json: { seq: route.request().postDataJSON().seq, offers, hits: [], suggestions: [], took_us: 0 },
   }));
   await page.keyboard.press("Control+k");
   const field = page.getByTestId("ask");
-  for (const [at, deed] of blocked.entries()) {
-    offers = [offer("Unavailable", deed)];
+  for (const [at, [deed, reason]] of blocked.entries()) {
+    offers = [offer("Unavailable", deed), offer("Unrelated message", { do: "show_item", id: "mail" })];
     await field.fill(`request number ${at}`);
+    await entries(page).filter({ hasText: reason }).waitFor();
+    assert.deepEqual(await entries(page).allTextContents(), [reason], deed.do);
     await page.keyboard.press("Enter");
-    await page.getByTestId("said").filter({ hasText: /sample day/ }).waitFor();
+    await page.getByTestId("said").filter({ hasText: reason }).waitFor();
     assert.equal(await field.inputValue(), `request number ${at}`);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+k");
@@ -204,6 +281,7 @@ test("The day refuses service starts, project questions, files and servers but k
   await field.fill("review and tell");
   await entries(page).filter({ hasText: message.label }).waitFor();
   assert.deepEqual((await entries(page).allTextContents()).slice(0, 2), [review.label, message.label]);
+  assert.deepEqual(attempts, []);
   await done(page);
 });
 
@@ -228,6 +306,24 @@ test("An empty sample day does not invite a first connection", async () => {
   assert.equal(await start.count(), 0);
   await refresh(false);
   assert(await start.isVisible());
+  await done(page);
+});
+
+test("Only an ordinary empty project explains that its folder is closed", async () => {
+  // Leave the project empty, as it is before its first agent update.
+  const empty = { ...place, project: null, standing: { ...place.standing, line: "", needs: [] } };
+  const { page, refresh } = await windowFor({ places: [empty] });
+  await page.keyboard.press("1");
+  const ground = page.getByTestId("place").filter({ hasText: place.name });
+  await ground.waitFor();
+  await still(page);
+  assert.equal(await ground.getByTestId("thing").count(), 0);
+  const notice = ground.getByText("Its folder isn't open in this window");
+  assert.equal(await notice.count(), 0);
+  await refresh(false);
+  assert(await notice.isVisible());
+  await refresh(true);
+  assert.equal(await notice.count(), 0);
   await done(page);
 });
 

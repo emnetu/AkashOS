@@ -67,6 +67,7 @@ export function agent(place, name, state, said) {
     by: { agent: "model", provider: "copilot", model: "a-model" },
     state,
     cut_off: false,
+    refused: false,
     stuck: null,
     since_ms: now - 4 * minute,
     because: state === "ready" ? "It is done, and nobody has looked at it yet." : "It is working.",

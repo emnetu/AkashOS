@@ -523,7 +523,11 @@ fn press(
         // In a text, Ctrl+Z takes back what was typed.
         "z" | "Z" if !event.shift_key() && (event.alt_key() != command) => {
             if event.alt_key() || !writing {
-                if event.alt_key() || !agents::take_back(world) {
+                // On the sample day World::undo checks the agent order itself.
+                if event.alt_key()
+                    || world.sample_day.get_untracked().is_some()
+                    || !agents::take_back(world)
+                {
                     world.undo();
                 }
                 return true;
