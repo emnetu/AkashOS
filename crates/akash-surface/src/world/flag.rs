@@ -352,7 +352,9 @@ pub fn Standing(place: Place) -> impl IntoView {
     });
     let line = move || {
         let (line, project) = sentence.get();
-        let Some((project, (files, rest))) = project.filter(|_| !world.sample).zip(changed(&line))
+        let Some((project, (files, rest))) = project
+            .filter(|_| !world.sample && world.sample_day.get().is_none())
+            .zip(changed(&line))
         else {
             return line.into_any();
         };

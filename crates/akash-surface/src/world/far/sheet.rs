@@ -105,6 +105,9 @@ fn Heading(count: Memo<usize>, pointed: RwSignal<Option<Key>>) -> impl IntoView 
     move || match count.get() {
         // The one project there is fills the window, and its name is the title.
         1 => None,
+        0 if world.sample_day.get().is_some() => Some(Either::Left(
+            view! { <header class="w-all"><h1>"No projects"</h1></header> }.into_any(),
+        )),
         0 => Some(Either::Left(areas::first_start(world).unwrap_or_else(
             || {
                 view! {

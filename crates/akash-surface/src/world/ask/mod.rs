@@ -544,7 +544,7 @@ pub fn Field() -> impl IntoView {
     let lines = Memo::new(move |_| {
         if asking.open.get() {
             found.with(|found| {
-                let understood = asking.meant.now(found.as_ref());
+                let understood = asking.meant.now(world, found.as_ref());
                 lines(world, found.as_ref(), understood)
             })
         } else {

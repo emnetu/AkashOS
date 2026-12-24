@@ -77,7 +77,7 @@
     ],
     "teasel": [
       { "at": { "day": -1, "time": "11:20" }, "text": "Works on issue 1179: after a restart Tinwave is louder than you left it." },
-      { "at": { "day": -1, "time": "17:05" }, "text": "It hears about each new issue and decides within minutes. Its fix for the volume is up as pull request 1183." },
+      { "at": { "day": -1, "time": "17:05" }, "text": "It hears about each new issue and decides within minutes. Its fix for the volume passed every check." },
       { "at": { "day": 0, "time": "08:17" }, "text": "It hears about each new issue and decides within minutes. The first one is already somebody else's." },
       { "at": { "day": 0, "time": "10:06" }, "text": "It hears about each new issue and decides within minutes. Two were not worth it, each for its own reason." },
       { "at": { "day": 0, "time": "11:58" }, "text": "It hears about each new issue and decides within minutes. Three were not worth it, each for its own reason." },
@@ -85,9 +85,9 @@
       { "at": { "day": 0, "time": "14:46" }, "text": "Four issues were not worth it, each for its own reason. It has just heard of the fifth." }
     ],
     "umber": [
-      { "at": { "day": -6, "time": "12:48" }, "text": "Long station names go on in a second line. The fix is up as pull request 1169." },
-      { "at": { "day": -3, "time": "16:52" }, "text": "Two fixes, two pull requests: long station names, and a stop button that you can see. Both wait for a review." },
-      { "at": { "day": -1, "time": "22:20" }, "text": "Two fixes, two pull requests. The long names were solved by somebody else at 22:14." }
+      { "at": { "day": -6, "time": "12:48" }, "text": "Long station names go on in a second line." },
+      { "at": { "day": -3, "time": "16:52" }, "text": "Two fixes: long station names, and a stop button you can see in the dark." },
+      { "at": { "day": -1, "time": "22:20" }, "text": "Two fixes: long station names, and a stop button you can see in the dark. The long names were solved by somebody else at 22:14." }
     ],
     "woad": [
       { "at": { "day": 0, "time": "10:52" }, "text": "The last station lies in a place that every update empties. It moves to the settings." },

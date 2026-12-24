@@ -205,16 +205,18 @@ pub fn Card(
                                     <button class="primary" on:click=move |_| world.go(place)>
                                         <Sign icon=Icon::Folder /> "Open project"
                                     </button>
-                                    <button class="secondary" on:click=move |event| {
-                                        if event.is_trusted() && event.detail() < 2
-                                            && let Some(project) = place.project.get_untracked() {
-                                            world.run(akash_proto::Deed::PrepareRun {
-                                                project: Some(project), task: String::new(), practice: false
-                                            });
-                                        }
-                                    }>
-                                        <Sign icon=Icon::Team /> "New agent"
-                                    </button>
+                                    <Show when=move || world.sample_day.get().is_none()>
+                                        <button class="secondary" on:click=move |event| {
+                                            if event.is_trusted() && event.detail() < 2
+                                                && let Some(project) = place.project.get_untracked() {
+                                                world.run(akash_proto::Deed::PrepareRun {
+                                                    project: Some(project), task: String::new(), practice: false
+                                                });
+                                            }
+                                        }>
+                                            <Sign icon=Icon::Team /> "New agent"
+                                        </button>
+                                    </Show>
                                 </div>
                             </header>
                         })}

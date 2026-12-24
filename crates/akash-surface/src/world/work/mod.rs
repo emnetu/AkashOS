@@ -223,6 +223,10 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             None
         }
         Deed::ShowPulls { project, number } => {
+            if world.sample_day.get_untracked().is_none() {
+                world.trouble("Pull requests aren't available here.");
+                return None;
+            }
             // Only the shared stream's projects with a known list. Creating a Work
             // to look for one would itself start a request.
             let mut available = area.works().into_iter().filter(|work| {

@@ -3,7 +3,7 @@
 //! With `#next/fixture` they are the sample. Otherwise they are what the service knows.
 //! How they stand is asked for again when the window comes back.
 
-use akash_proto::{PlaceId, Spot, Viewpoint};
+use akash_proto::{PlaceId, SampleDay, Spot, Viewpoint};
 use akash_space::{Camera, Point};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -40,6 +40,7 @@ pub fn follow(world: World, measured: ReadSignal<bool>) {
 
 #[derive(Default)]
 struct Told {
+    sample: Option<SampleDay>,
     places: Vec<(NewPlace, Option<Point>)>,
     view: Option<Viewpoint>,
 }
@@ -49,6 +50,7 @@ async fn ask(world: World) -> Result<Told, String> {
         let (now_ms, places) = sample::read().await?;
         world.shell.now_ms.set(now_ms);
         return Ok(Told {
+            sample: None,
             places: places.into_iter().map(|place| (place, None)).collect(),
             view: None,
         });
@@ -67,6 +69,7 @@ async fn ask(world: World) -> Result<Told, String> {
         (new, spot.map(layout::found))
     };
     Ok(Told {
+        sample: told.sample,
         places: told.places.into_iter().map(place).collect(),
         view: told.view,
     })
@@ -77,6 +80,7 @@ async fn begin(world: World) {
         world.trouble(error);
         Told::default()
     });
+    world.sample_day.set(told.sample);
     settle(world, told.places);
     answers::restore(world);
     match told.view {
@@ -133,6 +137,7 @@ pub async fn refresh(world: World) {
     let Ok(told) = ask(world).await else {
         return;
     };
+    renew(world.sample_day, told.sample);
     let places = world.places.get_untracked();
     let mut more = Vec::new();
     for (now, spot) in told.places {
