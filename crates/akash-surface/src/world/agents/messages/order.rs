@@ -139,19 +139,15 @@ impl Mail {
     }
 
     /// Use exactly the same ordering as Ctrl Z when naming the next Undo in History.
-    pub(in super::super) fn answer_is_next(
-        self,
-        receipt: &RunAnswerUndo,
-        history: Option<&PastChange>,
-    ) -> bool {
-        let Some(Ok(before)) = self.last_answer(receipt) else {
-            return false;
-        };
+    pub(in super::super) fn answer_is_next(self, history: Option<&PastChange>) -> bool {
         self.order.with_value(|all| {
             all.last().is_some_and(|last| {
+                let Some(Ok(before)) = last.head.as_ref() else {
+                    return false;
+                };
                 matches!(
-                    next(&last.action, before, history, None),
-                    Ok(Next::Local(_))
+                    next(&last.action, *before, history, None),
+                    Ok(Next::Local(Action::Answer { .. }))
                 )
             })
         })
@@ -381,22 +377,22 @@ mod tests {
             question_id: QuestionId("1".into()),
             seen: "choice".into(),
         };
-        assert!(!mail.answer_is_next(&local, None));
+        assert!(!mail.answer_is_next(None));
         mail.answered(1, Err("History unavailable".into()), &local);
-        assert!(!mail.answer_is_next(&local, None));
+        assert!(!mail.answer_is_next(None));
         mail.answered(2, Ok(7), &local);
-        assert!(mail.answer_is_next(&local, None));
-        assert!(mail.answer_is_next(&local, Some(&tick(7))));
-        assert!(!mail.answer_is_next(&local, Some(&tick(8))));
+        assert!(mail.answer_is_next(None));
+        assert!(mail.answer_is_next(Some(&tick(7))));
+        assert!(!mail.answer_is_next(Some(&tick(8))));
         let mut revised = local.clone();
         revised.question_id = QuestionId("2".into());
-        assert!(!mail.answer_is_next(&revised, None));
+        assert!(mail.last_answer(&revised).is_none());
         mail.remember(Last {
             turn: 3,
             head: Some(Ok(7)),
             action: Action::Words(MessageId("later".into())),
         });
-        assert!(!mail.answer_is_next(&local, Some(&tick(7))));
+        assert!(!mail.answer_is_next(Some(&tick(7))));
     }
 
     #[test]

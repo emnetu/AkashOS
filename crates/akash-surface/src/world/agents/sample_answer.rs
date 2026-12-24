@@ -50,14 +50,36 @@ fn deed(receipt: &RunAnswerUndo) -> Deed {
     }
 }
 
+pub(crate) enum NextAnswer {
+    History,
+    /// The last local action still blocks an older Undo, but is no longer reversible.
+    Expired,
+    Available {
+        name: String,
+        deed: Deed,
+    },
+}
+
 /// A streamed answer from another window has no place in this window's Undo order.
-pub(crate) fn next_answer(world: World, history: Option<&PastChange>) -> Option<(String, Deed)> {
-    world.sample_day.get_untracked()?;
+pub(crate) fn next_answer(world: World, history: Option<&PastChange>) -> NextAnswer {
+    if world.sample_day.get_untracked().is_none() {
+        return NextAnswer::History;
+    }
     let crew = Crew::of(world);
-    let local = crew.answer_undo.get_untracked()?;
-    let run = crew.find(&local.run_id)?;
-    (matches(&local, &run) && crew.mail.answer_is_next(&local, history))
-        .then(|| (run.name, deed(&local)))
+    if !crew.mail.answer_is_next(history) {
+        return NextAnswer::History;
+    }
+    if let Some(local) = crew.answer_undo.get_untracked()
+        && crew.mail.last_answer(&local).is_some()
+        && let Some(run) = crew.find(&local.run_id)
+        && matches(&local, &run)
+    {
+        return NextAnswer::Available {
+            name: run.name,
+            deed: deed(&local),
+        };
+    }
+    NextAnswer::Expired
 }
 
 pub(super) fn full_day(updates: &RunUpdates) -> bool {
