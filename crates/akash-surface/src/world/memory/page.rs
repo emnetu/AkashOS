@@ -1,6 +1,6 @@
 //! Like What changed, a field and a list that scrolls by itself. The sentences live
 //! only in this page, not in the world's short forms or in a saved answer. While memory
-//! is off there is no list, but what it would do and the way to turn it on.
+//! is off, opening the page asks for consent. Export stays available without turning memory on.
 
 use std::sync::Arc;
 
@@ -126,10 +126,16 @@ pub(super) fn draw(book: Book, thing: Thing) -> AnyView {
                 (Some(Pending::Consent(draft)), _) => consent(book, thing, Some(draft)),
                 (Some(Pending::Preview(file)), _) => files::review(book, file),
                 (_, None) => looking(),
+                // Only a press on Export requests the download.
+                // A fresh store has neither a list to search nor anything to resume.
+                (Some(Pending::Focus(Transfer::Export)), Some(true)) => view! {
+                    <p class="w-system-note">"Memory is off."</p>
+                    {files::controls(book, Some(Transfer::Export), status)}
+                }.into_any(),
                 (Some(Pending::Focus(Transfer::Import)), Some(true)) => {
                     consent(book, thing, Some(Draft::default()))
                 }
-                (_, Some(true)) if !is_cited.get() => consent(book, thing, None),
+                (None, Some(true)) if !is_cited.get() => consent(book, thing, None),
                 (Some(Pending::Focus(first)), _) => list(book, thing, status, Some(first)),
                 (None, _) => list(book, thing, status, None),
             }}
