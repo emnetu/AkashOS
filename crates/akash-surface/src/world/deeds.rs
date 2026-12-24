@@ -218,7 +218,14 @@ pub fn Told() -> impl IntoView {
     };
     view! {
         <div class="w-said" role="status" data-testid="said">
-            {move || world.asking.sent.missed.get().or_else(|| world.said.get()).map(told)}
+            {move || match world.asking.waiting() {
+                Some(number) => Either::Left(view! {
+                    <span>"Asking…"</span>
+                    <button class="w-offer" on:mousedown=|event| event.prevent_default()
+                        on:click=move |_| world.asking.cancel(world, number)>"Cancel"</button>
+                }),
+                None => Either::Right(world.asking.sent.missed.get().or_else(|| world.said.get()).map(told)),
+            }}
         </div>
     }
 }

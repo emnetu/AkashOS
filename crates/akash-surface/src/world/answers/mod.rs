@@ -394,7 +394,7 @@ impl Body {
         Some(words)
     }
 
-    fn stop(self) {
+    pub(in crate::world) fn stop(self) {
         if let Some(asking) = self.asking.try_update_value(Option::take).flatten() {
             asking.abort();
         }
