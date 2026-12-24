@@ -67,6 +67,16 @@ impl Scene {
         agent.apply(&event.what, at_ms, &self.story.clock);
     }
 
+    /// These agents go, with everything they made.
+    pub fn remove(&mut self, who: &[RunId]) {
+        let stays = |id: &RunId| !who.contains(id);
+        self.agents.retain(|agent| stays(&agent.run.run_id));
+        self.made
+            .retain(|made| made.by.last().is_none_or(|by| stays(&by.run_id)));
+        self.cursor += 1;
+        self.gone = self.cursor;
+    }
+
     fn begins(&mut self, who: &RunId, at_ms: i64) {
         let story = self.story.clone();
         let Some(agent) = story.agent(&who.0) else {
@@ -165,10 +175,15 @@ impl Scene {
                 .map(|agent| agent.name.as_str());
             format!("{} {}.", name.unwrap_or_default(), held.why)
         });
-        let id = QuestionId("1".into());
+        // Asked again, it keeps the place of the first time.
+        let before = self
+            .actor(who)
+            .and_then(|agent| agent.run.question.as_ref());
+        let times = before.and_then(|before| before.question_id.0.parse().ok());
+        let id = QuestionId(times.map_or(1, |times: u32| times + 1).to_string());
         let mut question = RunQuestion {
             question_id: id.clone(),
-            first: id,
+            first: before.map_or(id, |before| before.first.clone()),
             cause: String::new(),
             asked_ms,
             doing: said(&asks.doing),

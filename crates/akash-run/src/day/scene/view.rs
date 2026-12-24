@@ -65,6 +65,14 @@ impl Scene {
         self.made.iter().filter(later).collect()
     }
 
+    /// Everyone who was told this.
+    pub fn told(&self, message: &str) -> impl Iterator<Item = &Actor> {
+        self.agents.iter().filter(move |agent| {
+            let mut messages = agent.messages.iter();
+            messages.any(|it| it.message_id.0 == message)
+        })
+    }
+
     /// The way down to an agent, from the one the person started.
     pub fn way(&self, who: &RunId) -> Vec<NamedRun> {
         let find = |id: &RunId| self.actor(id).map(|agent| &agent.run);
@@ -78,7 +86,7 @@ impl Scene {
         below.cloned().collect()
     }
 
-    fn actor(&self, who: &RunId) -> Option<&Actor> {
+    pub fn actor(&self, who: &RunId) -> Option<&Actor> {
         self.agents.iter().find(|agent| agent.run.run_id == *who)
     }
 
