@@ -246,6 +246,27 @@
   }
 }
 
+/* In the sample day the status and Undo share a row above the controls.
+   Keep the controls at their resting height as the message wraps or clears. */
+.w-rail:has(.w-sample-day) ~ .w-foot:has(.w-ask:not([data-open]) + .w-said:not(:empty)) {
+  grid-template-rows: auto minmax(calc(var(--rail) - 0.8dvh), auto);
+  row-gap: 0;
+
+  .w-foot-middle {
+    display: contents;
+  }
+
+  .w-said {
+    position: static;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    width: 100%;
+    padding-block: var(--w-1) var(--w-2);
+    overflow-wrap: anywhere;
+    translate: none;
+  }
+}
+
 /* The window, and the one layer that moves in it */
 
 .w-sky {

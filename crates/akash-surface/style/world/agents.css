@@ -974,7 +974,8 @@ li:not([data-depth="0"]) > .w-agents-branch::before {
 }
 
 .w-thing[data-measured][data-loose] .w-full:has(.w-agents-tree, .w-agents-record) {
-  height: calc(100dvh - 2 * var(--rail) - var(--w-5));
+  /* Use the measured space when the footer has a status or a wider editor. */
+  height: calc(var(--w-sky-height, 100dvh - 2 * var(--rail)) - var(--w-5));
 }
 
 .w-full:has(:is(.w-agents-pair, .w-agents-tree) .w-agents-back) .w-close {
