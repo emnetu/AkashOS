@@ -21,6 +21,14 @@ pub fn when(ms: i64, clock: &Clock) -> String {
     }
 }
 
+/// "14:05", "yesterday, 17:05", "6 days ago".
+pub fn long_ago(ms: i64, clock: &Clock) -> String {
+    match clock.days_away(ms) {
+        days @ ..=-2 => format!("{} days ago", -days),
+        _ => back::since(ms, clock),
+    }
+}
+
 /// What someone wrote at GitHub, without the notes a form leaves for its writer and without
 /// the marks of its headings.
 pub fn plain(text: &str) -> String {

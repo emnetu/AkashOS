@@ -13,6 +13,7 @@ mod acts;
 mod by_file;
 mod facts;
 pub mod page;
+mod places;
 mod rows;
 #[cfg(test)]
 mod samples;
@@ -22,7 +23,7 @@ pub mod words;
 
 use self::rows::{Did, Done, Row};
 use super::{
-    super::state::{Place, World},
+    super::state::{Place, Thing, World},
     service,
     state::Work,
 };
@@ -34,6 +35,8 @@ pub const ROWS: &str = "pulls";
 const LIST: &str = "/api/live/pulls";
 /// The same, and AkashOS asks GitHub in any case.
 const AGAIN: &str = "/api/live/pulls/again";
+/// From this width on, the chosen one stands beside the rows. `work.css` knows it too.
+const BESIDE: f64 = 860.0;
 /// This many are read beforehand, unless they change more lines than that.
 const AHEAD: usize = 4;
 const LINES: u32 = 3_000;
@@ -262,9 +265,23 @@ impl Work {
             self.current.set(None);
             self.reading.open.set(false);
             pulls.open.set(None);
-            self.pick_pull(number);
         }
+        self.show_pull(number);
         self.go_in();
+    }
+
+    /// The same for whoever is at the rows already. Where the project shares its width, the
+    /// other things make room, and `Esc` gives them theirs back.
+    pub fn show_pull(&self, number: u64) {
+        self.pick_pull(number);
+        if let Some(thing) = self.thing().filter(|_| !self.has_room_beside()) {
+            self.area.world.set_wide(thing, true);
+        }
+    }
+
+    pub fn has_room_beside(&self) -> bool {
+        let is_wide = |thing: Thing| thing.slot.with_untracked(|slot| slot.rect.w >= BESIDE);
+        self.thing().is_some_and(is_wide)
     }
 
     /// Another row. Nothing else changes, so `Esc` doesn't lead back through all of them.
@@ -292,13 +309,6 @@ impl Work {
             })));
             self.read_ahead();
         }
-        self.go_in();
-    }
-
-    /// Back from its lines to the rows. The pull request itself stays as it is.
-    pub fn put_pull_away(&self) {
-        self.step();
-        self.pulls.open.set(None);
         self.go_in();
     }
 
