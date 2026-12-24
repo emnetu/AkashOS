@@ -254,10 +254,16 @@ test("Memory files need a press, consent and a preview, and never supply typed w
     assert.match(file.suggestedFilename(), /^akash-memories-\d{4}-\d\d-\d\d\.json$/);
     return JSON.parse(await readFile(await file.path(), "utf8"));
   };
-  await say("What do you remember?");
+  await say("export my memory");
   await enter();
+  assert.ok(await button("Export").evaluate(node => node === document.activeElement));
+  assert.deepEqual(requests, []);
   await button("Export").click();
   await page.getByTestId("said").getByText("There's nothing to save.").waitFor();
+  await say("import my memory");
+  await enter();
+  assert.ok(await button("Import").evaluate(node => node === document.activeElement));
+  assert.equal(await sheet.locator("#remember-question").count(), 0);
   await button("Import").click();
   await sheet.getByText("Turn on memory to import a file?").waitFor();
   assert.equal(picked, 0);
@@ -268,6 +274,16 @@ test("Memory files need a press, consent and a preview, and never supply typed w
     id: id.repeat(32), at_ms: 1700000000000, source: { from: "remember_this" },
     fact: { sentence, scope: "everywhere" },
   });
+  const many = Array.from("0123456789abcdef", (id, i) => entry(id, `Label ${i} goes on the shelf.`));
+  await choose(JSON.stringify(many));
+  await button("Import 16 memories").waitFor();
+  await window.still(page);
+  assert.ok(await button("Cancel").evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return node === document.activeElement && node.contains(hit);
+  }), "The focused choice is in sight even for a long file");
+  await button("Cancel").click();
   const original = entry("a", "I prefer blue labels.");
   await choose(JSON.stringify([original]));
   await button("Import 1 memory").waitFor();

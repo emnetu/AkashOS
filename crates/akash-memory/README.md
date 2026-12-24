@@ -18,7 +18,9 @@ Inspection, export and forgetting remain available while paused.
 dated JSON file. It is **not encrypted**. **Import** asks for memory to be
 on before opening the file picker. Review the new entries, duplicates and
 possible conflicts, then choose whether to add just the new ones. Cancel
-or close the page to discard the preview.
+or close the page to discard the preview. In the asking field, **export
+my memory** and **import my memory** put the focus on the corresponding
+button. Enter there alone never downloads or opens a file.
 
 ## Service
 

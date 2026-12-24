@@ -194,17 +194,7 @@ pub(super) fn review(book: Book, file: Arc<Preview>) -> AnyView {
         })
         .collect_view();
     let leave = move || book.pending.set(Some(Pending::Focus(Transfer::Import)));
-    view! {
-        <div class="w-system-lines" aria-label="Review memories">
-            <section class="w-system-row">
-                <strong>{if new == 0 { "Nothing new to import." } else { "Import only the new memories?" }}</strong>
-                <p>{summary}</p>
-                <small>"Nothing you have will be replaced."</small>
-            </section>
-            {changes}
-            {additions}
-            {known}
-        </div>
+    let decision = view! {
         <div class="w-system-filters" on:keydown=move |event| {
             if event.key() == "Escape" && !book.saving.get_untracked() {
                 event.prevent_default();
@@ -225,6 +215,19 @@ pub(super) fn review(book: Book, file: Arc<Preview>) -> AnyView {
                     {format!("Import {}", count(new))}
                 </button>
             })}
+        </div>
+    };
+    view! {
+        <div class="w-system-lines" aria-label="Review memories">
+            <section class="w-system-row">
+                <strong>{if new == 0 { "Nothing new to import." } else { "Import only the new memories?" }}</strong>
+                <p>{summary}</p>
+                <small>"Nothing you have will be replaced."</small>
+                {decision}
+            </section>
+            {changes}
+            {additions}
+            {known}
         </div>
     }.into_any()
 }
