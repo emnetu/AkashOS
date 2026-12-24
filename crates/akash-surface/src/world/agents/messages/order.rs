@@ -1,5 +1,5 @@
-//! A message can belong to a replayed day. History orders the person's other
-//! actions; an apply has no history number and can only be undone by run id.
+//! A message can belong to a replayed day. Compare History numbers, not clocks.
+//! A project change has no such number and must not expose an older Undo.
 
 use akash_proto::{Actor, Deed, HistoryTarget, MessageId, PastChange, Run, RunId, RunState, RunStepKind};
 use leptos::prelude::*;
@@ -12,6 +12,7 @@ use crate::world::{agents::review, state::Key};
 pub(super) enum Action {
     Words(MessageId),
     Applied { run: RunId, step: u32, at_ms: i64 },
+    Elsewhere(String),
 }
 
 impl Action {
@@ -28,21 +29,28 @@ impl Action {
 #[derive(Clone)]
 pub(super) struct Last {
     pub turn: Key,
-    pub head: Result<u64, String>,
+    pub head: Option<Result<u64, String>>,
     pub action: Action,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Next {
-    Agent,
+#[derive(Debug, PartialEq)]
+enum Next<'a> {
+    Local(&'a Action),
     Change(u64),
-    Other,
 }
 
 /// After undoing a tick the receipt can already point at a change *before* the message.
 /// Use the exact history entry, not a second tick that would make yet another change.
-fn next(before: u64, change: Option<&PastChange>, shown: Option<&Deed>) -> Result<Next, &'static str> {
+fn next<'a>(
+    action: &'a Action,
+    before: u64,
+    change: Option<&PastChange>,
+    shown: Option<&Deed>,
+) -> Result<Next<'a>, &'static str> {
     let newer = change.filter(|c| c.seq > before);
+    if newer.is_none() && matches!(action, Action::Elsewhere(_)) {
+        return Ok(Next::Local(action));
+    }
     match shown {
         Some(Deed::ActOnItem { id, .. }) => {
             return newer
@@ -54,9 +62,9 @@ fn next(before: u64, change: Option<&PastChange>, shown: Option<&Deed>) -> Resul
             return Err("Something else changed since. Choose what to undo in What changed.");
         }
         Some(Deed::Undo { .. }) | None => {}
-        Some(_) => return Ok(Next::Other),
+        Some(_) => return Err("Something else changed since. Choose what to undo in What changed."),
     }
-    Ok(newer.map_or(Next::Agent, |c| Next::Change(c.seq)))
+    Ok(newer.map_or(Next::Local(action), |c| Next::Change(c.seq)))
 }
 
 async fn latest() -> Result<Option<PastChange>, String> {
@@ -76,8 +84,28 @@ impl Mail {
     pub(super) fn remember(self, last: Last) {
         // Confirmations need not come back in the order of the presses.
         self.order.update_value(|all| {
+            if matches!(last.action, Action::Elsewhere(_)) {
+                all.clear();
+            }
             let at = all.partition_point(|entry| entry.turn < last.turn);
             all.insert(at, last);
+        });
+    }
+
+    pub(in super::super) fn elsewhere(self, turn: Key, how: String) {
+        // Stop Ctrl Z here immediately, including while History is still answering.
+        self.remember(Last {
+            turn,
+            head: None,
+            action: Action::Elsewhere(how),
+        });
+        spawn_local(async move {
+            let before = head().await;
+            self.order.update_value(|all| {
+                if let Some(entry) = all.iter_mut().find(|entry| entry.turn == turn) {
+                    entry.head = Some(before);
+                }
+            });
         });
     }
 
@@ -85,7 +113,7 @@ impl Mail {
         self.order.update_value(|all| {
             all.retain(|entry| !matches!(&entry.action, Action::Applied { run: id, .. } if *id == run.run_id));
         });
-        if let (Some(action), Some(head)) = (Action::applied(run), head) {
+        if head.is_some() && let Some(action) = Action::applied(run) {
             self.remember(Last { turn, action, head });
         }
     }
@@ -101,15 +129,21 @@ impl Mail {
         };
         let world = crew.world;
         let undo = world.said.with_untracked(|said| said.as_ref()?.undo.clone());
-        if matches!(&undo, Some(deed) if !matches!(deed, Deed::Undo { .. } | Deed::ActOnItem { .. })) {
+        if !matches!(last.action, Action::Elsewhere(_))
+            && matches!(&undo, Some(deed) if !matches!(deed, Deed::Undo { .. } | Deed::ActOnItem { .. }))
+        {
             return false;
         }
         if !crew.pending.with_untracked(std::collections::HashSet::is_empty) {
             world.say("Wait for the agent’s reply before undoing.", None);
             return true;
         }
-        let Ok(before) = last.head else {
-            world.trouble("The order of changes wasn’t confirmed. Use the button beside what you want to take back.");
+        let Some(Ok(before)) = last.head else {
+            if let Action::Elsewhere(how) = last.action {
+                world.say(how, None);
+            } else {
+                world.trouble("The order of changes wasn’t confirmed. Use the button beside what you want to take back.");
+            }
             return true;
         };
         self.busy.set(true);
@@ -126,43 +160,51 @@ impl Mail {
             {
                 return world.trouble("Something changed while checking. Check what to undo.");
             }
-            match change.and_then(|change| next(before, change.as_ref(), undo.as_ref()).map_err(String::from)) {
-                Err(why) => return world.trouble(why),
+            match change.and_then(|change| {
+                next(&last.action, before, change.as_ref(), undo.as_ref()).map_err(String::from)
+            }) {
+                Err(why) => world.trouble(why),
                 Ok(Next::Change(seq)) => {
                     world.said.set(None);
-                    return world.run(Deed::Undo { change: Some(seq) });
+                    world.run(Deed::Undo { change: Some(seq) });
                 }
-                Ok(Next::Other) => return world.undo(),
-                Ok(Next::Agent) => {}
-            }
-            world.said.set(None);
-            match &last.action {
-                Action::Words(id) => self.withdraw(crew, id.clone()),
-                Action::Applied { run, .. } => {
-                    if crew.find(run).as_ref().and_then(Action::applied).as_ref() != Some(&last.action) {
-                        self.forget(&last.action);
-                        return world.trouble("That result changed. Review it before taking anything out.");
-                    }
-                    if in_review(run) {
-                        return;
-                    }
-                    let id = run.clone();
-                    crew.request(id.clone(), async move {
-                        let result = review::undo(id.clone()).await?;
-                        if self.store.get_value() != store {
-                            return Err("The store changed while taking out that result.".into());
-                        }
-                        if result.run.run_id != id {
-                            return Err("That reply was for a different agent.".into());
-                        }
-                        self.forget(&last.action);
-                        world.say(result.run.because.clone(), None);
-                        Ok(result.run)
-                    });
+                Ok(Next::Local(Action::Elsewhere(how))) => world.say(how.clone(), None),
+                Ok(Next::Local(Action::Words(id))) => {
+                    world.said.set(None);
+                    self.withdraw(crew, id.clone());
+                }
+                Ok(Next::Local(Action::Applied { run, .. })) => {
+                    world.said.set(None);
+                    self.take_out(crew, run, last.action.clone(), in_review);
                 }
             }
         });
         true
+    }
+
+    fn take_out(self, crew: Crew, run: &RunId, action: Action, in_review: impl FnOnce(&RunId) -> bool) {
+        let world = crew.world;
+        if crew.find(run).as_ref().and_then(Action::applied).as_ref() != Some(&action) {
+            self.forget(&action);
+            return world.trouble("That result changed. Review it before taking anything out.");
+        }
+        if in_review(run) {
+            return;
+        }
+        let store = self.store.get_value();
+        let id = run.clone();
+        crew.request(id.clone(), async move {
+            let result = review::undo(id.clone()).await?;
+            if self.store.get_value() != store {
+                return Err("The store changed while taking out that result.".into());
+            }
+            if result.run.run_id != id {
+                return Err("That reply was for a different agent.".into());
+            }
+            self.forget(&action);
+            world.say(result.run.because.clone(), None);
+            Ok(result.run)
+        });
     }
 }
 
@@ -172,10 +214,9 @@ mod tests {
     use akash_proto::{ItemAction, ItemKind};
     use crate::world::agents::sample;
 
-    #[test]
-    fn undo_the_tick_then_the_message_without_touching_the_previous_change() {
-        let tick = PastChange {
-            seq: 8,
+    fn tick(seq: u64) -> PastChange {
+        PastChange {
+            seq,
             at_ms: 10,
             by: Actor::Person,
             sentence: "Done: pack the labels".into(),
@@ -186,6 +227,15 @@ mod tests {
             removed: false,
             undoes: None,
             bin_until_ms: None,
+        }
+    }
+
+    #[test]
+    fn undo_the_tick_then_the_message_without_touching_the_previous_change() {
+        let words = Action::Words(MessageId("message".into()));
+        let tick = tick(8);
+        let next = |before, change: Option<&PastChange>, shown: Option<&Deed>| {
+            next(&words, before, change, shown)
         };
         let receipt = |seq| Deed::Undo { change: Some(seq) };
         let untick = Deed::ActOnItem { id: "labels".into(), action: ItemAction::SetDone { done: false } };
@@ -197,8 +247,33 @@ mod tests {
         assert!(next(6, Some(&tick), Some(&different)).is_err());
         assert!(next(8, Some(&tick), Some(&untick)).is_err());
         let earlier = PastChange { seq: 6, ..tick };
-        assert_eq!(next(6, Some(&earlier), Some(&receipt(6))), Ok(Next::Agent));
-        assert_eq!(next(0, None, None), Ok(Next::Agent));
+        assert_eq!(next(6, Some(&earlier), Some(&receipt(6))), Ok(Next::Local(&words)));
+        assert_eq!(next(0, None, None), Ok(Next::Local(&words)));
+    }
+
+    #[test]
+    fn saving_after_sending_keeps_the_words_and_the_older_tick() {
+        let owner = Owner::new();
+        owner.set();
+        let mail = Mail::new();
+        let save = Action::Elsewhere("Open the file and press Undo save.".into());
+        let words = Action::Words(MessageId("message".into()));
+        mail.remember(Last { turn: 1, action: words, head: Some(Ok(6)) });
+        mail.remember(Last { turn: 3, action: save.clone(), head: Some(Ok(6)) });
+        // An older result can arrive after the save.
+        let mut run = sample::kite();
+        run.state = RunState::Applied;
+        run.can_undo = true;
+        run.last.kind = RunStepKind::Applied;
+        mail.applied(&run, 2, Some(Ok(6)));
+        mail.order.with_value(|all| {
+            let last = all.last().unwrap();
+            let before = last.head.clone().unwrap().unwrap();
+            let old = Deed::Undo { change: Some(6) };
+            assert_eq!(next(&last.action, before, Some(&tick(6)), None), Ok(Next::Local(&save)));
+            assert_eq!(next(&last.action, before, Some(&tick(8)), None), Ok(Next::Change(8)));
+            assert_eq!(next(&last.action, before, Some(&tick(6)), Some(&old)), Ok(Next::Local(&save)));
+        });
     }
 
     #[test]

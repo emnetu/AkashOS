@@ -327,7 +327,7 @@ impl Mail {
             }
             self.remember(Last {
                 turn,
-                head,
+                head: Some(head),
                 action: Action::Words(receipt.id.clone()),
             });
             self.receipts.update(|all| all.push(receipt));
@@ -527,9 +527,7 @@ pub(super) fn select(crew: Crew, id: RunId) {
 
 pub fn take_back(world: World) -> bool {
     let crew = Crew::of(world);
-    !world.asking.is_open()
-        && crew.mail.target.with_untracked(Option::is_none)
-        && crew.mail.take_back(crew, |_| false)
+    crew.mail.take_back(crew, |_| false)
 }
 
 pub(super) fn selected(crew: Crew, id: &RunId) -> Option<bool> {
