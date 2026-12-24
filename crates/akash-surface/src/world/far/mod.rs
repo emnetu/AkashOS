@@ -285,6 +285,11 @@ impl Sheet {
         });
     }
 
+    /// The next time it is seen from its top.
+    pub fn begin(self) {
+        self.left.set_value(Left::default());
+    }
+
     /// It fills the window again the next time, wherever a hand has moved it.
     pub fn align(self) {
         self.left.update_value(|left| left.by_hand = false);
