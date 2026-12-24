@@ -201,6 +201,72 @@ async fn a_closed_window_sign_out_or_switch_stops_a_speaking_session() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn shutdown_waits_for_empty_and_speaking_conversations_and_rejects_late_work() {
+    for stop in ["idle", "speaking", "just switched"] {
+        let half = vec![delta(FIRST), delta("{\"says\":\"Unfinished"), Act::Hang];
+        let cli = StandIn::new(&[
+            (ASKING, Play(vec![half])),
+            ("session.delete", Late(Duration::from_millis(200))),
+        ]);
+        let agent = Arc::new(agent());
+        agent.warm(COPILOT);
+        cli.until(|s| s.all(READY).count() == 1).await;
+        let speaking = if stop == "speaking" {
+            let mut events = asking(&agent);
+            view(&mut events).await;
+            sentence(&mut events, "Theo needs a decision.").await;
+            cli.until(|s| s.all(READY).count() == 2).await;
+            Some(events)
+        } else {
+            None
+        };
+        if stop == "just switched" {
+            agent.warm(None);
+        }
+        let closing = agent.close_questions();
+        tokio::pin!(closing);
+        tokio::select! {
+            () = &mut closing => panic!("Stopped before deleting the {stop} conversation"),
+            () = cli.until(|s| s.all("session.detach").next().is_some()) => {}
+        }
+        // A glance or question already on its way can't reopen the program.
+        agent.warm(COPILOT);
+        let mut late = asking(&agent);
+        view(&mut late).await;
+        end(late, Some(NoticeReason::ProviderUnreachable)).await;
+        timeout(Duration::from_secs(3), closing).await.unwrap();
+        let state = cli.state();
+        assert!(
+            state.ended && state.kept.is_empty(),
+            "{stop}: {:?}",
+            state.calls
+        );
+        assert_eq!(state.all("connect").count(), 1);
+        assert_eq!(
+            state.all("session.abort").count(),
+            usize::from(speaking.is_some())
+        );
+        if let Some(events) = speaking {
+            end(events, Some(NoticeReason::ProviderUnreachable)).await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_shutdown_deadline_ends_a_program_that_never_confirms_deletion() {
+    let cli = StandIn::new(&[("session.delete", Silence)]);
+    let agent = agent();
+    agent.warm(COPILOT);
+    cli.until(|s| s.all(READY).count() == 1).await;
+    let closing = timeout(Duration::from_secs(3), agent.close_questions());
+    assert!(closing.await.is_err());
+    assert_eq!(cli.state().all("session.delete").count(), 1);
+    timeout(Duration::from_millis(10), cli.until(|s| s.ended))
+        .await
+        .expect("The deadline must kill the program, not leave it waiting for the CLI");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_partial_answer_keeps_both_the_interruption_and_an_unconfirmed_deletion() {
     for (stop, problem, reason) in [
         (

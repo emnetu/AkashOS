@@ -29,6 +29,7 @@ impl Agent {
         let turn = self.sentences(telling, memories, speaker, timing, &mut conversation);
         let answer = tokio::select! {
             biased;
+            () = self.providers.questions.closing() => Err(Problem::Interrupted),
             _ = signed_out => Err(Problem::Disconnected),
             result = timeout(TURN_TIMEOUT, turn) => result.unwrap_or(Err(Problem::Timeout)),
         };

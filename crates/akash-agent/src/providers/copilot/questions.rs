@@ -3,7 +3,7 @@
 
 use std::{
     pin::pin,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -12,7 +12,7 @@ use akash_kernel::{Kernel, SharedKernel};
 use akash_proto::ProviderId;
 use copilot_sdk::{Client, session::Session};
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{Notify, mpsc, oneshot, watch},
     task::JoinSet,
     time::{sleep, timeout},
 };
@@ -30,7 +30,24 @@ const IDLE: Duration = Duration::from_secs(10 * 60);
 const AFTER_FAILURE: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
-pub(in crate::providers) struct Questions(Mutex<Option<Warm>>);
+pub(in crate::providers) struct Questions {
+    programs: Mutex<Programs>,
+    closing: Notify,
+}
+
+#[derive(Default)]
+struct Programs {
+    warm: Option<Warm>,
+    running: JoinSet<()>,
+    closed: bool,
+}
+
+impl Drop for Programs {
+    fn drop(&mut self) {
+        // Owners without a shutdown phase still leave the cleanup tasks running.
+        self.running.detach_all();
+    }
+}
 
 struct Warm {
     used: watch::Sender<()>,
@@ -56,30 +73,61 @@ impl Agent {
             self.providers.questions.touch(self);
         }
     }
+
+    /// Stop answering and wait for the CLI to delete its conversations.
+    /// Dropping this wait at the service's deadline aborts any stuck programs.
+    pub async fn close_questions(&self) {
+        let questions = &self.providers.questions;
+        let running = {
+            let mut programs = questions.programs();
+            programs.closed = true;
+            questions.closing.notify_waiters();
+            programs.warm = None;
+            std::mem::take(&mut programs.running)
+        };
+        running.join_all().await;
+    }
 }
 
 impl Questions {
+    fn programs(&self) -> MutexGuard<'_, Programs> {
+        self.programs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub async fn closing(&self) {
+        let closing = self.closing.notified();
+        if !self.programs().closed {
+            closing.await;
+        }
+    }
+
     pub fn stop(&self) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.programs().warm = None;
     }
 
     fn touch(&self, agent: &Agent) {
-        let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(warm) = &*current
+        let mut programs = self.programs();
+        if programs.closed {
+            return;
+        }
+        if let Some(warm) = &programs.warm
             && !warm.used.is_closed()
         {
             warm.used.send_replace(());
         } else {
-            *current = Some(Warm::start(agent));
+            programs.start(agent);
         }
     }
 
     pub async fn take(&self, agent: &Agent) -> Call<Conversation> {
         let next = {
-            let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            match &*current {
+            let mut programs = self.programs();
+            if programs.closed {
+                return Err(Problem::Interrupted);
+            }
+            match &programs.warm {
                 Some(warm) if !warm.next.is_closed() => warm.next.clone(),
-                _ => current.insert(Warm::start(agent)).next.clone(),
+                _ => programs.start(agent).next.clone(),
             }
         };
         let (give, take) = oneshot::channel();
@@ -88,8 +136,10 @@ impl Questions {
     }
 }
 
-impl Warm {
-    fn start(agent: &Agent) -> Self {
+impl Programs {
+    fn start(&mut self, agent: &Agent) -> &Warm {
+        // A previous provider choice may still be finishing its last deletion.
+        while self.running.try_join_next().is_some() {}
         let (used, activity) = watch::channel(());
         let (next, requests) = mpsc::channel(1);
         let service = Service {
@@ -98,8 +148,8 @@ impl Warm {
             kernel: agent.kernel.clone(),
             fs: agent.fs.clone(),
         };
-        tokio::spawn(service.run());
-        Self { used, next }
+        self.running.spawn(service.run());
+        self.warm.insert(Warm { used, next })
     }
 }
 
@@ -215,7 +265,8 @@ impl Service {
         self.requests.close();
         // Keep the CLI and its private home until all used sessions are gone.
         busy.join_all().await;
-        if let Some(home) = runtime.into_home().await? {
+        runtime.program.kill().await?;
+        if let Some(home) = runtime.home {
             home.close().map_err(|_| Problem::Scratch)?;
         }
         result
