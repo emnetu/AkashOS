@@ -26,7 +26,9 @@ export function memory({ text = 15, change = () => {}, runs = () => [], lines = 
       const response = await route.fetch().catch(() => null);
       if (!response) return route.abort();
       if (!response.headers()["content-type"]?.includes("json")) return route.fulfill({ response });
-      let body = await response.text();
+      // The window can be closed while the service is still answering.
+      let body = await response.text().catch(() => null);
+      if (body === null) return route.abort().catch(() => {});
       if (lines && pathname === "/api/live/read") body = JSON.stringify({ ...JSON.parse(body), text: `${lines.join("\n")}\n` });
       if (body.includes('"text_size"')) body = body.replace(/"text_size":\d+/g, `"text_size":${kept.text}`);
       if (pathname === "/api/world") {
