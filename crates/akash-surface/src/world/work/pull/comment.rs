@@ -175,7 +175,12 @@ fn Write(work: Work, number: u64) -> impl IntoView {
         let chosen = pulls.chosen.get()?;
         reader(&chosen.pull).cloned()
     });
+    let sample = move || world.sample_day.get().is_some();
     let whom = move || match to.get() {
+        Some(name) if sample() => {
+            view! { "To " <bdi>{name.0}</bdi> {format!(", about {number}")} }.into_any()
+        }
+        None if sample() => format!("About {number}").into_any(),
         Some(name) => {
             view! { "To " <bdi>{name.0}</bdi> {format!(", on GitHub, about {number}")} }.into_any()
         }
@@ -192,9 +197,16 @@ fn Write(work: Work, number: u64) -> impl IntoView {
         Some(Went::Refused(why)) => Some(why),
         _ => None,
     };
-    let labels = move || match is_busy() {
-        true => ["Publishing …", "Publish"],
-        false => ["Publish", "Publishing …"],
+    let labels = move || {
+        let mut labels = if sample() {
+            ["Answer", "Answering …"]
+        } else {
+            ["Publish", "Publishing …"]
+        };
+        if is_busy() {
+            labels.reverse();
+        }
+        labels
     };
     let back = move || {
         comments.about.set(None);
@@ -215,7 +227,7 @@ fn Write(work: Work, number: u64) -> impl IntoView {
     view! {
         <section
             class="w-work-comment"
-            aria-label="Answer on GitHub"
+            aria-label=move || if sample() { "Answer in sample" } else { "Answer on GitHub" }
             data-keys="own"
             on:keydown=press
         >

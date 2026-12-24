@@ -3,7 +3,10 @@
 use akash_proto::{Ask, Deed, DrillTarget, Item, ItemAction, ItemId};
 use leptos::prelude::*;
 
-use super::question::{Question, act};
+use super::{
+    project,
+    question::{Question, act},
+};
 use crate::{
     canvas::cards::format::{Clock, capital, typeset},
     world::{
@@ -99,6 +102,11 @@ impl Here {
         let Way { to, title } = way;
         let to = match to {
             To::Answer(to) => to,
+            To::There(Deed::Find { .. } | Deed::OpenFile { .. } | Deed::Compare { .. })
+                if project::unavailable(self.world) =>
+            {
+                return;
+            }
             To::There(deed) => return self.world.run(deed),
         };
         let key = self.thing.key;

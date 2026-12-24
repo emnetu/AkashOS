@@ -36,17 +36,25 @@ impl Work {
         let (number, at_ms) = (did.number, did.at_ms);
         let until = did.back.as_ref().and_then(|back| back.until_ms);
         let was_at_it = is_at_the_buttons();
+        let sample = world.sample_day.get_untracked().is_some();
+        let context = if sample { " in the sample day" } else { "" };
         match did.what {
-            Done::Closed => world.say(format!("{number} is closed."), self.undo(&did)),
-            Done::Reopened => world.say(format!("{number} is open again."), None),
+            Done::Closed => world.say(format!("{number} is closed{context}."), self.undo(&did)),
+            Done::Reopened => world.say(format!("{number} is open again{context}."), None),
             Done::Answered => {
                 self.is_published(number);
-                if world.sample_day.get_untracked().is_some() {
+                if sample {
                     world.say(
                         "Answered in the sample day. Nothing was sent to GitHub.",
                         None,
                     );
                 }
+            }
+            Done::Merged if sample => {
+                world.say(format!("{number} was merged in the sample day."), None)
+            }
+            Done::TakenBack if sample => {
+                world.say("A new sample pull request will take it back.", None)
             }
             _ => {}
         }
@@ -134,6 +142,7 @@ impl Work {
             let is_closer = self.pulls.open.with_untracked(Option::is_some);
             let to = match is_closer {
                 true => FIELD.to_owned(),
+                false if untrack(|| self.review_alone()) => "pull-back".to_owned(),
                 false => field(&Which::Pull(number)),
             };
             focus::to_field(self.area.world, thing, to);

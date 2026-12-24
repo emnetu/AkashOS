@@ -24,6 +24,28 @@ use crate::{
     },
 };
 
+pub(super) const NO_FILES: &str = "The sample day has no project files.";
+
+/// The day can change while an offer is on screen. A project action must never
+/// fall through to an ordinary question or a different project.
+pub(super) fn unavailable(world: World) -> bool {
+    if world.sample_day.get_untracked().is_none() {
+        return false;
+    }
+    world.asking.no_match(NO_FILES.into());
+    true
+}
+
+pub(super) fn no_files() -> Notice {
+    Notice {
+        reason: NoticeReason::NothingFound,
+        title: NO_FILES.into(),
+        detail: String::new(),
+        can_compose_locally: false,
+        next: None,
+    }
+}
+
 #[derive(Clone)]
 pub struct Asked {
     project: ProjectId,
@@ -36,6 +58,9 @@ pub struct Asked {
 
 /// Asks, and opens the place where the answer will stand.
 pub fn ask(world: World, project: ProjectId, question: String) {
+    if unavailable(world) {
+        return;
+    }
     let Some(place) = world.place_of(&project) else {
         return world.trouble("That project isn't here any more.");
     };
@@ -67,6 +92,9 @@ pub fn ask(world: World, project: ProjectId, question: String) {
 
 /// Goes to the answer of somebody who read a project, or to where it will stand.
 pub fn follow(world: World, run: &Run) {
+    if unavailable(world) {
+        return;
+    }
     let place = run.project_id.as_ref();
     let place = place
         .and_then(|project| world.place_of(project))
@@ -99,6 +127,10 @@ pub fn follow(world: World, run: &Run) {
 }
 
 pub fn begin(body: Body, world: World, asked: Asked, arrived: impl FnOnce() + 'static) {
+    if world.sample_day.get_untracked().is_some() {
+        body.state.set(State::Nothing(no_files()));
+        return arrived();
+    }
     let Some(provider) = untrack(|| whom::reads(world, asked.allowed)) else {
         let place = world.place_of(&asked.project);
         let name = place.map(|place| place.name.get_untracked());
@@ -118,12 +150,19 @@ pub fn begin(body: Body, world: World, asked: Asked, arrived: impl FnOnce() + 's
     body.out.set_value(Some(Out::new(world)));
     spawn_local(async move {
         let run = asked.send(world, provider).await;
-        if let Ok(run) = &run {
-            reader::heard(world, run);
-        }
         let waits = body
             .state
             .with_untracked(|it| matches!(it, State::Reading(None)));
+        if world.sample_day.get_untracked().is_some() {
+            if waits {
+                body.state.set(State::Nothing(no_files()));
+            }
+            body.out.set_value(None);
+            return arrived();
+        }
+        if let Ok(run) = &run {
+            reader::heard(world, run);
+        }
         match run {
             Ok(run) if waits => body.state.set(State::Reading(Some(run.run_id))),
             Ok(run) => left(world, &run.run_id),
@@ -152,6 +191,9 @@ impl Asked {
 
     /// Whoever answered before goes on from there. If they can't, somebody new begins.
     async fn send(&self, world: World, provider: ProviderId) -> Result<Run, Refused> {
+        if world.sample_day.get_untracked().is_some() {
+            return Err(NO_FILES.into());
+        }
         let before = self.before.as_ref();
         let before = before.and_then(|id| untrack(|| reader::one(world, id)));
         let same = |run: &Run| match &run.by {
@@ -166,6 +208,10 @@ impl Asked {
             };
             if let Ok(run) = live::post("/api/run/resume", &again, None).await {
                 return Ok(run);
+            }
+            // A refresh during the resume must not start another reader.
+            if world.sample_day.get_untracked().is_some() {
+                return Err(NO_FILES.into());
             }
         }
         let start = RunStart {
@@ -204,6 +250,9 @@ pub fn refusal(title: String) -> Notice {
 
 /// Somebody went back before there was an answer. It's still read for.
 pub fn left(world: World, id: &RunId) {
+    if world.sample_day.get_untracked().is_some() {
+        return;
+    }
     let of = id.clone();
     let state = move || reader::one(world, &of).map(|run| run.state);
     let was = untrack(&state);
@@ -221,7 +270,7 @@ pub fn left(world: World, id: &RunId) {
     // None of that is true for longer than this lasts.
     world.lasting(|| {
         Effect::new(move |over: Option<bool>| {
-            let over = over == Some(true) || state() != was;
+            let over = over == Some(true) || world.sample_day.get().is_some() || state() != was;
             if over && world.said.with_untracked(|now| now.as_ref() == Some(&said)) {
                 world.said.set(None);
             }

@@ -101,6 +101,8 @@ pub struct Pulls {
     asking: StoredValue<bool>,
     /// The version the stream told of last, until a list came after it.
     heard: StoredValue<Option<u64>>,
+    /// A successful retry may retire only its own earlier refusal.
+    refusal: StoredValue<Option<(u64, String)>>,
 }
 
 /// A pull request, and the commit of it whose lines show.
@@ -188,6 +190,7 @@ impl Pulls {
             asked: StoredValue::new(0),
             asking: StoredValue::new(false),
             heard: StoredValue::new(None),
+            refusal: StoredValue::new(None),
         }
     }
 
@@ -336,8 +339,18 @@ impl Work {
             )
         });
         if let Err(reason) = available {
+            pulls.refusal.set_value(Some((number, reason.clone())));
             world.trouble(reason);
             return false;
+        }
+        if let Some((_, reason)) = pulls.refusal.get_value().filter(|(n, _)| *n == number) {
+            pulls.refusal.set_value(None);
+            if world
+                .said
+                .with_untracked(|said| said.as_ref().is_some_and(|s| s.wrong && s.text == reason))
+            {
+                world.said.set(None);
+            }
         }
         // Even when the right row was already selected, the visit can be
         // coming from another project, a question or the team list.
@@ -346,7 +359,16 @@ impl Work {
         self.current.set(None);
         self.reading.open.set(false);
         pulls.open.set(None);
-        self.show_pull(Which::Pull(number));
+        // A scoped visit lands on the exact row. In a narrow window Enter
+        // opens its detail, and Esc goes back to the row first.
+        if untrack(|| self.one_pane()) {
+            if let Some(thing) = self.thing() {
+                world.set_wide(thing, false);
+            }
+            self.pick_pull(Which::Pull(number));
+        } else {
+            self.show_pull(Which::Pull(number));
+        }
         self.go_in();
         true
     }
@@ -357,12 +379,44 @@ impl Work {
         self.pick_pull(which);
         if let Some(thing) = self.thing().filter(|_| !self.has_room_beside()) {
             self.area.world.set_wide(thing, true);
+            if untrack(|| self.one_pane()) {
+                crate::world::focus::to_field(self.area.world, thing, "pull-back".into());
+            }
+        }
+    }
+
+    pub fn review_width(&self) -> f64 {
+        self.area
+            .world
+            .room
+            .with(|room| (room.sky.w - 2.0 * room.margin().w).floor().max(1.0))
+    }
+
+    /// The work container has a one-pixel border on each side.
+    fn one_pane(&self) -> bool {
+        self.area.world.sample_day.get().is_some() && self.review_width() - 2.0 < BESIDE
+    }
+
+    pub fn review_alone(&self) -> bool {
+        self.one_pane()
+            && self
+                .thing()
+                .is_some_and(|thing| self.area.world.is_wide(thing))
+    }
+
+    pub fn back_to_pulls(&self) {
+        let world = self.area.world;
+        if let Some(thing) = self.thing() {
+            world.set_wide(thing, false);
+            if let Some(which) = self.pulls.which.get_untracked() {
+                crate::world::focus::to_field(world, thing, places::field(&which));
+            }
         }
     }
 
     pub fn has_room_beside(&self) -> bool {
         let is_wide = |thing: Thing| thing.slot.with_untracked(|slot| slot.rect.w >= BESIDE);
-        self.thing().is_some_and(is_wide)
+        !untrack(|| self.one_pane()) && self.thing().is_some_and(is_wide)
     }
 
     /// Another row. Nothing else changes, so `Esc` doesn't lead back through all of them.

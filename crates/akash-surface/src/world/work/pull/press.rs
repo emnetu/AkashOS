@@ -101,7 +101,7 @@ impl Work {
         if key.repeat() || !key.is_trusted() {
             return;
         }
-        if !is_closer && !self.has_room_beside() {
+        if !is_closer && !self.has_room_beside() && !untrack(|| self.review_alone()) {
             return self.show_pull(Which::Pull(number));
         }
         let offers = untrack(|| pulls.offers());
