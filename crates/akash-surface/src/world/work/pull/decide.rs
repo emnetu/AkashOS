@@ -13,6 +13,7 @@ use super::{
 use crate::world::work::{service, state::Work};
 
 pub const PLAN: &str = "/api/live/pulls/plan";
+const NOT_YET: &str = "AkashOS can't do this yet.";
 
 /// A press that nobody has confirmed, or that was refused.
 #[derive(Clone, PartialEq)]
@@ -100,6 +101,9 @@ impl Pulls {
 
     /// Why nobody can decide anything at GitHub now: whoever does knows how it stands.
     fn stops(&self) -> Option<&'static str> {
+        if self.is_down.get() {
+            return Some("Once AkashOS answers again.");
+        }
         let is_old = |now: &PullRequests| now.trouble.is_some();
         if self.now.with(|now| now.as_ref().is_some_and(is_old)) {
             return Some("Once GitHub answers again.");
@@ -167,6 +171,15 @@ impl Pulls {
             self.tried.update(|all| all.retain(|one| !is_refused(one)));
         }
     }
+
+    /// What nobody could say is asked again. What AkashOS can't do yet stays as it is.
+    pub fn forget_failures(&self) {
+        let is_failed = |plan: &Plan| plan.says.as_ref().is_err_and(|why| why != NOT_YET);
+        if self.plans.with_untracked(|all| all.iter().any(is_failed)) {
+            self.plans
+                .update(|all| all.retain(|plan| !is_failed(plan)));
+        }
+    }
 }
 
 impl Work {
@@ -174,19 +187,18 @@ impl Work {
     /// and again when something about it has changed.
     pub fn plan_ahead(&self) {
         let (work, pulls) = (*self, self.pulls);
-        let is_here = Memo::new(move |_| {
-            let at = work.area.world.at.get();
-            at.place == Some(work.place.key)
-        });
-        Effect::new(move |_| {
-            let next = is_here.get().then(|| pulls.unplanned()).flatten();
-            let Some(((pull, does, action), project_id)) = next.zip(work.project()) else {
-                return;
-            };
-            if !pulls.is_planning.get_value() {
+        Effect::new(move |was_down: Option<bool>| {
+            let is_down = pulls.is_down.get();
+            if was_down == Some(true) && !is_down {
+                pulls.forget_failures();
+            }
+            let is_free = pulls.is_here.get() && !pulls.is_planning.get_value();
+            let next = pulls.unplanned().filter(|_| is_free);
+            if let Some(((pull, does, action), project_id)) = next.zip(work.project()) {
                 pulls.is_planning.set_value(true);
                 spawn_local(work.read_plan(project_id, pull, does, action));
             }
+            is_down
         });
     }
 
@@ -200,7 +212,7 @@ impl Work {
         let answer = service::ask::<PullPlan>(PLAN, &question, None).await;
         let is_old = matches!(&answer, Err(refused) if refused.status == Some(409));
         let says = answer.map_err(|refused| match refused.status {
-            Some(404) => "AkashOS can't do this yet.".to_owned(),
+            Some(404) => NOT_YET.to_owned(),
             _ => refused.message,
         });
         self.pulls.is_planning.set_value(false);

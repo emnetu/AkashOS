@@ -82,6 +82,8 @@ pub struct Pulls {
     pub picked: RwSignal<Option<Which>>,
     /// Somebody is in this project.
     is_here: Memo<bool>,
+    /// The service doesn't answer.
+    is_down: Memo<bool>,
     /// What was decided here, until GitHub's list says the same.
     pub did: RwSignal<Vec<Did>>,
     plans: RwSignal<Vec<Plan>>,
@@ -174,6 +176,7 @@ impl Pulls {
             waiting,
             picked,
             is_here,
+            is_down: Memo::new(move |_| world.stream.is_down()),
             did: RwSignal::new(Vec::new()),
             plans: RwSignal::new(Vec::new()),
             tried: RwSignal::new(Vec::new()),
@@ -348,6 +351,7 @@ impl Work {
     /// Another row. Nothing else changes, so `Esc` doesn't lead back through all of them.
     pub fn pick_pull(&self, which: Which) {
         self.pulls.forget_refusals();
+        self.pulls.forget_failures();
         self.pulls.picked.set(Some(which));
         self.read_ahead();
     }
