@@ -111,11 +111,11 @@ pictures! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::day::told::told;
+    use crate::day::{clock::Clock, told::told};
 
     #[test]
     fn every_version_has_a_picture_and_leads_to_the_one_before() {
-        let versions = versions(&told());
+        let versions = versions(&told(&Clock::unmoved("15:20")));
         assert_eq!(versions.len(), 16);
         for version in &versions {
             let bytes = bytes(&version.id).unwrap();

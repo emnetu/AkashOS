@@ -2,10 +2,11 @@
 
 use akash_proto::{
     Made, MessageState, NamedRun, RUN_LEVELS, RUN_OTHERS, Run, RunDetail, RunId, RunMessage,
-    RunUpdates, in_short,
+    RunUpdates,
 };
 
 use super::{Actor, Scene};
+use crate::news;
 
 /// Of what an agent has read, only the last ones are shown.
 const HEARD: usize = 10;
@@ -66,18 +67,8 @@ impl Scene {
 
     /// The way down to an agent, from the one the person started.
     pub fn way(&self, who: &RunId) -> Vec<NamedRun> {
-        let mut way = Vec::new();
-        let mut next = self.actor(who);
-        while let Some(agent) = next {
-            way.push(NamedRun {
-                run_id: agent.run.run_id.clone(),
-                name: agent.run.name.clone(),
-                task: in_short(&agent.run.task),
-            });
-            next = agent.run.under.as_ref().and_then(|above| self.actor(above));
-        }
-        way.reverse();
-        way
+        let find = |id: &RunId| self.actor(id).map(|agent| &agent.run);
+        find(who).map_or_else(Vec::new, |run| news::way(run, find))
     }
 
     /// This one and everyone below it.

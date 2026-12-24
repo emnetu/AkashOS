@@ -26,6 +26,7 @@ mod lab;
 mod later;
 mod may;
 mod names;
+mod news;
 mod office;
 mod outlook;
 mod practice;
@@ -39,6 +40,7 @@ mod store;
 mod tools;
 mod unseen;
 mod walk;
+mod wall;
 
 use akash_kernel::Kernel;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};

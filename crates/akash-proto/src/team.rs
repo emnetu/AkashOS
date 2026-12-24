@@ -276,7 +276,8 @@ pub struct ProjectNews {
     /// `None` when the project isn't granted any more.
     pub project_id: Option<ProjectId>,
     pub project: String,
-    /// "1 agent asks you something, 1 is stuck, 4 are at work, 2 are done."
+    /// How it stands now, as in [`Standing::line`](crate::Standing::line): "8 agents: 1 asks you
+    /// something, 1 is stuck, 4 are working, 2 are done."
     pub line: String,
     /// What holds up others first, then what else needs the person, then the latest first. Each
     /// agent is there once, as it stands now: one that asked, got its answer and finished has
@@ -293,7 +294,7 @@ pub struct RunEvent {
     pub at_ms: i64,
     /// The way down to the agent it is about, which is the last one.
     pub who: Vec<NamedRun>,
-    /// One sentence that can stand alone.
+    /// One or two sentences that can stand alone.
     pub text: String,
     /// The [`Need`](crate::Need) that belongs to it, by its id. `None` when there is nothing
     /// to decide.

@@ -5,7 +5,7 @@ use akash_proto::{
     RunQuestion, RunState, RunStepKind, Standing, in_short,
 };
 
-use crate::Runs;
+use crate::{Runs, news::way};
 
 const ANSWER: usize = 160;
 
@@ -148,12 +148,13 @@ pub(crate) fn named(by: &RunAgent, name: &str) -> String {
 /// "“Open later on Saturdays”: Kite", for a sentence about one of them. Whoever works for
 /// others says for whom: "Finch, for Kite,".
 fn with_its_task(run: &Run, runs: &[Run]) -> String {
-    let mut above = Vec::new();
-    let mut next = run.under.as_ref();
-    while let Some(run) = next.and_then(|id| runs.iter().find(|run| run.run_id == *id)) {
-        above.push(run.name.as_str());
-        next = run.under.as_ref();
-    }
+    let way = way(run, |id| runs.iter().find(|run| run.run_id == *id));
+    let above: Vec<&str> = way
+        .iter()
+        .rev()
+        .skip(1)
+        .map(|it| it.name.as_str())
+        .collect();
     let (task, name) = (in_short(&run.task), name(run));
     match above.is_empty() {
         true => format!("“{task}”: {name}"),
