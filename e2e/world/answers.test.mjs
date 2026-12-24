@@ -60,14 +60,22 @@ async function pin(page) {
   assert.ok((await saved).ok());
 }
 
-async function ask(page, words) {
+async function ask(page, words, empty) {
   const answers = page.locator(`${answer} [data-testid=view]`);
   const before = await answers.count();
   await page.keyboard.press("Control+k");
   await page.keyboard.type(words);
   await page.keyboard.press("Enter");
-  await answers.nth(before).waitFor();
+  const opened = answers.nth(before);
+  const line = page.getByTestId("said").locator("span").first();
+  await (empty ? opened.or(line).first() : opened).waitFor();
   await still(page);
+  if (empty && await line.isVisible()) {
+    assert.equal(await answers.count(), before);
+    const text = await line.innerText();
+    assert.match(text, empty, words);
+    return text;
+  }
 }
 
 /// How large text is drawn from where someone stands. From far away there are only names, and
@@ -350,7 +358,11 @@ test("What is kept is still there after a reload, until it isn't kept any more",
 test("A question about the work is never answered from the mail", async () => {
   const page = await desk();
   for (const words of ["What did the agents do last night?", "Where did I stop yesterday?"]) {
-    await ask(page, words);
+    const line = await ask(page, words, words.includes("agents") ? /agent/i : /project|edit|commit/i);
+    if (line) {
+      assert.doesNotMatch(line, /@|mail/i, words);
+      continue;
+    }
     const last = page.locator(answer).last();
     assert.doesNotMatch(await last.innerText(), /@|mail/i, words);
     assert.equal(await last.getByTestId("view").getAttribute("data-provenance"), "local", words);
@@ -551,18 +563,3 @@ for (const width of [480, 1280, 1440]) {
     await page.context().close();
   });
 }
-
-test("A question without an answer says so and suggests others", async () => {
-  const page = await desk();
-  await page.keyboard.press("Control+k");
-  await page.keyboard.type("zebra?");
-  await page.keyboard.press("Enter");
-  await page.locator('[data-testid="notice"]').waitFor();
-  await still(page);
-  assert.ok((await page.locator('[data-testid="notice"]').innerText()).length > 20);
-  await page.keyboard.press("Escape");
-  await still(page);
-  assert.equal(await page.locator('[data-testid="notice"]').count(), 0);
-  fine(page);
-  await page.context().close();
-});

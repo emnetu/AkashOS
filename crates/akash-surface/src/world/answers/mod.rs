@@ -13,6 +13,7 @@
 //! | `rows` | anything as a table, for what has no piece of its own |
 //! | `parts` | what the pieces are drawn with |
 //! | `waiting` | before there is an answer, and when there is none |
+//! | `miss` | the line above the field when there is nothing to open |
 //! | `recalled` | what a memory answers |
 //! | `project`, `whom` | a question that somebody reads a project for, and who that is |
 //! | `reading`, `attend` | how far they are, and whether somebody waits for it here |
@@ -26,6 +27,7 @@ mod events;
 mod frame;
 mod kept;
 mod mail;
+mod miss;
 mod note;
 mod numbers;
 mod parts;

@@ -247,6 +247,130 @@ test("What opens late leaves the caret where somebody writes", async () => {
   clean(page);
 });
 
+/// The line above the field, and where everything stands in the world.
+const line = page => page.getByTestId("said");
+const stands = page => page.getByTestId("thing").evaluateAll(all => all.map(one => {
+  const { x, y, width, height } = one.getBoundingClientRect();
+  return [x, y, width, height].map(Math.round).join(" ");
+}));
+
+test("Nothing found is one line above the field, and the world stays as it was", async () => {
+  const page = await overview({ width: 1920, height: 1080 });
+  await ask(page, words);
+  const before = await stands(page);
+  for (const [key, left] of [["Escape", words], ["t", "t"]]) {
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("zebra crossing");
+    await page.keyboard.press("Enter");
+    await line(page).getByText(/^Nothing/).waitFor();
+    await still(page);
+    assert.equal(await field(page).inputValue(), "zebra crossing");
+    assert.deepEqual(await stands(page), before);
+    assert.deepEqual(await said(page), [words]);
+
+    await page.keyboard.press(key);
+    assert.equal(await line(page).textContent(), "");
+    assert.equal(await field(page).inputValue(), left);
+    assert.deepEqual(await stands(page), before);
+  }
+  clean(page);
+});
+
+test("What went wrong is said there too, and can be asked again", async () => {
+  const page = await overview();
+  const before = await stands(page);
+  await page.route("**/api/ask", route => route.abort(), { times: 1 });
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(words);
+  await page.keyboard.press("Enter");
+  const again = line(page).getByRole("button", { name: "Ask again" });
+  await again.waitFor();
+  assert.deepEqual(await stands(page), before);
+  assert.equal(await field(page).inputValue(), words);
+  page.wrong.length = 0;
+  await again.click();
+  await page.locator(".w-answer-view").waitFor();
+  await still(page);
+  assert.equal(await line(page).textContent(), "");
+  assert.equal(await field(page).inputValue(), words);
+  assert.deepEqual(await said(page), [null]);
+  clean(page);
+});
+
+/// A suggestion from the service is available only when somebody presses it.
+async function suggest(page, deed) {
+  const before = await stands(page);
+  const requests = [];
+  await page.route("**/api/ask", route => {
+    requests.push(route.request().postDataJSON().ask.request);
+    if (requests.length !== 1) return route.continue();
+    const notice = {
+      reason: "nothing_found", title: "Nothing found in your mail, notes or plans",
+      detail: "Try another subject.", can_compose_locally: false,
+      next: { label: "Look elsewhere", effect: "", way_back: true, deed },
+    };
+    const timing = { gather_ms: 1, compose_ms: 0, check_ms: 0, total_ms: 1 };
+    const events = [{ type: "notice", notice }, { type: "done", timing }];
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: events.map(event => JSON.stringify(event) + "\n").join(""),
+    });
+  });
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("zebra crossing");
+  await page.keyboard.press("Enter");
+  await line(page).getByText("Nothing found in your mail, notes or plans.", { exact: true }).waitFor();
+  await page.keyboard.press("Enter");
+  await still(page);
+  assert.deepEqual(requests, ["zebra crossing"]);
+  assert.equal(await field(page).inputValue(), "zebra crossing");
+  assert.equal(await line(page).locator("button:focus").count(), 0);
+  assert.deepEqual(await stands(page), before);
+  return requests;
+}
+
+test("Only pressing a different question asks it", async () => {
+  const page = await overview();
+  // Pressing the suggestion may give focus back to an earlier answer first.
+  await ask(page, "tasks");
+  const requests = await suggest(page, { do: "ask", request: words });
+  await line(page).getByRole("button", { name: "Look elsewhere" }).click();
+  await page.locator(".w-answer-view").nth(1).waitFor();
+  await still(page);
+  assert.deepEqual(requests, ["zebra crossing", words]);
+  assert.equal(await field(page).inputValue(), words);
+  assert.equal(await line(page).textContent(), "");
+  clean(page);
+});
+
+test("A search offered after a miss names the open project and waits for a press", async () => {
+  const page = await overview();
+  const requests = await suggest(page, { do: "find", words: "zebra crossing" });
+  await line(page).getByRole("button", { name: `Look in ${project} too` }).click();
+  assert.equal(await field(page).inputValue(), "find zebra crossing");
+  assert.deepEqual(requests, ["zebra crossing"]);
+  assert.equal(await line(page).textContent(), "");
+  clean(page);
+});
+
+test("A miss that arrives after the first new letter leaves the draft and caret alone", async () => {
+  const page = await overview();
+  await page.route("**/api/ask", async route => {
+    await page.keyboard.type("n");
+    await route.continue();
+  });
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("zebra crossing");
+  await page.keyboard.press("Enter");
+  await page.locator("[data-reason=nothing_found]").waitFor();
+  await still(page);
+  await page.keyboard.type("ext");
+  assert.equal(await field(page).inputValue(), "next");
+  assert.equal(await line(page).textContent(), "");
+  assert.deepEqual(await said(page), ["zebra crossing"]);
+  clean(page);
+});
+
 test("Without movement the words are there at once", async () => {
   const page = await overview({ calm: true });
   staysOnce(await ask(page, words));
