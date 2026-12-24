@@ -29,12 +29,12 @@ pub(super) fn status(run: &Run) -> &'static str {
         RunState::Working => "Working",
         RunState::NeedsYou => "Needs you",
         RunState::Applied if run.last.kind == RunStepKind::Undone => "Partly undone",
-        RunState::Applied => "Applied",
+        RunState::Applied => "Put in",
         _ if run.last.kind == RunStepKind::Undone => "Undone",
         RunState::Ready if run.changed == 0 => "No changes",
         RunState::Ready | RunState::Reported => "Finished",
         RunState::Stopped if run.cut_off => "Interrupted",
-        RunState::Stopped if closed(run) => "Nothing applied. Copy kept.",
+        RunState::Stopped if closed(run) => "You put nothing in. Copy kept.",
         RunState::Stopped => "Stopped",
         RunState::Failed => "Failed",
     }
@@ -697,7 +697,7 @@ mod tests {
         run.cut_off = false;
         run.report = None;
         run.refused = true;
-        assert_eq!(status(&run), "Nothing applied. Copy kept.");
+        assert_eq!(status(&run), "You put nothing in. Copy kept.");
         assert!(closed(&run));
         assert!(settled(&run));
     }

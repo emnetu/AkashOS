@@ -546,7 +546,6 @@ fn decisions(
                     on:click=move |_| more.reveal(at)>{more::notice(s.unshown)}</button>
             }))}
             <button class=move || if selection.with(|s| s.request.blocks.is_empty()) { "secondary" } else { "primary" }
-                aria-label=move || if take.get() == Take::Asked { label.get() } else { format!("Apply: {}", label.get()) }
                 disabled=move || desk.pending() || take.get() == Take::Nothing
                     || !selection.with(|s| s.ready(replace.get()))
                 on:click=move |e| if e.is_trusted() && e.detail() < 2 && take.get_untracked() != Take::Nothing {
@@ -605,7 +604,7 @@ fn decisions(
         <button class=move || if selection.with(|s| s.request.blocks.is_empty()) { "primary" } else { "secondary" }
             disabled=move || desk.pending()
             on:click=move |e| if e.is_trusted() && e.detail() < 2 { decide.run(Take::Nothing); }>
-            "Close without applying"
+            "Put nothing in"
         </button>
         {(!accept && !read.review.blocks.is_empty()).then(|| desk.again())}
     }
