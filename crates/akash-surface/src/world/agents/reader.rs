@@ -25,6 +25,20 @@ pub fn one(world: World, id: &RunId) -> Option<Run> {
         .with(|runs| runs.iter().find(|run| run.run_id == *id).cloned())
 }
 
+/// The question beside this agent already has its actions, including Stop.
+pub fn answering(world: World, id: &RunId) -> bool {
+    Crew::of(world).current.with(|current| {
+        current
+            .as_ref()
+            .is_some_and(|group| group.members().any(|asked| asked.run == *id))
+    }) && world
+        .at
+        .get()
+        .thing
+        .and_then(|key| world.thing(key))
+        .is_some_and(|thing| thing.id.with_value(|id| id == super::ATTENTION))
+}
+
 /// Takes in what the service has just said about it. The shared stream may be slower.
 pub fn heard(world: World, run: &Run) {
     let crew = Crew::of(world);

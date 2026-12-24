@@ -214,7 +214,7 @@ pub(super) fn show(
         <div class="w-agents-roll w-agents-stack" node_ref=sentences
             tabindex=if count == 0 { 0 } else { -1 } data-first=count == 0
             role="region" aria-label="The sentences" on:keydown=key>
-            <p>"At " {crew.clock().stamp(run.started_ms)} " you said: " <bdi>{run.task.clone()}</bdi></p>
+            {crew.task(run)}
             {answered(crew, run)}
             <p>{run.because.clone()}</p>
             {since} {later}

@@ -10,6 +10,26 @@
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 }
 
+.w-agents-question {
+  grid-template-columns: min(34%, 25em) minmax(0, 1fr);
+}
+
+.w-agents-question:has(> .w-agents-lines) {
+  grid-template-columns: min(25%, 22em) min(40%, 36em) minmax(0, 1fr);
+}
+
+.w-agents-asking {
+  border-inline-end: var(--hairline) solid var(--w-line);
+}
+
+.w .w-agents-question .w-agents-sentence:first-child {
+  margin-top: 0;
+}
+
+.w-agents-question .w-agents-lines ol code {
+  overflow-wrap: normal;
+}
+
 .w-agents-project-line > span {
   min-width: 0;
   overflow: hidden;
@@ -55,8 +75,8 @@
   white-space: nowrap;
 }
 
-/* A finished run has a line in the frame and a way back to its work. */
-.w-thing[data-near] .w-full:has(.w-agents-finished) {
+/* The frame keeps the slot. A short account takes only as much of it as it needs. */
+.w-thing[data-near][data-id^="agents/run/"] .w-full {
   height: auto;
   max-height: var(--h);
 }

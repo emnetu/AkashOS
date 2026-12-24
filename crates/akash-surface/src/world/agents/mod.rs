@@ -139,6 +139,18 @@ impl Crew {
         }
     }
 
+    fn task(self, run: &Run) -> impl IntoView + use<> {
+        let when = self.clock().stamp(run.started_ms);
+        let who = match &run.under {
+            None => "you".to_owned(),
+            Some(id) => self
+                .find(id)
+                .map(|parent| self.name(&parent))
+                .unwrap_or_else(|| "the agent above".to_owned()),
+        };
+        view! { <p>"At " {when} " " {who} " said: " <bdi>{task_words(run, &run.task)}</bdi></p> }
+    }
+
     fn in_place(self, run: &Run, place: Place) -> bool {
         if self.world.sample {
             run.project == place.name.get_untracked()
@@ -251,7 +263,6 @@ impl Crew {
             self.world.trouble("That agent isn’t here any more.");
             return;
         };
-        let changed = self.current.with_untracked(|q| q.as_ref() != Some(&group));
         let name = if group.count() == 1 {
             self.label(&run)
         } else {
@@ -271,19 +282,33 @@ impl Crew {
             format!("{}{practice} agents{sample}", group.count())
         };
         self.current.set(Some(group));
-        let new = New {
-            id: ATTENTION.into(),
-            title: name.clone(),
-            line: run.project.clone(),
-            body: areas::Body::Agents(Body::Question),
-        };
-        let thing = self.open(self.project(&run), new);
-        if changed {
-            thing.title.set(name);
-            thing.line.set(run.project.clone());
-            thing.last.set_value(None);
-            self.refocus(thing);
-        }
+        let world = self.world;
+        let place = self.project(&run).or_else(|| world.desk());
+        // In the same project, cycling questions is one interruption, with one saved selection.
+        let sheet = world
+            .at
+            .get_untracked()
+            .thing
+            .and_then(|key| world.thing(key))
+            .filter(|thing| {
+                thing.place == place.map(|p| p.key) && thing.id.with_value(|id| id == ATTENTION)
+            });
+        let thing = sheet.unwrap_or_else(|| {
+            self.open(
+                place,
+                New {
+                    id: ATTENTION.into(),
+                    title: name.clone(),
+                    line: run.project.clone(),
+                    body: areas::Body::Agents(Body::Question {
+                        width: world.widest().clamp(1100.0, 1440.0),
+                    }),
+                },
+            )
+        });
+        thing.title.set(name);
+        thing.line.set(run.project.clone());
+        thing.last.set_value(None);
         if let Some(sample) = self.sample {
             sample.opened(self, &run);
         }
@@ -426,9 +451,17 @@ impl Crew {
     }
 }
 
+fn task_words(run: &Run, task: &str) -> String {
+    if run.under.is_some() {
+        format!("“{task}”")
+    } else {
+        task.to_owned()
+    }
+}
+
 #[derive(Clone)]
 pub enum Body {
-    Question,
+    Question { width: f64 },
     All,
     Following(RunId),
     Review { id: RunId, width: f64 },
@@ -438,7 +471,7 @@ pub enum Body {
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
-            Self::Question => Size { w: 928.0, h: 632.0 },
+            Self::Question { width } => Size { w: width, h: 560.0 },
             Self::Review { width, .. } => Size { w: width, h: 0.0 },
             Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
@@ -449,7 +482,7 @@ impl Body {
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
         let crew = Crew::of(world);
         match self {
-            Self::Question => view! { <Question crew thing /> }.into_any(),
+            Self::Question { .. } => view! { <Question crew thing /> }.into_any(),
             Self::All => view! { <follow::All crew thing /> }.into_any(),
             Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
             Self::Review { id, .. } => view! { <review::Review crew thing id /> }.into_any(),
@@ -613,7 +646,7 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
     });
 }
 
-pub fn open_need(world: World, need: &Need) -> Option<Key> {
+pub fn open_need(world: World, need: &Need, previous: Option<Thing>) -> Option<Key> {
     let NeedFrom::Run { run } = &need.from else {
         return None;
     };
@@ -623,15 +656,21 @@ pub fn open_need(world: World, need: &Need) -> Option<Key> {
         .offers
         .iter()
         .any(|offer| matches!(&offer.deed, Deed::ReviewRun { run: id } if *id == run.run_id));
+    if !review && need.id != question_id(&run.run_id, run.question.as_ref()?) {
+        return None;
+    }
+    if let Some(thing) = previous
+        && (review || !thing.id.with_value(|id| id == ATTENTION))
+    {
+        world.close(thing);
+    }
     if world.trail.is(focus::Why::Needs) {
         world.trail.back_to(world, focus::Why::Needs);
     }
     if review {
         review::open(crew, &run.run_id);
-    } else if need.id == question_id(&run.run_id, run.question.as_ref()?) {
-        crew.show(Asked::of(&run)?);
     } else {
-        return None;
+        crew.show(Asked::of(&run)?);
     }
     world.at.get_untracked().thing
 }
@@ -665,7 +704,7 @@ pub fn press(world: World, key: &Pressed) -> bool {
         Some(areas::Body::Answer(body)) => body
             .reads()
             .is_some_and(|id| event.repeat() || crew.toggle(id)),
-        Some(areas::Body::Agents(Body::Question)) => {
+        Some(areas::Body::Agents(Body::Question { .. })) => {
             if !event.repeat() {
                 crew.toggle_question();
             }

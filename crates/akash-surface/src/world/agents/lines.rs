@@ -67,16 +67,20 @@ pub(super) fn show(
     q: RunQuestion,
     who: &str,
     pick: Signal<Option<u32>>,
-    people: AnyView,
-) -> AnyView {
+) -> Option<impl IntoView + use<>> {
     let open = q.state == QuestionState::Open;
     let place = match q.state {
         QuestionState::Answered {
             used: Some(place), ..
-        } => Some(place),
+        }
+        | QuestionState::Found { place, .. } => Some(place),
         _ => q.place,
     };
-    let no_line = place.is_none();
+    let writes = open && q.choices.iter().any(|c| !c.writes.is_empty());
+    if place.is_none() && !writes && (!open || q.found.is_empty()) {
+        return None;
+    }
+    let hint = writes && place.is_none();
     let preview = move || {
         let choice = q.choices.get(pick.get()? as usize)?;
         if choice.writes.is_empty() {
@@ -104,14 +108,13 @@ pub(super) fn show(
         )
     };
     let head = format!("What {who} found");
-    view! {
+    Some(view! {
         <div class="w-agents-roll w-agents-lines" tabindex="0" role="region" aria-label="The lines">
             {place.map(source)}
-            {no_line.then(|| view! {
-                <p class="w-agents-quiet">"The agent didn’t point to a line."</p>
+            {move || (hint && pick.get().is_none()).then(|| view! {
+                <p class="w-agents-quiet">"Choose an answer to see what it would change."</p>
             })}
-            {open.then_some(preview)}
-            {people}
+            {writes.then_some(preview)}
             {(open && !q.found.is_empty()).then(|| view! {
                 <div class="w-agents-block">
                     <strong>{head}</strong>
@@ -119,6 +122,5 @@ pub(super) fn show(
                 </div>
             })}
         </div>
-    }
-    .into_any()
+    })
 }

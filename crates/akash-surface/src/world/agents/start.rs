@@ -477,7 +477,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
                         </label>
                     </Show>
                 </Show>
-                <p>"It can read the copy, not run commands. You choose what goes in."</p>
+                <p>"No commands; you decide what goes in."</p>
                 {details}
             </div>
             <footer class="w-agents-actions">

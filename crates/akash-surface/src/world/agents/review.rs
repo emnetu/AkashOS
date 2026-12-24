@@ -33,14 +33,17 @@ const RECEIPT: f64 = 534.0;
 
 pub(super) fn available(run: &Run) -> bool {
     match run.state {
-        RunState::Ready | RunState::Applied => true,
+        RunState::Ready | RunState::Reported | RunState::Applied => true,
         RunState::Stopped | RunState::Failed => run.changed > 0,
         _ => false,
     }
 }
 
 pub(super) fn waiting(run: &Run) -> bool {
-    run.state == RunState::Ready && run.changed > 0 && run.last.kind != RunStepKind::Undone
+    run.under.is_none()
+        && run.state == RunState::Ready
+        && run.changed > 0
+        && run.last.kind != RunStepKind::Undone
 }
 
 pub(super) fn action(run: &Run) -> Option<&'static str> {
@@ -69,7 +72,11 @@ pub(super) fn open(crew: Crew, id: &RunId) {
         crew.project(&run),
         New {
             id: format!("agents/review/{}", id.0),
-            title: format!("{} · {}", in_short(&run.task), crew.label(&run)),
+            title: format!(
+                "{} · {}",
+                super::task_words(&run, &in_short(&run.task)),
+                crew.label(&run)
+            ),
             line: format!("{} · Result", run.project),
             body: areas::Body::Agents(Body::Review {
                 id: id.clone(),
@@ -208,8 +215,10 @@ impl Desk {
 
     fn can_undo(self) -> bool {
         self.crew.runs.with(|runs| {
-            self.id
-                .with_value(|id| runs.iter().any(|run| run.run_id == *id && run.can_undo))
+            self.id.with_value(|id| {
+                runs.iter()
+                    .any(|run| run.run_id == *id && run.under.is_none() && run.can_undo)
+            })
         })
     }
 
@@ -378,7 +387,8 @@ fn ready(desk: Desk, run: &Run, read: Arc<Reading>) -> AnyView {
     let choose = matches!(
         run.state,
         RunState::Ready | RunState::Stopped | RunState::Failed
-    ) && desk.crew.sample.is_none();
+    ) && run.under.is_none()
+        && desk.crew.sample.is_none();
     let reason = read.review.why_not.clone();
     let writing = NodeRef::new();
     let more = More::new(read.clone());

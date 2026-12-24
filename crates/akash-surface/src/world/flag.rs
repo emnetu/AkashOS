@@ -9,6 +9,7 @@ use akash_proto::{Deed, Need, NeedFrom, Pace};
 use leptos::prelude::*;
 
 use super::{
+    agents::reader,
     areas,
     deeds::Offers,
     focus::{self, Why},
@@ -111,18 +112,19 @@ pub fn next(world: World, backwards: bool) {
 /// Goes to a need, with the first answer ready to be pressed.
 pub fn show(world: World, place: Place, need: &Need) {
     // A trip through different kinds of need still has just one way back.
-    if let Some((id, Why::Opened(key))) = world.flag.current(world)
-        && id != need.id
-        && let Some(thing) = world.thing(key)
-    {
-        world.close(thing);
-    }
-    if let Some(key) = areas::open_need(world, need) {
+    let previous = match world.flag.current(world) {
+        Some((id, Why::Opened(key))) if id != need.id => world.thing(key),
+        _ => None,
+    };
+    if let Some(key) = areas::open_need(world, need, previous) {
         world
             .flag
             .at
             .set_value(Some((need.id.clone(), Why::Opened(key))));
         return;
+    }
+    if let Some(thing) = previous {
+        world.close(thing);
     }
     if matches!(need.from, NeedFrom::Run { .. }) {
         world.trouble("That agent’s question or result isn’t here any more.");
@@ -269,6 +271,11 @@ pub fn Standing(place: Place) -> impl IntoView {
             <span class="w-since">{since}</span> " "
             {move || {
                 let need = first_run.get()?;
+                if let NeedFrom::Run { run } = &need.from
+                    && reader::answering(world, run)
+                {
+                    return None;
+                }
                 let label = run_action(&need)?;
                 Some(view! {
                     <button class="link" title=need.asks.clone()
