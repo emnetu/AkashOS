@@ -71,7 +71,7 @@ impl Actor {
             } => self.messages.push(RunMessage {
                 message_id: MessageId(id.clone()),
                 from: from.clone(),
-                at_ms: clock.real(*sent),
+                at_ms: sent.map_or(at_ms, |sent| clock.real(sent)),
                 text: text.clone(),
                 state: MessageState::Queued,
             }),

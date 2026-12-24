@@ -28,7 +28,8 @@ pub enum What {
         id: String,
         /// `None` for the person.
         from: Option<RunId>,
-        sent: Time,
+        /// `None` when that is now.
+        sent: Option<Time>,
         text: String,
         /// How long until it listens. `None` for the files, which say themselves when it reads.
         wakes: Option<i64>,
@@ -181,7 +182,7 @@ impl Plan<'_> {
             let hears = What::Hears {
                 id: id(),
                 from: word.from.clone(),
-                sent,
+                sent: Some(sent),
                 text: word.text.clone(),
                 wakes: None,
             };

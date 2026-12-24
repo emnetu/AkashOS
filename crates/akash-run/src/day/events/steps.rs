@@ -1,6 +1,6 @@
 //! The steps of an agent, as a run shows them.
 
-use akash_proto::{RunChange, RunChangeKind, RunStepKind};
+use akash_proto::{RunChange, RunChangeKind, RunId, RunStepKind};
 
 use super::{Agent, Step, Story, Word};
 use crate::day::{
@@ -20,33 +20,21 @@ pub fn of(story: &Story, agent: &Agent, words: &[Word]) -> Vec<(Time, Step)> {
         .map(|step| (step.at, one(story, agent, words, step)))
         .collect();
 
-    let reads = |at| {
+    let read = |at| {
         let mut steps = steps.iter();
         steps.any(|(then, step)| *then == at && step.kind == RunStepKind::Told)
     };
     let heard: Vec<_> = words
         .iter()
         .filter(|word| word.who == agent.id)
-        .filter_map(|word| Some((word.read.filter(|at| !reads(*at))?, word)))
+        .filter_map(|word| Some((word.read.filter(|at| !read(*at))?, word)))
         .collect();
     for (at, word) in heard {
-        let whose = match &word.from {
-            Some(from) => format!("{}'s message", name(story, &from.0)),
-            None if word.to_many => "your message to everyone".into(),
-            None => "your message".into(),
-        };
-        let mut step = Step::new(RunStepKind::Told, format!("Read {whose}"));
-        step.run = word.from.clone();
-        steps.push((at, step));
+        steps.push((at, reads(story, word.from.as_ref(), word.to_many)));
     }
 
     for letter in story.letters(agent) {
-        let to = story.agent(&letter.to);
-        let name = to.map_or("you", |agent| agent.name.as_str());
-        let mut step = Step::new(RunStepKind::Said, format!("Wrote to {name}"));
-        step.said = Some(letter.text.clone());
-        step.run = to.map(|agent| agent.id.clone());
-        steps.push((letter.at, step));
+        steps.push((letter.at, wrote(story, &letter.to, &letter.text)));
     }
 
     if let Some(stuck) = &agent.stuck {
@@ -57,6 +45,30 @@ pub fn of(story: &Story, agent: &Agent, words: &[Word]) -> Vec<(Time, Step)> {
         }
     }
     steps
+}
+
+/// It reads one message. `from` is `None` for the person.
+pub fn reads(story: &Story, from: Option<&RunId>, to_many: bool) -> Step {
+    let whose = match from {
+        Some(from) => format!("{}'s message", name(story, &from.0)),
+        None if to_many => "your message to everyone".into(),
+        None => "your message".into(),
+    };
+    Step {
+        run: from.cloned(),
+        ..Step::new(RunStepKind::Told, format!("Read {whose}"))
+    }
+}
+
+/// It writes to another agent or to the person.
+pub fn wrote(story: &Story, to: &str, text: &str) -> Step {
+    let to = story.agent(to);
+    let name = to.map_or("you", |agent| agent.name.as_str());
+    Step {
+        said: Some(text.into()),
+        run: to.map(|agent| agent.id.clone()),
+        ..Step::new(RunStepKind::Said, format!("Wrote to {name}"))
+    }
 }
 
 /// Its last step. Without one when what it said or opened last tells it already.
