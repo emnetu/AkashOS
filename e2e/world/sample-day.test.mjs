@@ -440,6 +440,37 @@ if (process.env.AKASH_SAMPLE_DAY === "15:20") {
     });
   }
 
+  test("Picture digits still inspect the current choice when focus falls back to the page", async () => {
+    const page = await open(chrome, { hash: "#next", width: 1280, height: 720, before: first });
+    await ready(page);
+    await page.locator('[data-testid="flag"][data-count="5"]').waitFor();
+    await page.keyboard.press("F8");
+    const record = page.getByTestId("agent-record");
+    await record.waitFor();
+    await still(page);
+    for (const digit of [2, 1]) {
+      const preview = record.locator(`[data-inspect="${digit - 1}"]`);
+      await preview.waitFor();
+      const label = await preview.getAttribute("aria-label");
+      await page.evaluate(() => document.activeElement.blur());
+      assert(await page.evaluate(() => document.activeElement === document.body));
+      await page.keyboard.press(String(digit));
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      assert.equal(await dialog.locator("h2").innerText(), label.slice(`Inspect ${digit}, `.length));
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      assert(await preview.evaluate(el => document.activeElement === el));
+    }
+    assert.equal(await page.getByTestId("flag").getAttribute("data-count"), "5");
+    await page.keyboard.press("Escape");
+    await still(page);
+    await page.keyboard.press("2");
+    await still(page);
+    assert.equal((await where(page)).inside, "jam-labels");
+    await done(page);
+  });
+
   test("Undo takes the later text change, then Larch’s answer, then the earlier text change", async () => {
     const page = await open(chrome, { hash: "#next", width: 1280, height: 720, before: first });
     await ready(page);
