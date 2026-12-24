@@ -3,7 +3,7 @@
 use akash_proto::{Card, Item, ItemBody, Layout, Room, ViewSpec};
 
 use super::{NARROW, proof};
-use crate::world::layout::{COLUMN_GAP, READING};
+use crate::world::layout::{ASIDE, COLUMN_GAP, READING};
 
 /// As wide as anything gets beside a project.
 pub const WIDE: f64 = 1136.0;
@@ -15,6 +15,16 @@ pub fn column(ground: f64) -> f64 {
     let ground = ground + COLUMN_GAP;
     let across = (ground / (READING + COLUMN_GAP)).floor().max(1.0);
     (ground / across - COLUMN_GAP).floor()
+}
+
+/// How wide an answer is in its column. It fills one that can have another beside it, so
+/// that the next answer stands in line with this one.
+pub fn within(column: f64, width: f64) -> f64 {
+    if width > ASIDE && column < WIDE + COLUMN_GAP {
+        column.min(WIDE)
+    } else {
+        width.min(column)
+    }
 }
 
 pub fn width(view: &ViewSpec) -> f64 {
@@ -127,5 +137,15 @@ mod tests {
         assert_eq!([1188.0, 1336.0, 1781.0, 3192.0].map(across), [1, 1, 2, 3]);
         let second = 1781.0 - column(1781.0) - COLUMN_GAP;
         assert_eq!(column(second), column(1781.0), "the next one is as wide");
+        assert_eq!(
+            [704.0, WIDE].map(|width| within(column(1781.0), width)),
+            [870.0; 2]
+        );
+        assert_eq!(within(column(1336.0), 704.0), 704.0, "alone in its row");
+        assert_eq!(
+            within(column(1781.0), 440.0),
+            440.0,
+            "small enough to stand aside"
+        );
     }
 }
