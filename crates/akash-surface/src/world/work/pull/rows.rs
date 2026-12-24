@@ -1,7 +1,7 @@
 //! The rows someone chooses from, and what they decided about each. Nothing moves while they
 //! are at it: what GitHub knows by now changes in its place, and a new one comes last.
 
-use akash_proto::{PullBack, PullRequest, PullRequests, PullTurn, PullWaiting, RunId};
+use akash_proto::{ProjectId, PullBack, PullRequest, PullRequests, PullTurn, PullWaiting, RunId};
 use serde::{Deserialize, Serialize};
 
 /// What someone can choose.
@@ -70,6 +70,27 @@ impl Did {
 pub fn find(list: &PullRequests, number: u64) -> Option<&PullRequest> {
     let mut all = list.mine.iter().chain(&list.to_review);
     all.find(|pull| pull.number == number)
+}
+
+/// An explicit link needs the current list for exactly its project. The
+/// ordinary first-row fallback is only for browsing a list.
+pub fn check_link(
+    list: Option<&PullRequests>,
+    project: Option<&ProjectId>,
+    heard: Option<u64>,
+    number: u64,
+) -> Result<(), String> {
+    let Some(list) = list.filter(|list| {
+        Some(&list.project_id) == project && heard.is_none_or(|version| version <= list.version)
+    }) else {
+        return Err(format!("Pull request {number} isn't available yet."));
+    };
+    if find(list, number).is_none() {
+        return Err(format!(
+            "Pull request {number} isn't in this project's list."
+        ));
+    }
+    Ok(())
 }
 
 /// The rows after a newer list. What needs somebody most comes first, unless they are looking
@@ -142,6 +163,22 @@ pub fn beside(all: &[Which], chosen: &Which, by: isize) -> Option<Which> {
 mod tests {
     use super::super::samples::{list, next, pull};
     use super::*;
+
+    #[test]
+    fn a_link_needs_its_own_project_and_never_substitutes_the_first_row() {
+        let mut pulls = list(&[1169, 1183]);
+        let project = pulls.project_id.clone();
+        let here = Some(&project);
+        let other = ProjectId("other".into());
+        assert!(check_link(None, here, None, 1183).is_err());
+        assert!(check_link(Some(&pulls), Some(&other), None, 1183).is_err());
+        assert!(check_link(Some(&pulls), here, Some(2), 1183).is_err());
+        assert!(check_link(Some(&pulls), here, Some(1), 1183).is_ok());
+        let second = pulls.mine.remove(1);
+        assert!(check_link(Some(&pulls), here, None, 1183).is_err());
+        pulls.to_review.push(second);
+        assert!(check_link(Some(&pulls), here, None, 1183).is_ok());
+    }
 
     fn numbers(rows: &[Row]) -> Vec<(u64, bool)> {
         let one = |row: &Row| (row.pull.number, row.is_gone);

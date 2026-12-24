@@ -604,10 +604,10 @@ impl Work {
             Some(file) => file.field(),
             None if self.reading.open.get_untracked() => diff::FIELD.to_owned(),
             None if self.pulls.open.with_untracked(Option::is_some) => pull::FIELD.to_owned(),
-            None if self.pulls.rows.with_untracked(Vec::is_empty) => {
-                return focus::to_part(world, thing, FIRST);
-            }
-            None => return focus::to_part(world, thing, pull::ROWS),
+            None => match self.pulls.which.get_untracked() {
+                Some(which) => pull::places::field(&which),
+                None => return focus::to_part(world, thing, FIRST),
+            },
         };
         focus::to_field(world, thing, field);
     }

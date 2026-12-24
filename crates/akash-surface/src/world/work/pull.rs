@@ -324,18 +324,31 @@ impl Work {
     // Steps. `Esc` leads back from each of them.
 
     /// To one of the rows, with what it changes beside it. From wherever someone is.
-    pub fn open_pull(&self, number: u64) {
-        self.area.world.draw_place(self.place);
+    pub fn open_pull(&self, number: u64) -> bool {
+        let world = self.area.world;
         let pulls = self.pulls;
-        let which = Which::Pull(number);
-        if !untrack(|| self.is_empty()) || pulls.which.get_untracked().as_ref() != Some(&which) {
-            self.step();
-            self.current.set(None);
-            self.reading.open.set(false);
-            pulls.open.set(None);
+        let available = pulls.now.with_untracked(|list| {
+            rows::check_link(
+                list.as_ref(),
+                self.pull_project().as_ref(),
+                pulls.heard.get_value(),
+                number,
+            )
+        });
+        if let Err(reason) = available {
+            world.trouble(reason);
+            return false;
         }
-        self.show_pull(which);
+        // Even when the right row was already selected, the visit can be
+        // coming from another project, a question or the team list.
+        self.step();
+        world.draw_place(self.place);
+        self.current.set(None);
+        self.reading.open.set(false);
+        pulls.open.set(None);
+        self.show_pull(Which::Pull(number));
         self.go_in();
+        true
     }
 
     /// The same for whoever is at the rows already. Where the project shares its width, the
@@ -559,11 +572,13 @@ impl Work {
                     if path != ALLOW && work.pull_project().as_ref() != Some(&list.project_id) => {}
                 Ok(list) => {
                     let is_old = heard.is_some_and(|heard| heard > list.version);
-                    work.pulls.take(list);
-                    work.pulls.clear();
-                    work.read_ahead();
                     if is_old {
+                        work.pulls.heard.set_value(heard);
                         work.read_pulls(LIST);
+                    } else {
+                        work.pulls.take(list);
+                        work.pulls.clear();
+                        work.read_ahead();
                     }
                 }
                 // Nobody asked for it, and the stream tells of it again once it is back.
