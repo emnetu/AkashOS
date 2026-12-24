@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+mod events;
+mod pictures;
 mod story;
 mod told;
 mod when;

@@ -225,7 +225,9 @@ impl Plan<'_> {
             let tries = stuck.tries.iter().filter(|tried| **tried <= at).count();
             let why = match tries {
                 0 => stuck.agent_says.clone(),
-                _ => format!("It has done the same check {tries} times, always with the same result."),
+                _ => format!(
+                    "It has done the same check {tries} times, always with the same result."
+                ),
             };
             let (since, same) = (stuck.since, stuck.same_line.clone());
             self.add(at, apart, &agent.id, What::Stuck { since, why, same });

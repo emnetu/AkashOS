@@ -6,7 +6,7 @@
 use akash_proto::RunId;
 
 use super::{
-    told::{self, Added, Agent, Because, Kind, Message, Stands, Step, Told},
+    told::{self, Added, Agent, Because, Kind, Message, Picture, Stands, Step, Told},
     when::{Moment, Time},
 };
 
@@ -51,6 +51,10 @@ impl Story {
 
     pub fn agent(&self, who: &str) -> Option<&Agent> {
         self.agents().find(|agent| agent.id.0 == who)
+    }
+
+    pub fn picture(&self, id: &str) -> Option<&Picture> {
+        self.told.pictures.iter().find(|picture| picture.id == id)
     }
 
     /// Whether this can happen without words that nobody has said.
