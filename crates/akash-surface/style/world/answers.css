@@ -151,6 +151,7 @@
 
 .w-answer-says {
   max-width: var(--measure);
+  text-wrap: pretty;
   color: var(--body);
   font: var(--weight-body) var(--size-summary) / 1.38 var(--voice);
   font-variant-numeric: lining-nums;
@@ -206,6 +207,11 @@
 
   & > .prose > p > span {
     animation: w-answer-said var(--quick) linear backwards;
+
+    & > .link {
+      display: inline;
+      text-align: inherit;
+    }
   }
 
   & small {
@@ -558,4 +564,15 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 12em;
   }
+}
+
+/* Only the last pixel of it is inside the window. Without that it wouldn't be painted. */
+.w-answer-prepared {
+  position: fixed;
+  top: -15px;
+  left: -15px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  pointer-events: none;
 }

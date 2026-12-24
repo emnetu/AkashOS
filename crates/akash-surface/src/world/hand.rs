@@ -14,8 +14,12 @@ use super::{
 
 /// From here a letter is twice as large as it is read.
 const CLOSEST: f64 = 2.0;
-/// As much of a text or a picture stays on the screen, wherever a hand goes.
-const READS: Size = Size { w: 120.0, h: 24.0 };
+/// As much of a text or a picture stays on the screen when a hand moves away from it: a whole
+/// line of it, also from as close as one gets.
+const KEEPS: Size = Size { w: 120.0, h: 48.0 };
+/// When a hand goes closer, something to read still reaches this far into the window. At its
+/// very edge it wouldn't be found.
+const REACHES: f64 = 0.25;
 const MOST_ASKED: u32 = 4000;
 const ANYWHERE: Rect = Rect {
     x: -1e7,
@@ -55,12 +59,11 @@ impl Hand {
     /// The hand has gone this far, and what it moves with it.
     pub fn moves(self, dx: f64, dy: f64) {
         let Self { world, .. } = self;
-        world.asking.sent.arrive();
         let (screen, there) = (world.view.screen(), self.sees());
         let along = |camera: Camera| {
             camera
                 .dragged(dx, dy)
-                .with_one_in_sight(there, screen, READS)
+                .with_one_in_sight(there, screen, KEEPS)
         };
         world.view.nudge(along);
         if !self.is_near() {
@@ -71,7 +74,6 @@ impl Hand {
     /// Goes closer to what the hand points at, or farther from it.
     pub fn zooms(self, pointer: Point, factor: f64) {
         let view = self.world.view;
-        self.world.asking.sent.arrive();
         if view.is_flying() {
             // From where the flight has got to.
             view.zoom_about(pointer, |camera| camera);
@@ -97,7 +99,11 @@ impl Hand {
             world.far.reach(world, pointer);
         }
         let camera = view.camera();
-        let most = camera.closest_about(pointer, self.sees(), screen, READS);
+        let reaches = Size {
+            w: screen.w * REACHES,
+            h: screen.h * REACHES,
+        };
+        let most = camera.closest_about(pointer, self.sees(), screen, reaches);
         let limits = FAR..=most.min(CLOSEST).max(camera.zoom);
         view.zoom_about(pointer, |camera| {
             camera.zoomed_about(pointer, factor, &limits, screen)
@@ -181,7 +187,10 @@ impl Hand {
             let Point { x, y } = shown.to_world(corner, self.world.view.screen());
             Rect::new(x, y, on_screen.w / shown.zoom, on_screen.h / shown.zoom)
         };
-        look.found.into_iter().map(in_world).collect()
+        let found = look.found.into_iter().map(in_world);
+        // The sheet has its proper size from far away, and a project from close by.
+        let proper = if near { 1.0 } else { FAR };
+        found.filter(|line| counts(line, proper)).collect()
     }
 }
 
@@ -225,7 +234,7 @@ impl Look {
         };
         let lines = (0..lines.length()).filter_map(|at| lines.item(at));
         let seen = lines.filter_map(|line| opening.shared(&rect(&line)));
-        self.found.extend(seen.filter(counts));
+        self.found.extend(seen);
     }
 
     fn element(&mut self, opening: Rect, element: &Element) {
@@ -236,7 +245,7 @@ impl Look {
             return;
         }
         if PICTURES.contains(&element.tag_name().as_str()) {
-            self.found.extend(shared.filter(counts));
+            self.found.extend(shared);
             return;
         }
         let scrolls = element.scroll_height() > element.client_height() + 1;
@@ -249,8 +258,8 @@ impl Look {
 
 /// A bracket on a line of its own is nothing to go by, and neither is what only a screen
 /// reader finds.
-fn counts(seen: &Rect) -> bool {
-    seen.w >= 24.0 && seen.h >= 6.0
+fn counts(line: &Rect, proper: f64) -> bool {
+    line.w * proper >= 40.0 && line.h * proper >= 8.0
 }
 
 /// What a place or a thing doesn't draw at this distance isn't asked for anything, because

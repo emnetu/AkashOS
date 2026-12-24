@@ -129,6 +129,11 @@
   gap: var(--space-7);
 }
 
+/* What needs someone stands before it, and only when there is something. */
+.w-rail-end {
+  grid-column: 3;
+}
+
 .w-rail-end,
 .w-foot-end:last-child {
   justify-content: end;
@@ -208,6 +213,12 @@
   top: 0;
   left: 0;
   transform-origin: 0 0;
+}
+
+/* Without movement everything else fades. One of the two is always there in full. */
+.w-far,
+.w-near {
+  transition: none !important;
 }
 
 .w[data-near] .w-far,
