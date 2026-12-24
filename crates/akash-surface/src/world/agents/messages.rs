@@ -323,6 +323,7 @@ impl Mail {
         self.problem.set(None);
         let store = self.store.get_value();
         let turn = crew.world.key();
+        let revision = crew.restored.get_untracked();
         let before = crew.world.said.get_untracked();
         spawn_local(async move {
             let (head, reply) = join(
@@ -334,6 +335,12 @@ impl Mail {
                 return;
             }
             self.busy.set(false);
+            if revision != crew.restored.get_untracked() {
+                return self.failed(
+                    crew,
+                    "The day changed. Check who received the message.".into(),
+                );
+            }
             let said = match reply {
                 Ok(said) if receipt::confirmed(&target.address, &request.text, &said) => said,
                 Ok(said) => {
@@ -416,6 +423,7 @@ impl Mail {
         self.busy.set(true);
         self.problem.set(None);
         let store = self.store.get_value();
+        let revision = crew.restored.get_untracked();
         spawn_local(async move {
             let request = RunUnsay { message_id };
             let result = live::post::<RunSaid>("/api/run/unsay", &request, None).await;
@@ -423,6 +431,11 @@ impl Mail {
                 return;
             }
             self.busy.set(false);
+            if revision != crew.restored.get_untracked() {
+                return crew
+                    .world
+                    .trouble("The day changed. Check the message receipt.");
+            }
             match result {
                 Ok(said) if said.message_id == request.message_id => {
                     self.receipts.update(|all| {

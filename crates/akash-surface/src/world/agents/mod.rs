@@ -11,6 +11,7 @@ pub mod reader;
 mod record;
 mod review;
 mod sample;
+mod sample_answer;
 mod start;
 mod together;
 mod tree;
@@ -19,7 +20,8 @@ use std::collections::{HashMap, HashSet};
 
 use akash_proto::{
     AskedBy, Deed, Need, NeedFrom, Offer, QuestionId, QuestionState, Run, RunAgent, RunAnswer,
-    RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState, RunUpdates, in_short,
+    RunAnswerUndo, RunCursor, RunId, RunQuestion, RunRef, RunReply, RunResume, RunState,
+    RunUpdates, in_short,
 };
 use akash_space::Size;
 use leptos::prelude::*;
@@ -99,6 +101,8 @@ struct Crew {
     world: World,
     sample: Option<sample::Sample>,
     cursor: StoredValue<u64>,
+    restored: RwSignal<u64>,
+    answer_undo: RwSignal<Option<RunAnswerUndo>>,
     runs: RwSignal<Vec<Run>>,
     is_known: RwSignal<bool>,
     mail: messages::Mail,
@@ -119,6 +123,8 @@ impl Crew {
                 world,
                 sample: sample::Sample::of(world),
                 cursor: StoredValue::new(0),
+                restored: RwSignal::new(0),
+                answer_undo: RwSignal::new(None),
                 runs: RwSignal::new(Vec::new()),
                 is_known: RwSignal::new(world.sample),
                 mail: messages::Mail::new(),
@@ -397,6 +403,8 @@ impl Crew {
                 .trouble("That answer no longer fits the question.");
         } else if let Some(sample) = self.sample {
             sample.answer(self, answer);
+        } else if self.world.sample_day.get_untracked().is_some() {
+            sample_answer::answer(self, answer);
         } else {
             self.request(answer.run_id.clone(), async move {
                 live::post("/api/run/answer", &answer, None).await
@@ -492,22 +500,55 @@ impl Crew {
         Ok(())
     }
 
+    fn end(self, id: &RunId) {
+        self.pending.update(|busy| {
+            busy.remove(id);
+        });
+    }
+
     fn request(self, id: RunId, send: impl Future<Output = Result<Run, live::Refused>> + 'static) {
         if !self.begin(&id) {
             return;
         }
+        let revision = self.restored.get_untracked();
         spawn_local(async move {
-            if let Err(message) = send
-                .await
+            let reply = send.await;
+            self.end(&id);
+            if self.restored.get_untracked() != revision {
+                return;
+            }
+            if let Err(message) = reply
                 .map_err(|e| e.message)
                 .and_then(|run| self.received(&id, &run))
             {
                 self.world.trouble(message);
             }
-            self.pending.update(|busy| {
-                busy.remove(&id);
-            });
         });
+    }
+
+    fn update(self, updates: &RunUpdates) {
+        let after = self.cursor.get_value();
+        let day = self.world.sample_day.get_untracked().is_some();
+        // A full restore can arrive by POST before the old stream has drained.
+        if day && self.restored.get_untracked() != 0 && updates.cursor <= after {
+            return;
+        }
+        self.cursor.set_value(updates.cursor);
+        if updates.cursor < after {
+            self.drafts.update_value(HashMap::clear);
+            self.send_back.update_value(HashMap::clear);
+        }
+        if updates.cursor < after || updates.present.is_some() || !updates.runs.is_empty() {
+            let restore =
+                day && after != 0 && updates.cursor > after && sample_answer::full_day(updates);
+            if restore || updates.cursor < after {
+                self.restored.update(|revision| *revision += 1);
+            }
+            self.mail.hear(updates, after);
+            self.runs.update(|runs| receive(runs, after, updates));
+        }
+        self.is_known
+            .maybe_update(|known| !std::mem::replace(known, true));
     }
 }
 
@@ -703,6 +744,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
                 })
             });
         }
+        Deed::UndoSampleAnswer { run, question } => sample_answer::undo(crew, run, question),
         Deed::ReviewRun { run } => review::open(crew, &run),
         Deed::StopRun { run } => crew.stop(run),
         Deed::SayToRuns { to, text } => messages::tell(crew, to, text),
@@ -723,25 +765,13 @@ pub fn hears(world: World, event: &StreamEvent) {
     if !world.sample
         && let StreamEvent::Runs(updates) = event
     {
-        let crew = Crew::of(world);
-        let after = crew.cursor.get_value();
-        crew.cursor.set_value(updates.cursor);
-        if updates.cursor < after {
-            crew.drafts.update_value(HashMap::clear);
-            crew.send_back.update_value(HashMap::clear);
-        }
-        if updates.cursor < after || updates.present.is_some() || !updates.runs.is_empty() {
-            crew.mail.hear(updates, after);
-            crew.runs.update(|runs| receive(runs, after, updates));
-        }
-        crew.is_known
-            .maybe_update(|known| !std::mem::replace(known, true));
+        Crew::of(world).update(updates);
     }
 }
 
 fn receive(runs: &mut Vec<Run>, after: u64, updates: &RunUpdates) {
-    if updates.cursor < after {
-        // The service has a different store. It answered as if we asked from zero.
+    if updates.cursor < after || (updates.cursor > after && sample_answer::full_day(updates)) {
+        // A new store or a restored sample day can have fewer steps than before.
         runs.clear();
     }
     for run in &updates.runs {
@@ -961,6 +991,7 @@ pub fn Rail() -> impl IntoView {
     }
     follow::furnish(crew);
     start::watch(crew);
+    sample_answer::watch(crew);
     let label = Memo::new(move |_| {
         crew.runs
             .with(|runs| match reader::without_read(runs).as_slice() {

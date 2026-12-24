@@ -130,6 +130,12 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
         let here = steps.with(|all| current.with_untracked(|r| start(r.as_ref()?, all)));
         let Some(here) = here else { return };
         if !first.get_value() {
+            if at
+                .get_untracked()
+                .is_some_and(|seq| !steps.with_untracked(|all| all.iter().any(|s| s.seq == seq)))
+            {
+                at.set(Some(here));
+            }
             return;
         }
         first.set_value(false);
@@ -162,6 +168,20 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
         }
         steps.with(|all| all.iter().find(|s| s.seq == seq).cloned())
     });
+    // A restored question has a fresh revision but still belongs to the same Asked step.
+    // Keep its pictures mounted while the replacement step list arrives.
+    let asked = Memo::new(
+        move |was: Option<&Option<(u32, akash_proto::QuestionId)>>| {
+            detail.with(|result| match result {
+                Some(Ok(detail)) => Some((
+                    question_step(&detail.steps)?,
+                    detail.run.question.as_ref()?.first.clone(),
+                )),
+                None => was.cloned().flatten(),
+                Some(Err(_)) => None,
+            })
+        },
+    );
     let on_question = Memo::new(move |_| {
         current.with(|run| {
             let Some(run) = run else { return false };
@@ -169,17 +189,14 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
                 // The stream already has the choices, even before the steps arrive.
                 return question::waiting(run).is_some();
             };
-            detail.with(|result| {
-                let Some(Ok(detail)) = result else {
-                    return false;
-                };
-                let Some(q) = &detail.run.question else {
-                    return false;
-                };
-                run.question
-                    .as_ref()
-                    .is_some_and(|live| live.question_id == q.question_id)
-                    && question_step(&detail.steps) == Some(seq)
+            asked.with(|asked| {
+                asked.as_ref().is_some_and(|(step, first)| {
+                    *step == seq
+                        && run
+                            .question
+                            .as_ref()
+                            .is_some_and(|live| live.first == *first)
+                })
             })
         })
     });
@@ -345,11 +362,12 @@ fn ResultOf(
     });
     let older = RwSignal::new(Ok::<Vec<Made>, String>(Vec::new()));
     Effect::new(move |_| {
+        let revision = crew.restored.get();
+        older.set(Ok(Vec::new()));
         let Some((count, latest)) = made.get() else {
             return;
         };
         if count <= 1 {
-            older.set(Ok(Vec::new()));
             return;
         }
         let request = MadeQuery {
@@ -359,7 +377,9 @@ fn ResultOf(
         };
         spawn_local(async move {
             let result = live::post::<MadeList>("/api/run/made", &request, None).await;
-            if made.try_get_untracked() == Some(Some((count, latest))) {
+            if crew.restored.try_get_untracked() == Some(revision)
+                && made.try_get_untracked() == Some(Some((count, latest)))
+            {
                 older.set(result.map(|list| list.made).map_err(|e| e.message));
             }
         });

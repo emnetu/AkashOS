@@ -2,7 +2,8 @@
 //! A project change has no such number and must not expose an older Undo.
 
 use akash_proto::{
-    Actor, Deed, HistoryTarget, MessageId, PastChange, Run, RunId, RunState, RunStepKind,
+    Actor, Deed, HistoryTarget, MessageId, PastChange, QuestionId, Run, RunAnswerUndo, RunId,
+    RunState, RunStepKind,
 };
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -13,6 +14,7 @@ use crate::world::{agents::review, state::Key};
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
     Words(MessageId),
+    Answer { run: RunId, question: QuestionId },
     Applied { run: RunId, step: u32, at_ms: i64 },
     Elsewhere { how: String, by: Option<Deed> },
 }
@@ -20,6 +22,7 @@ pub(super) enum Action {
 impl Action {
     fn undo_on_line(&self, shown: &Deed) -> bool {
         match self {
+            Self::Answer { .. } if matches!(shown, Deed::UndoSampleAnswer { .. }) => false,
             Self::Elsewhere { by, .. } => by.as_ref() == Some(shown),
             _ => !matches!(shown, Deed::Undo { .. } | Deed::ActOnItem { .. }),
         }
@@ -64,6 +67,8 @@ fn next<'a>(
         return Ok(Next::Local(action));
     }
     match shown {
+        Some(Deed::UndoSampleAnswer { run, question }) if matches!(action, Action::Answer { run: id, question: q } if run == id && question == q) =>
+            {}
         Some(Deed::ActOnItem { id, .. }) => {
             return newer
                 .filter(|c| matches!(&c.target, HistoryTarget::Item { id: item, .. } if item == id))
@@ -99,6 +104,47 @@ pub(in super::super) async fn head() -> Result<u64, String> {
 }
 
 impl Mail {
+    pub(in super::super) fn answered(
+        self,
+        turn: Key,
+        head: Result<u64, String>,
+        receipt: &RunAnswerUndo,
+    ) -> bool {
+        self.remember(Last {
+            turn,
+            head: Some(head),
+            action: Action::Answer {
+                run: receipt.run_id.clone(),
+                question: receipt.question_id.clone(),
+            },
+        });
+        self.last_answer(receipt).is_some()
+    }
+
+    pub(in super::super) fn last_answer(
+        self,
+        receipt: &RunAnswerUndo,
+    ) -> Option<Result<u64, String>> {
+        self.order.with_value(|all| {
+            let last = all.last()?;
+            match &last.action {
+                Action::Answer { run, question }
+                    if run == &receipt.run_id && question == &receipt.question_id =>
+                {
+                    last.head.clone()
+                }
+                _ => None,
+            }
+        })
+    }
+
+    pub(in super::super) fn undid_answer(self, receipt: &RunAnswerUndo) {
+        self.forget(&Action::Answer {
+            run: receipt.run_id.clone(),
+            question: receipt.question_id.clone(),
+        });
+    }
+
     pub(super) fn remember(self, last: Last) {
         // Confirmations need not come back in the order of the presses.
         self.order.update_value(|all| {
@@ -209,6 +255,12 @@ impl Mail {
                     world.run(Deed::Undo { change: Some(seq) });
                 }
                 Ok(Next::Local(Action::Elsewhere { how, .. })) => world.say(how.clone(), None),
+                Ok(Next::Local(Action::Answer { run, question })) => {
+                    world.run(Deed::UndoSampleAnswer {
+                        run: run.clone(),
+                        question: question.clone(),
+                    });
+                }
                 Ok(Next::Local(Action::Words(id))) => {
                     world.said.set(None);
                     self.withdraw(crew, id.clone());
@@ -276,6 +328,27 @@ mod tests {
             removed: false,
             undoes: None,
             bin_until_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_later_history_change_precedes_the_sample_answer_even_after_its_line_is_gone() {
+        let undo = Deed::UndoSampleAnswer {
+            run: RunId("larch".into()),
+            question: QuestionId("1".into()),
+        };
+        let answer = Action::Answer {
+            run: RunId("larch".into()),
+            question: QuestionId("1".into()),
+        };
+        assert!(!answer.undo_on_line(&undo));
+        for line in [Some(&undo), None] {
+            assert_eq!(next(&answer, 7, Some(&tick(8)), line), Ok(Next::Change(8)));
+            assert_eq!(
+                next(&answer, 7, Some(&tick(7)), line),
+                Ok(Next::Local(&answer))
+            );
+            assert_eq!(next(&answer, 7, None, line), Ok(Next::Local(&answer)));
         }
     }
 

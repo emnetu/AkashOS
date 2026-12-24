@@ -620,7 +620,13 @@ pub(super) fn details(
     again: RwSignal<u32>,
 ) -> ReadSignal<Option<Result<RunDetail, String>>> {
     let detail = RwSignal::new(None::<Result<RunDetail, String>>);
+    let loaded = StoredValue::new(crew.restored.get_untracked());
     Effect::new(move |_| {
+        let revision = crew.restored.get();
+        if loaded.get_value() != revision {
+            loaded.set_value(revision);
+            detail.set(None);
+        }
         let attempt = again.get();
         let Some(seq) = count.get() else {
             detail.set(Some(Err("That agent isn’t here any more.".into())));
@@ -634,7 +640,8 @@ pub(super) fn details(
         spawn_local(async move {
             let request = RunRef { run_id: id };
             let seen = live::post::<RunDetail>("/api/run/get", &request, None).await;
-            if count.try_get_untracked() == Some(Some(seq))
+            if crew.restored.try_get_untracked() == Some(revision)
+                && count.try_get_untracked() == Some(Some(seq))
                 && again.try_get_untracked() == Some(attempt)
             {
                 let result = seen.map_err(|e| e.message).and_then(|detail| {

@@ -171,7 +171,7 @@ pub(super) fn Pair(run: RunId, pictures: Vec<Made>) -> impl IntoView {
                         <Thumbnail made loaded />
                         <kbd aria-hidden="true">{choice + 1}</kbd>
                     </button>
-                    <PictureAnswer run=run.clone() choice made=id ready />
+                    <PictureAnswer run=run.clone() choice made=id ready preview />
                 </div>
             }
         })
@@ -311,6 +311,7 @@ pub fn PictureAnswer(
     choice: u32,
     made: MadeId,
     #[prop(optional)] ready: Option<Memo<bool>>,
+    #[prop(optional)] preview: Option<NodeRef<html::Button>>,
 ) -> impl IntoView {
     let crew = Crew::of(World::expect());
     let id = StoredValue::new(run);
@@ -327,7 +328,7 @@ pub fn PictureAnswer(
         let question = shown.get()?;
         let current = crew.find(&id.get_value())?;
         let q = current.question.filter(|q| q.question_id == question)?;
-        button(crew, id, q, choice, image, ready)
+        button(crew, id, q, choice, image, ready, preview)
     }
 }
 
@@ -338,6 +339,7 @@ fn button(
     choice: u32,
     image: StoredValue<MadeId>,
     ready: Option<Memo<bool>>,
+    preview: Option<NodeRef<html::Button>>,
 ) -> Option<impl IntoView> {
     let option = q.choices.get(choice as usize)?;
     let revision = q.question_id.clone();
@@ -373,6 +375,10 @@ fn button(
             && state.get_untracked().0
             && ready.is_none_or(|r| r.get_untracked())
         {
+            // The answer becomes disabled immediately. Leave the keys on its picture.
+            if let Some(button) = preview.and_then(|node| node.get_untracked()) {
+                let _ = button.focus();
+            }
             choose(
                 crew,
                 id.get_value(),
