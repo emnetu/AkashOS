@@ -52,9 +52,9 @@ function isSamePlace(a, b, what) {
   }
 }
 
-/// The line of text in the window that nothing cuts off above or below and of which one sees
-/// most, and how much of it that is. What a frame hides of a line that is too long doesn't
-/// count.
+/// The line of text in the window whose letters nothing cuts off above or below and of which
+/// one sees most, and how much of it that is. What a frame hides of a line that is too long
+/// doesn't count.
 function longestLine(page) {
   return page.evaluate(() => {
     const sky = document.querySelector(".w-sky").getBoundingClientRect();
@@ -78,8 +78,10 @@ function longestLine(page) {
       const seen = opening(from);
       for (const line of lines) {
         const wide = Math.min(line.right, seen.right) - Math.max(line.left, seen.left);
-        const isWhole = line.top >= seen.top - 1 && line.bottom <= seen.bottom + 1;
-        if (isWhole && line.bottom - line.top > 6 && wide > longest.wide) Object.assign(longest, { wide, text });
+        // A line is higher than its letters, often even than the frame around it.
+        const high = line.bottom - line.top;
+        const isWhole = line.top + 0.2 * high >= seen.top && line.bottom - 0.2 * high <= seen.bottom;
+        if (isWhole && high > 6 && wide > longest.wide) Object.assign(longest, { wide, text });
       }
     };
     while (words.nextNode()) {
@@ -127,19 +129,24 @@ async function hasSomething(page, when) {
 function landmarks() {
   const sky = document.querySelector(".w-sky").getBoundingClientRect();
   const near = document.querySelector("[data-testid=world][data-near]");
-  const all = document.querySelectorAll(near ? ".w-near :is(.w-thing[data-placed], .w-head)" : ".w-far .project-name");
+  const all = document.querySelectorAll(near
+    ? ".w-near :is(.w-thing[data-placed], .w-head)"
+    : ".w-far .project-name");
+  const shown = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
   const isEnough = (start, end, first, last) => (
     Math.min(end, last) - Math.max(start, first) >= Math.min(end - start, (last - first) / 3) - 1
   );
   return [...all].filter(one => {
     const { left, top, right, bottom, width } = one.getBoundingClientRect();
-    return width > 0 && isEnough(left, right, sky.left, sky.right) && isEnough(top, bottom, sky.top, sky.bottom);
+    return width > 0 && one.checkVisibility(shown)
+      && isEnough(left, right, sky.left, sky.right) && isEnough(top, bottom, sky.top, sky.bottom);
   }).length;
 }
 
 async function hasLandmark(page, when) {
-  await hasSomething(page, when);
   assert.ok(await page.evaluate(landmarks) > 0, `Nothing is whole ${when}`);
+  // Some names are short. What stands in a project isn't, unless it is empty.
+  if (await isNear(page)) await hasSomething(page, when);
 }
 
 /// Counts them in every frame, until the function it returns is called. That says how many
@@ -210,9 +217,13 @@ async function pushAround(page, from) {
 }
 
 test("Nobody can move away from everything there is", async () => {
+  const few = await overview({ hash: "#next/fixture/2" });
+  await few.mouse.move(700, 470);
+  await pushAround(few, "two projects");
+  clean(few);
   const page = await overview();
   await page.mouse.move(700, 470);
-  await pushAround(page, "everything");
+  await pushAround(page, "fifty projects");
   await page.locator(`${card("harbor")} button`).first().focus();
   await press(page, "Enter");
   await page.locator('[data-testid="world"][data-near]').waitFor();
@@ -239,6 +250,11 @@ for (const [width, height, turns] of [[1440, 900, 12], [1920, 1080, 16], [3440, 
     await frame(page);
     const back = { ...left, left: left.left + 120, top: left.top + 55 };
     isSamePlace(back, await stands(page), "The first turn back");
+    // What was there only because the pointer was on it doesn't count.
+    await page.mouse.wheel(120, 55);
+    await page.mouse.move(700, 700);
+    await page.waitForTimeout(400);
+    await hasLandmark(page, "once the pointer has gone");
     clean(page);
   });
 }

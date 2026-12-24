@@ -77,16 +77,17 @@ impl Hand {
     /// The hand has gone this far, and what it moves with it.
     pub fn moves(self, dx: f64, dy: f64) {
         let Self { world, .. } = self;
-        let (things, lines) = (world.there_is(), self.sees());
+        let things = world.there_is();
         // What stays keeps clear of the edge of the window, as everything does.
         let (screen, margin) = (world.view.screen(), world.room.with_untracked(Room::margin));
         let clear = Size {
             w: screen.w - 2.0 * margin.w,
             h: screen.h - 2.0 * margin.h,
         };
+        let marks = self.marks(&things, clear);
         world.view.nudge(|camera| {
             let to = camera.as_far_as(camera.dragged(dx, dy), things, clear);
-            camera.as_far_as(to, lines, clear)
+            camera.as_far_as(to, marks, clear)
         });
         if !self.is_near() {
             world.far.left_by_hand(world);
@@ -154,6 +155,51 @@ impl Hand {
         self.world.view.drawn.get_untracked().zoom > NEAR
     }
 
+    /// What someone finds their way by in `things`, apart from the things themselves: from
+    /// far away the names of projects, and otherwise whatever says something.
+    fn marks(self, things: &[Rect], clear: Size) -> Vec<Rect> {
+        let zoom = self.world.view.goal().zoom;
+        let share = |thing: &Rect| (thing.w * zoom / clear.w).max(thing.h * zoom / clear.h);
+        match things.iter().map(share).reduce(f64::max) {
+            // All of one stays, and its name with it.
+            Some(largest) if !self.is_near() && largest <= 1.0 / 3.0 => Vec::new(),
+            // With its name in the window, all of one can be seen.
+            Some(largest) if !self.is_near() && largest <= 1.0 => self.names(),
+            _ => self.sees(),
+        }
+    }
+
+    fn names(self) -> Vec<Rect> {
+        let sky = self.sky.get_value();
+        let names = sky.query_selector_all(".w-far .project-name");
+        let (Ok(names), Ok(range)) = (names, document().create_range()) else {
+            return Vec::new();
+        };
+        let in_world = self.in_world();
+        let written = |at: u32| {
+            range.select_node_contents(&names.item(at)?).ok()?;
+            Some(in_world(rect(&range.get_bounding_client_rect())))
+        };
+        (0..names.length())
+            .filter_map(written)
+            .filter(|name| name.w > 0.0)
+            .collect()
+    }
+
+    /// Where something on the screen is in the world.
+    fn in_world(self) -> impl Fn(Rect) -> Rect {
+        let bounds = rect(&self.sky.get_value().get_bounding_client_rect());
+        let (shown, screen) = (self.world.view.shown(), self.world.view.screen());
+        move |on_screen| {
+            let corner = Point {
+                x: on_screen.x - bounds.x,
+                y: on_screen.y - bounds.y,
+            };
+            let Point { x, y } = shown.to_world(corner, screen);
+            Rect::new(x, y, on_screen.w / shown.zoom, on_screen.h / shown.zoom)
+        }
+    }
+
     /// Everything that says something, also what is just beside the screen. This asks the
     /// page, once for as long as a hand keeps going.
     fn sees(self) -> Vec<Rect> {
@@ -185,7 +231,6 @@ impl Hand {
 
     fn looks(self, near: bool) -> Vec<Rect> {
         let sky = self.sky.get_value();
-        let bounds = rect(&sky.get_bounding_client_rect());
         let scene = sky.query_selector(if near { ".w-near" } else { ".w-far" });
         let (Ok(Some(scene)), Ok(range)) = (scene, document().create_range()) else {
             return Vec::new();
@@ -201,22 +246,14 @@ impl Hand {
             let _ = Reflect::set(&look.how, &part.into(), &true.into());
         }
         look.through(ANYWHERE, &scene);
-        let shown = self.world.view.shown();
-        let in_world = |on_screen: Rect| {
-            let corner = Point {
-                x: on_screen.x - bounds.x,
-                y: on_screen.y - bounds.y,
-            };
-            let Point { x, y } = shown.to_world(corner, self.world.view.screen());
-            Rect::new(x, y, on_screen.w / shown.zoom, on_screen.h / shown.zoom)
-        };
+        let in_world = self.in_world();
         // The sheet has its proper size from far away, and a project from close by.
         let proper = if near { 1.0 } else { FAR };
         let counts = |least: Size| {
             move |part: &Rect| part.w * proper >= least.w && part.h * proper >= least.h
         };
-        let lines = look.lines.into_iter().map(in_world);
-        let pictures = look.pictures.into_iter().map(in_world);
+        let lines = look.lines.into_iter().map(&in_world);
+        let pictures = look.pictures.into_iter().map(&in_world);
         lines
             .filter(counts(LINE))
             .chain(pictures.filter(counts(PICTURE)))
