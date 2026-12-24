@@ -2,6 +2,7 @@
   "about": [
     "A day of one person who directs twelve agents in three projects. Everything is invented.",
     "'now' is day 0 at 15:20. Every time is local and relative to that day, as in the sample world: { day, time }.",
+    "The program moves the day to the real clock: 15:20 becomes the minute in which the first window opens, and a time like 22:14 inside a sentence moves along. Words can't move. So no sentence says 'last night', 'today' or 'at two'.",
     "Everything that happens has a time. Leave out what is later than some moment, and you have the state at that moment. 'moments' names four that are good to draw or test.",
     "Agents, pull requests and messages say what they are now. 'states' says what they were before.",
     "line: one line with the number that matters, at most 60 characters. summary: a few sentences. steps: everything, with the reasoning and the output. That's what to show from far away, closer, and very close. These texts are only true at 'now'.",
@@ -196,7 +197,7 @@
         {
           "at": { "day": 0, "time": "07:50" },
           "kind": "think",
-          "line": "What the night brought, and what's missing.",
+          "line": "What's done, and what's missing.",
           "text": "Done: the hill and the quay, fourteen houses, five letters, a boat that rows, dusk up to the third letter. Missing: the houses don't stand anywhere yet, nobody lives here, there's no full night and no sound. The houses come first, because light and people need something to fall on and stand in front of."
         },
         {
@@ -1152,7 +1153,7 @@
           "at": { "day": 0, "time": "14:58" },
           "kind": "think",
           "line": "Ten seconds, and no new setting.",
-          "text": "The timer stops in the middle of a word. A fade would solve it. I could make its length a setting, but the maintainers have said no to four new settings this month. So it's ten seconds for everyone, and I'll say why in the pull request. All places are taken, so it has to wait behind Woad's."
+          "text": "The timer stops in the middle of a word. A fade would solve it. I could make its length a setting, but the maintainers said no to the last four new settings. So it's ten seconds for everyone, and I'll say why in the pull request. All places are taken, so it has to wait behind Woad's."
         },
         {
           "at": { "day": 0, "time": "15:09" },
@@ -1987,7 +1988,7 @@
       "from": "you",
       "to": "everyone",
       "at": { "day": 0, "time": "13:04" },
-      "text": "I'm away until about a quarter to three. Decide small things yourselves, and make a picture of anything I should see.",
+      "text": "I'm away for about an hour and a half. Decide small things yourselves, and make a picture of anything I should see.",
       "got": [
         {
           "who": "larch",
@@ -2035,7 +2036,7 @@
           "state": "answered",
           "read": { "day": 0, "time": "13:09" },
           "answered": { "day": 0, "time": "13:11" },
-          "answer": "Good. At two I'll begin to join everything."
+          "answer": "Good. I'll begin to join everything before you're back."
         },
         {
           "who": "rook",
@@ -2284,7 +2285,7 @@
       "away_since": { "day": -1, "time": "21:58" },
       "good_for": "A quiet return. Seven are done, nobody asks anything, and one pull request can be closed.",
       "lines": {
-        "foldmouth": "The night's work is done. 4 new pictures. Alder is planning the day.",
+        "foldmouth": "The first round is done. 4 new pictures. Alder is planning the next one.",
         "tinwave": "3 of 3 places are taken. 1169 isn't needed any more."
       },
       "counts": {
