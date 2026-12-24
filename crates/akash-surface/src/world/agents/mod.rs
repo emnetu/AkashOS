@@ -1,15 +1,19 @@
 //! Keep one open thing through the trip with F8. The frame remembers the original
 //! caret and view; the agent area remembers the answers still being written.
 
+mod attention;
 mod follow;
 mod lines;
+mod messages;
 mod pictures;
 mod question;
 pub mod reader;
+mod record;
 mod review;
 mod sample;
 mod start;
 mod together;
+mod tree;
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,11 +37,22 @@ use super::{
 use crate::{canvas::cards::format::Clock, live};
 use follow::Following;
 pub use follow::ProjectLine;
+pub use messages::{Messages, address_key as address, take_back};
+pub(crate) use messages::Interrupted;
 use question::{Draft, Question};
+pub use record::open_agent;
 pub use start::StartWay;
 use together::Group;
+pub use tree::open_tree;
 
-const ATTENTION: &str = "agents/question";
+const ATTENTION: &str = "agents/decision";
+
+#[derive(Clone, PartialEq, Eq)]
+enum Decision {
+    Question(Group),
+    Review(RunId),
+    Agent(RunId),
+}
 
 fn held_enter(event: &KeyboardEvent) -> bool {
     event.repeat() && event.key() == "Enter"
@@ -47,7 +62,8 @@ fn model(agent: &RunAgent) -> Option<impl IntoView + use<>> {
     let RunAgent::Model { model, .. } = agent else {
         return None;
     };
-    Some(view! { <small class="w-agents-quiet">"Model: " <bdi>{model.clone()}</bdi></small> })
+    let label = if start::stand_in(agent) { "" } else { "Model: " };
+    Some(view! { <small class="w-agents-quiet">{label} <bdi>{model.clone()}</bdi></small> })
 }
 
 /// The first id survives a second look. Only the current id can be sent.
@@ -80,9 +96,11 @@ struct Crew {
     sample: Option<sample::Sample>,
     cursor: StoredValue<u64>,
     runs: RwSignal<Vec<Run>>,
+    is_known: RwSignal<bool>,
+    mail: messages::Mail,
     pending: RwSignal<HashSet<RunId>>,
     started: RwSignal<Option<(RunId, At, String)>>,
-    current: RwSignal<Option<Group>>,
+    current: RwSignal<Option<Decision>>,
     drafts: StoredValue<HashMap<Asked, (QuestionId, Draft)>>,
     send_back: StoredValue<HashMap<RunId, String>>,
 }
@@ -98,6 +116,8 @@ impl Crew {
                 sample: sample::Sample::of(world),
                 cursor: StoredValue::new(0),
                 runs: RwSignal::new(Vec::new()),
+                is_known: RwSignal::new(world.sample),
+                mail: messages::Mail::new(),
                 pending: RwSignal::new(HashSet::new()),
                 started: RwSignal::new(None),
                 current: RwSignal::new(None),
@@ -131,7 +151,9 @@ impl Crew {
 
     fn label(self, run: &Run) -> String {
         let name = self.name(run);
-        if self.sample.is_some() && name == "Practice agent" {
+        if run.by == RunAgent::Sample {
+            format!("{name} · Sample day")
+        } else if self.sample.is_some() && name == "Practice agent" {
             format!("{name} · Sample data")
         } else if self.sample.is_some() {
             format!("{name} · Practice · Sample data")
@@ -141,15 +163,9 @@ impl Crew {
     }
 
     fn task(self, run: &Run) -> impl IntoView + use<> {
-        let when = self.clock().stamp(run.started_ms);
-        let who = match &run.under {
-            None => "you".to_owned(),
-            Some(id) => self
-                .find(id)
-                .map(|parent| self.name(&parent))
-                .unwrap_or_else(|| "the agent above".to_owned()),
-        };
-        view! { <p>"At " {when} " " {who} " said: " <bdi>{task_words(run, &run.task)}</bdi></p> }
+        let who = run.under.as_ref().and_then(|id| self.find(id))
+            .map(|parent| format!("{}: ", parent.name));
+        view! { <p>{who}<bdi>{task_words(run, &run.task)}</bdi></p> }
     }
 
     fn in_place(self, run: &Run, place: Place) -> bool {
@@ -191,6 +207,9 @@ impl Crew {
     }
 
     fn agents(self) {
+        if self.runs.with_untracked(|runs| runs.iter().any(tree::belongs)) {
+            return tree::open(self, None);
+        }
         let only = self
             .runs
             .with_untracked(|runs| match reader::without_read(runs).as_slice() {
@@ -229,6 +248,11 @@ impl Crew {
 
     fn follow(self, id: &RunId) {
         if let Some(run) = self.find(id) {
+            if tree::belongs(&run)
+                || self.runs.with_untracked(|all| all.iter().any(|r| r.under.as_ref() == Some(id)))
+            {
+                return open_agent(self.world, id.clone(), None);
+            }
             if reader::only_reads(&run) {
                 return answers::follow(self.world, &run);
             }
@@ -282,18 +306,24 @@ impl Crew {
             };
             format!("{}{practice} agents{sample}", group.count())
         };
-        self.current.set(Some(group));
+        self.decide(&run, name, Decision::Question(group));
+        if let Some(sample) = self.sample {
+            sample.opened(self, &run);
+        }
+    }
+
+    fn decide(self, run: &Run, name: String, decision: Decision) {
         let world = self.world;
-        let place = self.project(&run).or_else(|| world.desk());
-        // In the same project, cycling questions is one interruption, with one saved selection.
-        let sheet = world
-            .at
-            .get_untracked()
-            .thing
-            .and_then(|key| world.thing(key))
-            .filter(|thing| {
-                thing.place == place.map(|p| p.key) && thing.id.with_value(|id| id == ATTENTION)
-            });
+        let place = self.project(run).or_else(|| world.desk());
+        // A sheet can change decisions in place, but its frame belongs to one project.
+        let sheet = reader::sheet(world).filter(|thing| thing.place == place.map(|p| p.key));
+        if let Some(thing) = sheet
+            && self.current.with_untracked(|open| open.as_ref() == Some(&decision))
+        {
+            focus::into(world, thing);
+            return;
+        }
+        self.current.set(Some(decision));
         let thing = sheet.unwrap_or_else(|| {
             self.open(
                 place,
@@ -301,17 +331,22 @@ impl Crew {
                     id: ATTENTION.into(),
                     title: name.clone(),
                     line: run.project.clone(),
-                    body: areas::Body::Agents(Body::Question {
-                        width: world.widest().clamp(1100.0, 1440.0),
+                    body: areas::Body::Agents(Body::Decision {
+                        width: world.widest().max(1100.0),
                     }),
                 },
             )
         });
         thing.title.set(name);
         thing.line.set(run.project.clone());
+        world.becomes(thing, thing.body.with_value(areas::Body::size).w);
         thing.last.set_value(None);
-        if let Some(sample) = self.sample {
-            sample.opened(self, &run);
+        self.refocus(thing);
+    }
+
+    fn back(self, thing: Thing) {
+        if !self.world.flag.back_to_draft(self.world) {
+            self.world.close(thing);
         }
     }
 
@@ -357,18 +392,19 @@ impl Crew {
     }
 
     fn toggle(self, id: RunId) -> bool {
-        match self.find(&id).map(|run| run.state) {
-            Some(RunState::Working | RunState::NeedsYou) => {
+        let Some(run) = self.find(&id) else { return false };
+        match run.state {
+            RunState::Working | RunState::NeedsYou => {
                 self.world.run(Deed::StopRun { run: id })
             }
-            Some(RunState::Stopped | RunState::Failed) => self.resume(id, None),
+            RunState::Stopped | RunState::Failed if !follow::closed(&run) => self.resume(id, None),
             _ => return false,
         }
         true
     }
 
     fn toggle_question(self) {
-        let Some(group) = self.current.get_untracked() else {
+        let Some(Decision::Question(group)) = self.current.get_untracked() else {
             return;
         };
         let Some(lead) = self.find(&group.lead.run) else {
@@ -462,18 +498,18 @@ fn task_words(run: &Run, task: &str) -> String {
 
 #[derive(Clone)]
 pub enum Body {
-    Question { width: f64 },
+    Decision { width: f64 },
+    Tree { width: f64, place: Option<Place> },
+    Record { width: f64, id: RunId, step: Option<u32> },
     All,
     Following(RunId),
-    Review { id: RunId, width: f64 },
     Prepare(start::Form),
 }
 
 impl Body {
     pub fn size(&self) -> Size {
         match *self {
-            Self::Question { width } => Size { w: width, h: 560.0 },
-            Self::Review { width, .. } => Size { w: width, h: 0.0 },
+            Self::Decision { width } | Self::Tree { width, .. } | Self::Record { width, .. } => Size { w: width, h: 0.0 },
             Self::All => Size { w: 966.0, h: 622.0 },
             Self::Following(_) => Size { w: 516.0, h: 394.0 },
             Self::Prepare(_) => Size { w: 534.0, h: 468.0 },
@@ -483,10 +519,17 @@ impl Body {
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
         let crew = Crew::of(world);
         match self {
-            Self::Question { .. } => view! { <Question crew thing /> }.into_any(),
+            Self::Decision { .. } => (move || {
+                crew.current.get().map(|decision| match decision {
+                    Decision::Question(group) => view! { <Question crew thing group /> }.into_any(),
+                    Decision::Review(id) => view! { <review::Review crew thing id /> }.into_any(),
+                    Decision::Agent(id) => view! { <record::Record crew thing id step=None /> }.into_any(),
+                })
+            }).into_any(),
+            Self::Tree { place, .. } => view! { <tree::Tree crew thing place /> }.into_any(),
+            Self::Record { id, step, .. } => view! { <record::Record crew thing id step /> }.into_any(),
             Self::All => view! { <follow::All crew thing /> }.into_any(),
             Self::Following(id) => view! { <Following crew thing id /> }.into_any(),
-            Self::Review { id, .. } => view! { <review::Review crew thing id /> }.into_any(),
             Self::Prepare(form) => view! { <start::Prepare crew thing form /> }.into_any(),
         }
     }
@@ -496,7 +539,7 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     let crew = Crew::of(world);
     crew.runs.with_untracked(|runs| {
         runs.iter()
-            .filter(|run| !reader::only_reads(run) && crew.in_place(run, place))
+            .filter(|run| !tree::belongs(run) && !reader::only_reads(run) && crew.in_place(run, place))
             .map(|run| follow::card(crew, run))
             .collect()
     })
@@ -507,34 +550,44 @@ pub fn runs(world: World) -> ReadSignal<Vec<Run>> {
     Crew::of(world).runs.read_only()
 }
 
-/// The alternatives that go first on the wall, in answer order.
-pub fn picture_choices(world: World, place: Place) -> Vec<(RunId, u32, akash_proto::Made)> {
-    let crew = Crew::of(world);
-    place.project.track();
-    crew.runs.with(|runs| {
-        let first = runs
-            .iter()
-            .filter(|run| crew.in_place(run, place))
-            .filter_map(|run| Some((&run.run_id, pictures::pictured(run)?)))
-            .max_by_key(|(_, q)| q.asked_ms);
-        let Some((id, q)) = first else {
-            return Vec::new();
-        };
-        q.choices
-            .iter()
-            .zip(0..)
-            .filter_map(|(choice, at)| Some((id.clone(), at, choice.picture.clone()?)))
-            .collect()
-    })
+pub fn are_known(world: World) -> ReadSignal<bool> {
+    Crew::of(world).is_known.read_only()
+}
+
+/// The other addressed field (a public reply) must leave its draft out of sight.
+pub fn is_writing(world: World) -> bool {
+    Crew::of(world).mail.is_writing()
+}
+
+pub fn say_to(world: World, run: RunId, pull: u64) -> ReadSignal<Option<akash_proto::RunSaid>> {
+    messages::say_to(world, run, pull)
+}
+
+pub fn receipt(world: World, run: &RunId, pull: u64) -> Option<String> {
+    messages::receipt_for(world, run, pull)
 }
 
 #[component]
-pub fn PictureAnswer(
-    run: RunId,
-    choice: u32,
-    #[prop(optional)] made: Option<akash_proto::MadeId>,
-) -> impl IntoView {
-    pictures::answer(Crew::of(World::expect()), run, choice, made)
+pub fn Attention(place: Place, #[prop(optional)] beside: Option<Signal<Vec<u64>>>) -> impl IntoView {
+    view! { <attention::Attention place beside=beside /> }
+}
+
+#[cfg(test)]
+pub fn example() -> Run {
+    sample::kite()
+}
+
+pub fn picture_choices(world: World, place: Place) -> Vec<(RunId, u32, akash_proto::Made)> {
+    pictures::picture_choices(world, place)
+}
+
+pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
+    pictures::picture_key(world, event)
+}
+
+#[component]
+pub fn PictureAnswer(run: RunId, choice: u32, made: akash_proto::MadeId) -> impl IntoView {
+    view! { <pictures::PictureAnswer run choice made /> }
 }
 
 /// One outcome, even when an earlier run changed after the newest one finished.
@@ -592,6 +645,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         }
         Deed::ReviewRun { run } => review::open(crew, &run),
         Deed::StopRun { run } => crew.stop(run),
+        Deed::SayToRuns { to, text } => messages::tell(crew, to, text),
         other => return Some(other),
     }
     None
@@ -612,9 +666,15 @@ pub fn hears(world: World, event: &StreamEvent) {
         let crew = Crew::of(world);
         let after = crew.cursor.get_value();
         crew.cursor.set_value(updates.cursor);
+        if updates.cursor < after {
+            crew.drafts.update_value(HashMap::clear);
+            crew.send_back.update_value(HashMap::clear);
+        }
         if updates.cursor < after || updates.present.is_some() || !updates.runs.is_empty() {
+            crew.mail.hear(updates, after);
             crew.runs.update(|runs| receive(runs, after, updates));
         }
+        crew.is_known.maybe_update(|known| !std::mem::replace(known, true));
     }
 }
 
@@ -642,6 +702,25 @@ fn question_id(run: &RunId, q: &RunQuestion) -> String {
     format!("run:{}:{}", run.0, q.first.0)
 }
 
+pub(crate) fn stuck(need: &Need) -> bool {
+    matches!(&need.from, NeedFrom::Run { run } if need.id == format!("run:{}:stuck", run.0))
+}
+
+pub(crate) fn action_label(world: World, need: &Need) -> Option<String> {
+    if let NeedFrom::PullRequest { number, .. } = &need.from {
+        return Some(format!("Look at {number}"));
+    }
+    let NeedFrom::Run { run } = &need.from else {
+        return None;
+    };
+    if need.offers.iter().any(|offer| matches!(&offer.deed, Deed::ReviewRun { run: id } if id == run))
+        && let Some(run) = Crew::of(world).find(run)
+    {
+        return Some(format!("Review {}", run.name));
+    }
+    super::flag::run_action(need).map(str::to_owned)
+}
+
 fn question_line(task: &str, names: &[String], q: &RunQuestion) -> String {
     let (last, others) = names.split_last().expect("a question has an agent");
     let who = if others.is_empty() {
@@ -658,10 +737,17 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
     let crew = Crew::of(world);
     let places = world.places.get();
     crew.runs.with(|runs| {
+        let mut waiting = HashMap::new();
         all.retain(|(need, _)| {
-            !matches!(&need.from, NeedFrom::Run { run } if
-                runs.iter().any(|r| r.run_id == *run && r.question.is_some())
-                && need.offers.iter().all(|offer| matches!(offer.deed, Deed::AnswerRun { .. })))
+            if let NeedFrom::Run { run } = &need.from
+                && !stuck(need)
+                && runs.iter().any(|r| r.run_id == *run && r.question.is_some())
+                && need.offers.iter().all(|offer| matches!(offer.deed, Deed::AnswerRun { .. }))
+            {
+                waiting.insert(need.id.clone(), need.clone());
+                return false;
+            }
+            true
         });
         let mut groups = together::waiting(runs);
         if history {
@@ -682,13 +768,17 @@ pub fn needs(world: World, all: &mut Vec<(Need, Key)>, history: bool) {
                 .iter()
                 .find(|p| crew.in_place(run, **p))
                 .or_else(|| places.iter().find(|p| p.desk))?;
-            let holds_up: Vec<_> = group.iter().map(|r| crew.label(r)).collect();
+            let id = question_id(&run.run_id, q);
+            if let Some(need) = waiting.remove(&id) {
+                return Some((need, place.key));
+            }
+            let names: Vec<_> = group.iter().map(|r| crew.label(r)).collect();
             let need = Need {
-                id: question_id(&run.run_id, q),
-                asks: question_line(&run.task, &holds_up, q),
+                asks: question_line(&run.task, &names, q),
+                holds_up: names,
+                id,
                 since_ms: q.asked_ms,
                 by_ms: None,
-                holds_up,
                 from: NeedFrom::Run {
                     run: run.run_id.clone(),
                 },
@@ -709,19 +799,22 @@ pub fn open_need(world: World, need: &Need, previous: Option<Thing>) -> Option<K
         .offers
         .iter()
         .any(|offer| matches!(&offer.deed, Deed::ReviewRun { run: id } if *id == run.run_id));
-    if !review && need.id != question_id(&run.run_id, run.question.as_ref()?) {
+    let blocked = stuck(need) && run.stuck.is_some();
+    if !review && !blocked && need.id != question_id(&run.run_id, run.question.as_ref()?) {
         return None;
     }
     if let Some(thing) = previous
-        && (review || !thing.id.with_value(|id| id == ATTENTION))
+        && (reader::only_reads(&run) && review || !thing.id.with_value(|id| id == ATTENTION))
     {
-        world.close(thing);
+        super::flag::leave(world, thing);
     }
     if world.trail.is(focus::Why::Needs) {
         world.trail.back_to(world, focus::Why::Needs);
     }
     if review {
         review::open(crew, &run.run_id);
+    } else if blocked || pictures::pictured(&run).is_some() {
+        crew.decide(&run, crew.label(&run), Decision::Agent(run.run_id.clone()));
     } else {
         crew.show(Asked::of(&run)?);
     }
@@ -753,16 +846,20 @@ pub fn press(world: World, key: &Pressed) -> bool {
     }
     let crew = Crew::of(world);
     match key.thing.map(|thing| thing.body.get_value()) {
-        Some(areas::Body::Agents(Body::Following(id))) => event.repeat() || crew.toggle(id),
+        Some(areas::Body::Agents(Body::Following(id) | Body::Record { id, .. })) => event.repeat() || crew.toggle(id),
         Some(areas::Body::Answer(body)) => body
             .reads()
             .is_some_and(|id| event.repeat() || crew.toggle(id)),
-        Some(areas::Body::Agents(Body::Question { .. })) => {
-            if !event.repeat() {
-                crew.toggle_question();
+        Some(areas::Body::Agents(Body::Decision { .. })) => match crew.current.get_untracked() {
+            Some(Decision::Question(_)) => {
+                if !event.repeat() {
+                    crew.toggle_question();
+                }
+                true
             }
-            true
-        }
+            Some(Decision::Agent(id)) => event.repeat() || crew.toggle(id),
+            _ => false,
+        },
         None | Some(areas::Body::Work(_))
             if world.inside.get_untracked() && !world.asking.is_open() =>
         {
