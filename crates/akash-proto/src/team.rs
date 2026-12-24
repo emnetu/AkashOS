@@ -63,9 +63,9 @@ pub enum RunAudience {
     Runs {
         runs: Vec<RunId>,
     },
-    /// This one and everyone below it. Here and in the next two, a tree gets it while the agent
-    /// at its top is at work or waits for an answer. Whoever has ended below isn't woken up. It
-    /// hears it when it goes on.
+    /// This one and everyone below it. Here and in the next two, a tree gets it unless the
+    /// agent at its top was applied, stopped or has failed. Whoever has ended in another one
+    /// isn't woken up. It hears it when it goes on.
     Tree {
         run: RunId,
     },

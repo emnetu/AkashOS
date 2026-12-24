@@ -41,7 +41,7 @@
         { "after": 17, "tells": "Night falls with every letter, and at the last door the moon is up. You decided that. One sentence in the fourth letter has to change for it." },
         { "after": 22, "done": { "why": "The moon is up in the last night, as you decided.", "report": { "to": "alder", "key": "night-moon", "text": "The last night is decided: the moon is up and you see everything. The doors need no lamps. But the fourth letter says that there was no moon." } } }
       ],
-      "shine": [{ "after": 7, "answers_as": "m18" }]
+      "shine": [{ "after": 7, "answers": { "text": "Mine has none. The light comes from behind." } }]
     },
     "alder": {
       "night-windows": [
