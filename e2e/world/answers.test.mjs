@@ -155,7 +155,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
   });
 }
 
-test("An answer that takes its time is waited for beside where someone is", async () => {
+test("A slow question offers Cancel at the field until its answer opens", async () => {
   const page = await desk();
   const large = await size(page);
   await page.route("**/api/ask", async route => {
@@ -165,8 +165,9 @@ test("An answer that takes its time is waited for beside where someone is", asyn
   await page.keyboard.press("Control+k");
   await page.keyboard.type("show my mail");
   await page.keyboard.press("Enter");
-  const cancel = page.locator(answer).getByRole("button", { name: "Cancel" });
+  const cancel = page.getByTestId("said").getByRole("button", { name: "Cancel" });
   await cancel.waitFor();
+  assert.equal(await page.locator(answer).count(), 0);
   assert.equal(await page.getByTestId("ask").inputValue(), "show my mail");
   await page.locator(`${answer} [data-testid=view]`).waitFor({ timeout: 5000 });
   await still(page);

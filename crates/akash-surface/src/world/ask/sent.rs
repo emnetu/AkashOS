@@ -11,12 +11,13 @@ use leptos::prelude::*;
 
 use super::Asking;
 use crate::world::{
+    answers::Body,
     areas,
     deeds::Said,
     state::{Thing, World},
 };
 
-/// An answer has its place long before that. If there is none, the words are a draft again.
+/// If nothing picked up the question, the words are a draft again.
 const GIVES_UP: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
@@ -29,6 +30,10 @@ pub struct Sent {
     pub(super) line: StoredValue<Option<Offer>>,
     /// How often something was sent.
     count: StoredValue<u32>,
+    /// A typed question has no place in the world until it actually has an answer.
+    pending: StoredValue<Option<Body>>,
+    /// Which submission has been waiting long enough to offer Cancel.
+    slow: RwSignal<Option<u32>>,
 }
 
 impl Sent {
@@ -38,7 +43,37 @@ impl Sent {
             missed: RwSignal::new(None),
             line: StoredValue::new(None),
             count: StoredValue::new(0),
+            pending: StoredValue::new(None),
+            slow: RwSignal::new(None),
         }
+    }
+
+    pub fn start(&self, body: Body) -> u32 {
+        self.pending.set_value(Some(body));
+        self.count.get_value()
+    }
+
+    pub fn waiting(&self, number: u32) {
+        if self.count.try_get_value() == Some(number) && self.pending.with_value(Option::is_some) {
+            self.slow.set(Some(number));
+        }
+    }
+
+    fn take(&self, number: u32) -> Option<Body> {
+        if self.count.try_get_value() != Some(number) {
+            return None;
+        }
+        let body = self.pending.try_update_value(Option::take)??;
+        self.slow.set(None);
+        Some(body)
+    }
+
+    fn cancel(&self, number: u32) -> bool {
+        let Some(body) = self.take(number) else {
+            return false;
+        };
+        body.stop();
+        true
     }
 
     /// Whether the words stand there as they were sent, and nobody has touched them since.
@@ -67,6 +102,7 @@ impl Asking {
     /// above them goes.
     pub(super) fn send(&self) {
         let sent = self.sent;
+        sent.cancel(sent.count.get_value());
         sent.missed.set(None);
         sent.waits.set(true);
         self.open.set(false);
@@ -74,12 +110,34 @@ impl Asking {
         let count = sent.count.get_value();
         set_timeout(
             move || {
-                if sent.waits.get_untracked() && sent.count.get_value() == count {
+                if sent.waits.get_untracked()
+                    && sent.count.get_value() == count
+                    && sent.pending.with_value(Option::is_none)
+                {
                     sent.waits.set(false);
                 }
             },
             GIVES_UP,
         );
+    }
+
+    /// A draft may be ahead of a successful answer. Cancelling, dismissing the field
+    /// or sending another question retires this submission.
+    pub fn arrived(&self, number: u32) -> bool {
+        self.sent.take(number).is_some()
+            && (self.sent.waits.get_untracked()
+                || self.open.get_untracked()
+                || !self.text.with_untracked(String::is_empty))
+    }
+
+    pub fn waiting(&self) -> Option<u32> {
+        self.sent.slow.get().filter(|_| self.sent.waits.get())
+    }
+
+    pub fn cancel(&self, world: World, number: u32) {
+        if self.sent.waits.get_untracked() && self.sent.cancel(number) {
+            self.end(world);
+        }
     }
 
     /// An answer has just got its place. If the words in the field are what it answers, they

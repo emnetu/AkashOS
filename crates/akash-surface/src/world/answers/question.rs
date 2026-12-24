@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use akash_proto::{Acted, Ask, Deed, DrillTarget, Item, ItemAction, ItemId, Offer, ProviderId};
+use akash_proto::{
+    Acted, Ask, Deed, DrillTarget, Item, ItemAction, ItemId, NoticeReason, Offer, ProviderId,
+};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -18,8 +20,7 @@ use crate::{
     },
 };
 
-/// What is put together on this computer is nearly always faster than this. So an answer
-/// appears where it stays, and only a slow one is waited for in the world.
+/// After this long the person sees where they can cancel the request.
 const SOON: Duration = Duration::from_millis(100);
 /// Something asked, and where its answer is to stand.
 pub struct Question {
@@ -62,16 +63,25 @@ impl Question {
         if coming.with_value(|coming| coming.contains(&id)) {
             return;
         }
-        coming.update_value(|coming| coming.push(id.clone()));
         let body = world.lasting(|| Body::new(world, asks));
-        // Whichever is first: the answer, or the time one waits without a word.
+        // A submitted question has a unique number and can wait at the field. A drill
+        // or project reading still gets its own place while it is under way.
+        let number = typed.then(|| world.asking.sent.start(body));
+        if !typed {
+            coming.update_value(|coming| coming.push(id.clone()));
+        }
         let stand = move || {
-            let first = coming.try_update_value(|coming| {
-                let count = coming.len();
-                coming.retain(|other| *other != id);
-                coming.len() < count
-            });
-            if first != Some(true) {
+            let first = match number {
+                Some(number) => world.asking.arrived(number),
+                None => {
+                    coming.try_update_value(|coming| {
+                        let count = coming.len();
+                        coming.retain(|other| *other != id);
+                        coming.len() < count
+                    }) == Some(true)
+                }
+            };
+            if !first {
                 return;
             }
             if let Some((question, said)) = body.miss(world) {
@@ -81,11 +91,14 @@ impl Question {
                     world.said.set(Some(said));
                     true
                 };
-                if told {
+                let miss = body.state.with_untracked(|state| {
+                    matches!(state, State::Nothing(notice) if notice.reason == NoticeReason::NothingFound)
+                });
+                if told || miss {
                     body.state.set(State::Gone);
                     return;
                 }
-                // A new draft owns the field. Keep the reply with its own question.
+                // A real answer or a retryable error still belongs with its own question.
             }
             let new = New {
                 id: id.clone(),
@@ -98,9 +111,13 @@ impl Question {
                 None => world.open(new, about),
             };
         };
-        let later = stand.clone();
-        body.begin(world, false, stand);
-        set_timeout(later, SOON);
+        if let Some(number) = number {
+            body.begin(world, false, stand);
+            set_timeout(move || world.asking.sent.waiting(number), SOON);
+        } else {
+            body.begin(world, false, stand.clone());
+            set_timeout(stand, SOON);
+        }
     }
 }
 

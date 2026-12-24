@@ -353,7 +353,7 @@ test("A search offered after a miss names the open project and waits for a press
   clean(page);
 });
 
-test("A miss that arrives after the first new letter leaves the draft and caret alone", async () => {
+test("A miss after the first new letter leaves the draft and opens nothing", async () => {
   const page = await overview();
   await page.route("**/api/ask", async route => {
     await page.keyboard.type("n");
@@ -361,13 +361,14 @@ test("A miss that arrives after the first new letter leaves the draft and caret 
   });
   await page.keyboard.press("Control+k");
   await page.keyboard.type("zebra crossing");
+  const reply = page.waitForResponse("**/api/ask");
   await page.keyboard.press("Enter");
-  await page.locator("[data-reason=nothing_found]").waitFor();
+  assert.match(await (await reply).text(), /"reason":"nothing_found"/);
   await still(page);
   await page.keyboard.type("ext");
   assert.equal(await field(page).inputValue(), "next");
   assert.equal(await line(page).textContent(), "");
-  assert.deepEqual(await said(page), ["zebra crossing"]);
+  assert.deepEqual(await said(page), []);
   clean(page);
 });
 
