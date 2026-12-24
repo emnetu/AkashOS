@@ -350,6 +350,7 @@ mod tests {
             answer: RunReply::Choice { choice: 0 },
             read_ms: None,
             used: None,
+            seen: None,
         };
         assert!(picked(q, 0));
         assert!(!picked(q, 1));
