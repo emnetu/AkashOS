@@ -97,6 +97,8 @@ pub async fn finish(
         }
         let pending = &s.conversation;
         pending.asked.send_replace(());
+        // Before taking the lines: whoever cancels finds them here or is heard.
+        let cancelled = pending.cancelled.subscribe();
         let lines = std::mem::take(&mut *pending.pending());
         let Some((first, _)) = lines.first() else {
             return Ok(None);
@@ -107,7 +109,7 @@ pub async fn finish(
                 .iter()
                 .all(|(line, asked)| *asked == Some(*id) && line.scope() == first.scope())
         });
-        Ok(Some((lines, provider, pending.cancelled.subscribe())))
+        Ok(Some((lines, provider, cancelled)))
     })
     .await?;
     let Some((lines, provider, mut cancelled)) = batch else {
