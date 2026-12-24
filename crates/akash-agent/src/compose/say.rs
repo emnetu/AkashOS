@@ -11,7 +11,7 @@ use super::text::{
     verb,
 };
 use crate::{
-    gather::{Answer, Finder, Gap, Group, Selection, unsaid::wanted, world::Tie},
+    gather::{Answer, Finder, Gap, Group, Selection, unsaid::asks, world::Tie},
     intent::{Asks, Clause, Intent, Scope, State, words::stem},
 };
 
@@ -220,10 +220,9 @@ impl Answer {
         said
     }
 
-    /// Whether a question is about one of these: "which platform".
+    /// Whether somebody asked for something that is nowhere, and didn't only name it.
     fn wants(&self, words: &[String]) -> bool {
-        let wanted = wanted(&self.request);
-        words.iter().any(|word| wanted.contains(word))
+        asks(&self.request) && !self.there(words)
     }
 
     /// What shares the most words with a question that nothing answers.
@@ -311,7 +310,7 @@ impl Answer {
                 };
                 (0..asked.len()).any(|at| bound(at) && missing.contains(&asked[at]))
             }
-            Some(Gap::Cannot(_)) => true,
+            Some(Gap::Unanswered | Gap::Cannot(_)) => true,
             _ => self.plan().is_some(),
         }
     }
@@ -654,6 +653,9 @@ impl Answer {
         }
         if self.gap == Some(Gap::Unknown) {
             return UNKNOWN.into();
+        }
+        if self.gap == Some(Gap::Unanswered) {
+            return "Nothing in the available items answers that question".into();
         }
         // "No unread email" would not be true.
         if let Some(unshown) = self.unshown() {

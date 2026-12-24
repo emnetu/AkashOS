@@ -90,6 +90,7 @@ pub fn Nothing(body: Body, notice: Notice) -> impl IntoView {
         title,
         detail,
         can_compose_locally,
+        ..
     } = notice;
     let shell = world.shell;
     let limited = move || reason == NoticeReason::UsageLimit && plan::using(shell);

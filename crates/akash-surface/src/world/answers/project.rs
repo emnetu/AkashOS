@@ -110,6 +110,7 @@ pub fn begin(body: Body, world: World, asked: Asked, arrived: impl FnOnce() + 's
             ),
             detail: untrack(|| whom::why(world)),
             can_compose_locally: false,
+            next: None,
         }));
         return arrived();
     };
@@ -197,6 +198,7 @@ pub fn refusal(title: String) -> Notice {
         title,
         detail: String::new(),
         can_compose_locally: false,
+        next: None,
     }
 }
 

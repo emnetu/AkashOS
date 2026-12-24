@@ -400,15 +400,11 @@ impl When {
     }
 
     /// "This month": the days of it until today for whatever looks back, and the rest of it for
-    /// plans. On a Sunday nobody asks about a week that is over, so for plans it has seven days.
+    /// plans. A week ends on Sunday, even when that is today.
     fn current(calendar: Calendar, name: &str) -> Self {
-        let ahead = match calendar.stretch {
-            Stretch::Week => (0, 6),
-            _ => (0, calendar.to),
-        };
         Self {
             calendar: Some(calendar),
-            ..Self::new((calendar.from, 0), ahead, format!("this {name}"))
+            ..Self::new((calendar.from, 0), (0, calendar.to), format!("this {name}"))
         }
     }
 
@@ -537,7 +533,7 @@ fn hour(text: &str) -> Option<i64> {
     Some(60 * if n < 7 { n + 12 } else { n })
 }
 
-fn clock(text: &str) -> Option<i64> {
+pub(crate) fn clock(text: &str) -> Option<i64> {
     let (body, shift) = match (text.strip_suffix("pm"), text.strip_suffix("am")) {
         (Some(body), _) => (body, Some(12)),
         (_, Some(body)) => (body, Some(0)),
@@ -1129,7 +1125,7 @@ mod tests {
             ("the day after tomorrow", (2, 2)),
             ("on Thursday", (2, 2)),
             ("next Thursday", (9, 9)),
-            ("this week", (0, 6)),
+            ("this week", (0, 5)),
             ("next week", (6, 12)),
             ("the weekend", (4, 5)),
             ("in 3 days", (3, 3)),
@@ -1149,6 +1145,20 @@ mod tests {
         assert!(afternoon.holds(1, Some((13 * 60, 14 * 60)), true));
         assert!(!afternoon.holds(1, Some((8 * 60, 9 * 60)), true));
         assert!(one("at 3pm").holds(4, Some((14 * 60, 16 * 60)), true));
+    }
+
+    #[test]
+    fn this_week_stops_on_the_local_sunday() {
+        // The same instant is Sunday in one place and Monday in the other.
+        let now = days(2026, 12, 28) * 86_400_000;
+        for (offset, back, ahead) in [(-60, (-6, 0), (0, 0)), (60, (0, 0), (0, 6))] {
+            let day = Day { now, offset };
+            let week = &find(&read("this week"), day)[0].1;
+            assert_eq!(week.back, back);
+            assert_eq!(week.ahead, ahead);
+            assert_eq!(find(&read("next week"), day)[0].1.ahead.0, ahead.1 + 1);
+            assert_eq!(find(&read("next 7 days"), day)[0].1.ahead, (0, 6));
+        }
     }
 
     #[test]

@@ -53,7 +53,7 @@ struct Fit {
 /// Below this, a kind, state, time or person does not fit.
 const FITS: f32 = 0.6;
 /// From here, a word is found in an item, if only through another word like it.
-const FOUND: f32 = 0.35;
+pub(super) const FOUND: f32 = 0.35;
 /// From here, what search by meaning found is worth trusting on its own.
 const MEANT: f32 = 0.35;
 /// How well meaning stands in for a word that is not there.

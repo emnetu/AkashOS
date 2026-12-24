@@ -295,7 +295,252 @@ fn what_is_said_is_offered_and_what_only_sounds_like_it_is_not() {
     );
 }
 
-/// About forty questions of developers about their own project, and those that only sound like it.
+#[test]
+fn no_match_has_no_project_action_or_suggestion() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    for query in [
+        "Who is the ruler of Asturias?",
+        "Did Kenji read the email?",
+        "Did I get an email from Dad about invoices?",
+        "When does the Kura Hall contract expire?",
+        "Which gate does the flight to Tokyo leave from?",
+        "what's on 8621",
+        "Unread email from Orellan about the launch",
+        "tasks about wisteria",
+        "How many preorders did we get in Quenvale this week?",
+        "Hinge drawing rev Z",
+        "notes about sleep.toml",
+        "Press kit --monochrome",
+    ] {
+        let request = AskRequest {
+            ask: Ask::Request {
+                request: query.into(),
+            },
+            utc_offset_min: TODAY.offset,
+            compose_locally: false,
+            beside: None,
+            memory: None,
+        };
+        // Stop before any provider could be called. A miss must never prepare a model turn.
+        let found = agent.found(&request, Some(ProviderId::Gpt), &mut Timing::default());
+        assert!(
+            matches!(
+                found,
+                Err(Notice {
+                    reason: NoticeReason::NothingFound,
+                    ..
+                })
+            ),
+            "{query}"
+        );
+        for at in ["", "harbor"] {
+            let here = here(at);
+            let request = GlanceRequest {
+                query: query.into(),
+                utc_offset_min: TODAY.offset,
+                at: here.at.clone(),
+                ..GlanceRequest::default()
+            };
+            let glance = agent
+                .glance(&request, here, &files, &|| {
+                    panic!("unrelated reader: {query}")
+                })
+                .unwrap();
+            assert!(glance.offers.is_empty(), "{query}: {:?}", glance.offers);
+            assert!(glance.hits.is_empty(), "{query}: {:?}", glance.headline);
+            assert!(glance.suggestions.is_empty(), "{query}");
+        }
+    }
+}
+
+#[test]
+fn the_window_alone_can_offer_to_remember_typed_words() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    for query in [
+        "Remember this: Blue Finch prefers ochre labels.",
+        "Remember that Harbor needs a new checkout.rs",
+        "REMEMBER THIS, fix the theme in Harbor",
+    ] {
+        let here = here("harbor");
+        let request = GlanceRequest {
+            query: query.into(),
+            at: here.at.clone(),
+            ..Default::default()
+        };
+        let glance = agent
+            .glance(&request, here, &|_| panic!("file search"), &|| {
+                panic!("reader")
+            })
+            .unwrap();
+        assert!(
+            glance.offers.is_empty() && glance.hits.is_empty() && glance.suggestions.is_empty()
+        );
+        assert!(glance.headline.is_none() && glance.detail.is_none());
+    }
+    for query in [
+        "I like green labels",
+        "Please remember my labels",
+        "Do you remember this?",
+        "The note says remember this: ochre",
+    ] {
+        let here = here("harbor");
+        let request = GlanceRequest {
+            query: query.into(),
+            at: here.at.clone(),
+            ..Default::default()
+        };
+        let glance = agent.glance(&request, here, &files, &reader).unwrap();
+        assert!(
+            !glance
+                .offers
+                .iter()
+                .any(|offer| matches!(offer.deed, Deed::Remember { .. } | Deed::EnableMemory))
+        );
+    }
+}
+
+#[test]
+fn project_needs_never_preview_sample_obligations() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let mut here = here("harbor");
+    for waiting in [false, true] {
+        if waiting {
+            here.places[0].standing.needs.push(Need {
+                id: "choice".into(),
+                asks: "Choose a colour".into(),
+                since_ms: TODAY.now,
+                by_ms: None,
+                holds_up: vec!["Harbor".into()],
+                from: NeedFrom::Run {
+                    run: RunId("practice".into()),
+                },
+                offers: vec![],
+            });
+        }
+        for ask in [
+            "What needs me?",
+            "Who is waiting for me?",
+            "What needs me today?",
+        ] {
+            for end in 0..=ask.len() {
+                let query = &ask[..end];
+                let request = GlanceRequest {
+                    query: query.into(),
+                    at: here.at.clone(),
+                    seq: end as u32,
+                    ..Default::default()
+                };
+                let glance = agent
+                    .glance(&request, here.clone(), &files, &reader)
+                    .unwrap();
+                assert_eq!(glance.seq, end as u32);
+                assert!(
+                    glance.hits.is_empty() && glance.suggestions.is_empty(),
+                    "{query}"
+                );
+                assert!(
+                    glance.headline.is_none() && glance.detail.is_none(),
+                    "{query}"
+                );
+                if end == ask.len() {
+                    assert_eq!(glance.offers.len(), 1);
+                    assert_eq!(
+                        glance.offers[0].deed,
+                        Deed::Ask {
+                            request: ask.into()
+                        }
+                    );
+                    assert!(!glance.offers[0].effect.contains("your"));
+                }
+            }
+        }
+    }
+    for query in [
+        "What needs a reply?",
+        "open tasks",
+        "Open the note about packing",
+    ] {
+        let request = GlanceRequest {
+            query: query.into(),
+            at: here.at.clone(),
+            ..Default::default()
+        };
+        let glance = agent
+            .glance(&request, here.clone(), &files, &reader)
+            .unwrap();
+        assert!(glance.hits.iter().any(|hit| hit.item.sample), "{query}");
+        assert!(glance.headline.unwrap().starts_with("Sample"), "{query}");
+    }
+}
+
+/// An empty list of project actions leaves Enter on the ordinary question.
+/// Check both the preview and what that question really opens.
+#[test]
+fn an_open_project_leaves_local_answers_reachable() {
+    let fs = planted(TODAY);
+    for (query, id, detail) in [
+        ("when is the launch", "event-moth-launch", "18:30"),
+        ("who is coming to the launch", "event-moth-launch", "Noor"),
+        ("when do I fly home", "event-flight-home", "11:10"),
+        ("what time is the dentist", "event-dentist", "08:40"),
+        (
+            "what's the final headcount for the hall",
+            "email-venue-headcount",
+            "Kenji needs the headcount",
+        ),
+        (
+            "what's in the press kit",
+            "file-press-kit",
+            "six final shots",
+        ),
+        ("where does the price come from", "note-pricing", "240"),
+    ] {
+        let agent =
+            Agent::new(fs.clone(), Arc::new(MemoryKernel::new(TODAY.now).unwrap())).unwrap();
+        let here = here("harbor");
+        let request = GlanceRequest {
+            query: query.into(),
+            utc_offset_min: TODAY.offset,
+            at: here.at.clone(),
+            ..Default::default()
+        };
+        let glance = agent.glance(&request, here, &files, &reader).unwrap();
+        assert!(glance.offers.is_empty(), "{query}");
+        assert_eq!(
+            glance.hits.first().map(|h| h.item.id.as_str()),
+            Some(id),
+            "{query}"
+        );
+        assert!(crate::about(query, None).is_none());
+        let ask = AskRequest {
+            ask: Ask::Request {
+                request: query.into(),
+            },
+            utc_offset_min: TODAY.offset,
+            compose_locally: true,
+            beside: None,
+            memory: None,
+        };
+        let (view, telling) = agent.found(&ask, None, &mut Timing::default()).unwrap();
+        assert!(telling.is_none());
+        assert_eq!(view.cards[0].items[0].id.as_str(), id, "{query}");
+        assert!(view.summary.unwrap().contains(detail), "{query}");
+    }
+}
+
+/// Questions about an open project and those that only sound like it.
 #[test]
 fn a_question_about_the_project_goes_to_whoever_can_read_it() {
     let text = match std::env::var("AKASH_PROJECT_QUESTIONS") {

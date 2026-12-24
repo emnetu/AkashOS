@@ -67,7 +67,10 @@
 [harbor] we should rename settings.rs => agent harbor: rename settings.rs
 [harbor] let's add dark mode => agent harbor: add dark mode
 [harbor] fix the typo in the readme please => agent harbor: fix the typo in the readme
-[harbor] fix the ty => agent harbor: fix the ty
+[harbor] fix the ty => nothing
+[harbor] fix the garden gate => nothing
+[harbor] add milk to the shopping list => nothing
+[harbor] move the sofa upstairs => nothing
 [harbor] add a page to akash-notes => agent akash-notes: add a page to akash-notes
 
 ## a task from further away

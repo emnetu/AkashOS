@@ -41,7 +41,7 @@ pub(crate) struct Told {
 
 /// Verbs that nearly always mean software.
 const SOFTWARE: &str = "refactor implement debug lint compile inline optimise optimize migrate";
-/// Verbs that change something. In a project that is enough, unless something of theirs is meant.
+/// Verbs that change something. The object still has to fit the project.
 const DOES: &str =
     "fix repair add rename remove delete create replace upgrade move split merge extract
     port improve simplify speed_up clean_up tidy_up set_up hook_up wire handle support validate
@@ -82,13 +82,13 @@ const FILES_DO: &[&str] = &[
 ];
 /// What software is made of, and what goes wrong with it.
 const PARTS: &str = "code test typo bug function method class module package crate library dependency
-    import type api endpoint route query schema migration database cache log config script build
+    import type api endpoint route query schema migration database cache log config script build rebuild
     linter formatter warning error crash exception parser compiler server client frontend backend readme docs changelog
     comment branch version widget button header footer menu page form field input modal dialog sidebar navbar
     component toggle tooltip spinner animation scroll login logout signup dashboard settings layout
     style css font theme icon state variable constant file folder syntax regex string loop leak async
     callback argument parameter interface feature app website site screen timeout token session selector
-    struct enum trait macro handler middleware";
+    struct enum trait macro handler middleware dependencies worker queue ci editor jquery rust";
 
 /// Whether software is made of this, or it goes wrong with it.
 pub(crate) fn is_software(word: &str) -> bool {
@@ -280,7 +280,13 @@ fn asked(text: &str, here: &Here, files: Files<'_>, told: &dyn Fn() -> Told) -> 
     let part = part.is_some_and(|word| about(&word) && !kind(word));
     let meant = !outside
         && match here_is {
-            Some(_) if has(DOES, &verb) => software || !theirs,
+            Some(_) if has(DOES, &verb) => {
+                // A project can gain a feature it doesn't have a file for yet.
+                let feature = rest
+                    .iter()
+                    .any(|word| has("support translations license gallery cart", word));
+                software || !theirs && feature
+            }
             Some(_) => software && (part || !(mine && has(ASKS, &verb))),
             None => software && !item,
         };

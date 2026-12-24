@@ -90,6 +90,7 @@ impl Answer {
                     detail: "Something went wrong inside AkashOS. What you see here is right."
                         .into(),
                     can_compose_locally: false,
+                    next: None,
                 },
             },
             Stage::Waiting => AgentEvent::Notice {
@@ -98,6 +99,7 @@ impl Answer {
                     title: "That didn't work".into(),
                     detail: "Something went wrong inside AkashOS. Your things are safe.".into(),
                     can_compose_locally: false,
+                    next: None,
                 },
             },
             Stage::Answered | Stage::Finished => AgentEvent::Done {
@@ -149,6 +151,7 @@ mod tests {
                 title: "Nothing found".into(),
                 detail: "Try another name.".into(),
                 can_compose_locally: false,
+                next: None,
             },
         }
     }

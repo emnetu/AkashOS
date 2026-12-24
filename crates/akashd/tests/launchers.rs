@@ -16,14 +16,19 @@ struct Outcome {
     browser: Option<String>,
 }
 
+/// A folder to work in, and what Docker says about its Linux.
+type Folder<'a> = Option<(&'a Path, &'a str)>;
+
 /// Starts AkashOS for a person whose files are in `home`, as if it already ran.
 #[cfg(unix)]
-fn start(tools: &Path, home: &Path) -> Outcome {
+fn start(tools: &Path, home: &Path, folder: Folder) -> Outcome {
     use std::os::unix::fs::PermissionsExt;
 
     const DOCKER: &str = r#"#!/bin/sh
 case "$1 $2 $*" in
   "version --format "*) echo 29.10.2 ;;
+  "info --format "*OperatingSystem*) echo Docker Desktop ;;
+  "info --format "*) echo "16000000000 8 $LINUX" ;;
   "image inspect "*) echo same ;;
   "container inspect "*Labels*) ;;
   "container inspect "*) echo "true akashos same" ;;
@@ -49,14 +54,15 @@ esac
         .env("HOME", home)
         .env("DISPLAY", ":0")
         .env_remove("XDG_DATA_HOME");
-    run(command, tools)
+    run(command, tools, folder)
 }
 
 /// Starts AkashOS for a person whose files are in `home`, as if it already ran.
 #[cfg(windows)]
-fn start(tools: &Path, home: &Path) -> Outcome {
+fn start(tools: &Path, home: &Path, folder: Folder) -> Outcome {
     const DOCKER: &str = "@echo off
 if \"%1\"==\"version\" echo linux
+if \"%1\"==\"info\" echo 16000000000 8 %LINUX%
 if \"%1 %2\"==\"image inspect\" echo same
 if \"%1 %2\"==\"port akashos\" echo 127.0.0.1:7999
 if \"%1 %2\"==\"container inspect\" echo %* | findstr /C:Labels >nul || echo true akashos same
@@ -68,7 +74,7 @@ exit /b 0
 function global:Start-Process([string]$Program, [string[]]$ArgumentList) {
     [IO.File]::WriteAllLines($env:OPENED, [string[]](@($Program) + $ArgumentList))
 }
-& .\\akash.ps1 *>&1 | Out-String
+& .\\akash.ps1 @args *>&1 | Out-String
 ";
     fs::write(tools.join("docker.cmd"), DOCKER.replace('\n', "\r\n")).unwrap();
     fs::write(tools.join("start.ps1"), DRIVER).unwrap();
@@ -77,15 +83,21 @@ function global:Start-Process([string]$Program, [string[]]$ArgumentList) {
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(tools.join("start.ps1"))
         .env("LOCALAPPDATA", home);
-    run(command, tools)
+    run(command, tools, folder)
 }
 
-fn run(mut command: Command, tools: &Path) -> Outcome {
+fn run(mut command: Command, tools: &Path, folder: Folder) -> Outcome {
     let source = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo names this folder");
     let opened = tools.join("opened");
     let mut path = tools.as_os_str().to_owned();
     path.push(if cfg!(windows) { ";" } else { ":" });
     path.push(std::env::var_os("PATH").unwrap_or_default());
+    if let Some((folder, linux)) = folder {
+        command
+            .arg(folder)
+            .env("AKASH_FOLDERS", "1")
+            .env("LINUX", linux);
+    }
     let output = command
         .current_dir(Path::new(&source).join("../.."))
         .env("PATH", path)
@@ -137,7 +149,7 @@ fn a_private_page_brings_the_ticket_to_the_browser() {
     let tools = tempfile::tempdir().unwrap();
     let home = tools.path().join("J\u{f6}rg's files #1");
     fs::create_dir(&home).unwrap();
-    let outcome = start(tools.path(), &home);
+    let outcome = start(tools.path(), &home, None);
     let browser = outcome
         .browser
         .unwrap_or_else(|| panic!("no window: {}", outcome.said));
@@ -166,7 +178,7 @@ fn a_private_page_brings_the_ticket_to_the_browser() {
         );
         // One that others may read is replaced, not filled again.
         fs::set_permissions(&page, fs::Permissions::from_mode(0o644)).unwrap();
-        start(tools.path(), &home);
+        start(tools.path(), &home, None);
         assert_eq!(
             fs::metadata(&page).unwrap().permissions().mode() & 0o777,
             0o600
@@ -179,7 +191,7 @@ fn no_window_opens_when_its_page_cannot_be_saved() {
     let tools = tempfile::tempdir().unwrap();
     let home = tools.path().join("a file, not a folder");
     fs::write(&home, "").unwrap();
-    let outcome = start(tools.path(), &home);
+    let outcome = start(tools.path(), &home, None);
     assert_eq!(outcome.browser, None);
     assert!(
         outcome.said.contains("it couldn't be saved"),
@@ -187,4 +199,27 @@ fn no_window_opens_when_its_page_cannot_be_saved() {
         outcome.said
     );
     assert!(!outcome.said.contains(TICKET), "{}", outcome.said);
+}
+
+#[test]
+fn a_folder_needs_a_linux_that_can_keep_programs_in_it() {
+    let tools = tempfile::tempdir().unwrap();
+    let project = tools.path().join("project");
+    let home = tools.path().join("home");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&home).unwrap();
+    for (linux, new_enough) in [
+        ("2 4.18.0-553.el8.x86_64", false),
+        ("2 5.5.19", false),
+        ("1 5.15.167.4-microsoft-standard-WSL2", false),
+        ("2 5.6.0", true),
+        ("2 5.15.167.4-microsoft-standard-WSL2", true),
+        ("2 10.1.0", true),
+    ] {
+        let said = start(tools.path(), &home, Some((&project, linux))).said;
+        // A new one gets as far as the question, which nobody answers here.
+        assert_eq!(said.contains("Nothing was changed."), new_enough, "{said}");
+        let refused = said.contains("AkashOS needs Linux 5.6 or newer with cgroup v2");
+        assert_eq!(refused, !new_enough, "{said}");
+    }
 }

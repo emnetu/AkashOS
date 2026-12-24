@@ -11,7 +11,7 @@ use super::{
     text::{away, capital, count, list, number, uncapital},
 };
 use crate::{
-    gather::{Answer, Group},
+    gather::{Answer, Group, facts::Given},
     intent::{
         Asks, Clause, Order, Part, Shape, When,
         when::{Calendar, Stretch},
@@ -165,7 +165,25 @@ impl Answer {
                 _ => days.when.map_or(String::new(), |when| when.said.clone()),
             };
             match (missing, calendar.stretch) {
-                (Some(r), _) => return format!("in the {} days of {name} on record", r.recorded),
+                (Some(r), stretch) => {
+                    let start = self.day.distance(r.from_ms);
+                    let end = self.day.distance(r.to_ms);
+                    if end - start + 1 == r.recorded as i64 && !going_on {
+                        let unit = match stretch {
+                            Stretch::Week => "week",
+                            Stretch::Month => "month",
+                            Stretch::Quarter => "quarter",
+                            Stretch::Year => "year",
+                        };
+                        let dates = self.day.dates(start, end);
+                        return if start == end {
+                            format!("on {dates}, the only day on record that {unit}")
+                        } else {
+                            format!("from {dates}, the only days on record that {unit}")
+                        };
+                    }
+                    return format!("in the {} days of {name} on record", r.recorded);
+                }
                 (None, Stretch::Month | Stretch::Year) if going_on => return format!("in {name}"),
                 (None, _) if going_on => return name,
                 _ => {}
@@ -236,7 +254,7 @@ impl Answer {
                 "night" => ", and that's only last night".to_owned(),
                 _ => ", and that's only today".to_owned(),
             },
-            Some(it) if it.stretch == Stretch::Quarter => {
+            Some(it) if it.stretch == Stretch::Quarter && reading.recorded == reading.asked => {
                 format!(", since {}", self.day.date(it.from))
             }
             _ => String::new(),
@@ -247,6 +265,12 @@ impl Answer {
             (Rollup::Last, _) if days.ago == 0 => format!("{figure} now"),
             (Rollup::Mean, Unit::Hours | Unit::Minutes) if days.days > 1 => {
                 format!("{figure} a {} {over}", self.beat(item))
+            }
+            (Rollup::Mean, Unit::Percent) if metric.step_ms == DAY && days.days > 1 => {
+                format!(
+                    "The daily average for {} was {value} {over}{so_far}",
+                    item.title
+                )
             }
             (_, Unit::Rating { .. } | Unit::Percent) => format!("{}: {value} {over}", item.title),
             _ => format!("{figure} {over}{so_far}"),
@@ -262,11 +286,15 @@ impl Answer {
                 ago: days.ago + 1,
                 when: None,
             };
+            let reading = self.reading(metric, finished)?;
             let over = match days.calendar() {
+                _ if reading.recorded < reading.asked => {
+                    format!("over the {} recorded days before today", reading.recorded)
+                }
                 Some(_) => format!("{}, without today", self.over(item, days, Some(&whole))),
                 None => format!("over the {} days before today", finished.days),
             };
-            (self.reading(metric, finished)?, over)
+            (reading, over)
         } else {
             let over = self.over(item, days, Some(&whole));
             (whole, over)
@@ -364,6 +392,11 @@ impl Answer {
     }
 
     pub(super) fn metrics(&self, group: &Group, items: &[&Item]) -> Said {
+        let items = if items.len() > 3 {
+            &items[..self.card(group, 0).items.len()]
+        } else {
+            items
+        };
         let metrics: Vec<(&Item, &Metric)> = items
             .iter()
             .filter_map(|i| match &i.body {
@@ -378,6 +411,27 @@ impl Answer {
         }
     }
 
+    /// No relationship between independent series is part of the contract.
+    /// A mean of daily rates cannot supply the share over the whole period.
+    pub(crate) fn missing_share(&self, group: &Group) -> bool {
+        let clause = &group.clause;
+        let [only] = group.items.as_slice() else {
+            return false;
+        };
+        let ItemBody::Metric(metric) = &self.item(*only).body else {
+            return false;
+        };
+        metric.unit == Unit::Percent
+            && metric.rollup == Rollup::Mean
+            && metric.step_ms == DAY
+            && self.days(group, metric).days > 1
+            && !clause.asks(Asks::Average)
+            && clause
+                .parts
+                .iter()
+                .any(|p| !p.not && Given::asked(&p.said) == Some(Given::Share))
+    }
+
     fn metric(&self, group: &Group, item: &Item, metric: &Metric) -> Said {
         let clause = &group.clause;
         let days = self.days(group, metric);
@@ -385,8 +439,19 @@ impl Answer {
             return Said::new(self.unknown(item, metric, days), None);
         };
         let measure = self.measure(item, metric, days, &reading);
+        if self.missing_share(group) {
+            return Said::new(
+                "The share for the whole period can't be calculated from daily rates alone",
+                measure,
+            );
+        }
         let moved = self.moved(item, metric, &reading, days);
-        let story = metric.story.clone().or_else(|| self.stands_out(&reading));
+        let story = metric
+            .story
+            .as_ref()
+            .filter(|_| days.when.is_none())
+            .cloned()
+            .or_else(|| self.stands_out(&reading));
         let sentence = moved.as_ref().map(|m| m.sentence(""));
         let next = sentence.clone().or_else(|| story.clone());
         // "How many trial lamps are out there" is in the story, not in the figure.
@@ -394,7 +459,8 @@ impl Answer {
             let at = self.world.find(&item.id);
             at.is_some_and(|at| self.world.counts(at, &p.echoes))
         };
-        if !clause.topics().any(counts)
+        if days.when.is_none()
+            && !clause.topics().any(counts)
             && let Some(quantity) = self.quantity_in(clause, item)
         {
             return Said::new(quantity, measure);
@@ -464,25 +530,34 @@ impl Answer {
         let n = self.day.distance(mark.at_ms);
         let which = if high { "best" } else { "worst" };
         let (beat, date) = (self.beat(item), self.day.date(n));
-        let figure = self.figure(item, metric, &mark.text.to_string());
+        let mut value = mark.text.to_string();
+        if metric.unit == Unit::Percent && (mark.value * 100.0).fract() == 0.0 {
+            value = format!("{}%", mark.value);
+        }
+        let figure = self.figure(item, metric, &value);
         let when = if n == 0 && beat == "night" {
             "last night".into()
         } else {
             format!("{date}, {}", away(n))
         };
-        let point = format!("The {which} {beat} was {when}, with {figure}");
+        let ongoing = reading.unfinished && mark.at_ms == reading.to_ms;
+        let point = if ongoing {
+            format!("Today is the {which} {beat} so far, with {figure}")
+        } else {
+            format!("The {which} {beat} was {when}, with {figure}")
+        };
         let frame = format!(
             "The {which} {beat} {}",
             self.over(item, days, Some(reading))
         );
-        let story = metric.story.clone().filter(|_| high);
         let measure = self.measure(item, metric, days, reading);
         let on = if n == 0 && beat == "night" {
             "last night".into()
         } else {
             format!("on {date}")
         };
-        Some(Said::new(point, story.unwrap_or(measure)).headed(format!("{figure} {on}"), frame))
+        let on = if ongoing { "today so far".into() } else { on };
+        Some(Said::new(point, measure).headed(format!("{figure} {on}"), frame))
     }
 
     /// "Yes, up 38% on the week before."
@@ -641,10 +716,11 @@ impl Answer {
             .filter_map(|(item, metric)| Some((*item, *metric, self.reading(metric, days)?)))
             .collect();
         let Some((lead, _, first)) = readings.first() else {
-            return Said::new(self.unknown(metrics[0].0, metrics[0].1, days), None);
+            let over = self.over(metrics[0].0, days, None);
+            return Said::new(format!("No readings for these numbers {over}"), None);
         };
         if metrics.len() > 3 {
-            return self.movers(&readings, days);
+            return self.movers(&readings, days, metrics.len());
         }
         let values: Vec<String> = readings
             .iter()
@@ -693,90 +769,118 @@ impl Answer {
         }
     }
 
-    /// With everything on show, what moved is worth more than eight numbers.
-    fn movers(&self, readings: &[(&Item, &Metric, Reading)], days: Days<'_>) -> Said {
-        let mut moves: Vec<Move> = vec![];
-        for (item, metric, r) in readings {
-            let Some(change) = r.change.as_ref().ok() else {
-                continue;
+    /// Count the same changes that the rows show. Relative size is only for
+    /// choosing which increases or decreases to name.
+    fn movers(&self, readings: &[(&Item, &Metric, Reading)], days: Days<'_>, shown: usize) -> Said {
+        let (mut up, mut down, mut level) = (0, 0, 0);
+        let (mut early, mut short, mut gaps) = (0, 0, 0);
+        let mut moves = vec![];
+        for (item, metric, reading) in readings {
+            let change = match &reading.change {
+                Ok(change) => change,
+                Err(why) => {
+                    match why {
+                        NoChange::TooEarly => early += 1,
+                        NoChange::TooShort => short += 1,
+                        NoChange::Gaps => gaps += 1,
+                    }
+                    continue;
+                }
             };
-            let grown = (change.now - change.before) / change.before.abs().max(1e-9);
-            if let Some(moved) = self.moved(item, metric, r, days) {
-                // Up is good for sales and bad for complaints.
-                let good = if metric.higher_is_better {
-                    grown
-                } else {
-                    -grown
-                };
-                let noun = self.noun(item);
-                moves.push(Move {
-                    noun,
-                    grown,
-                    good,
-                    moved,
-                });
+            match change.direction {
+                Direction::Up => up += 1,
+                Direction::Down => down += 1,
+                Direction::Level => {
+                    level += 1;
+                    continue;
+                }
             }
+            let delta = change.now - change.before;
+            let grown = (change.before > 0.0).then(|| delta / change.before);
+            let size = grown.unwrap_or_else(|| delta.signum());
+            moves.push(Move {
+                noun: self.noun(item),
+                grown,
+                direction: change.direction,
+                good: if metric.higher_is_better { size } else { -size },
+            });
+        }
+        let over = self.over(readings[0].0, days, None);
+        let all = count(shown, "number");
+        let mut detail = vec![];
+        let compared = [(up, "up"), (down, "down"), (level, "level")];
+        let mut compared = compared.into_iter().filter(|(n, _)| *n > 0).peekable();
+        if let Some(&(n, _)) = compared.peek() {
+            let is = if n == 1 { "is" } else { "are" };
+            let counts: Vec<_> = compared
+                .map(|(n, way)| format!("{} {way}", number(n)))
+                .collect();
+            let counts = list(&counts).replacen(' ', &format!(" {is} "), 1);
+            detail.push(format!("Of the {all} {over}, {counts}"));
+        }
+        if early > 0 {
+            detail.push(format!("It's too early to compare {}", number(early)));
+        }
+        if short > 0 {
+            detail.push(format!(
+                "There's too little history to compare {}",
+                number(short)
+            ));
+        }
+        if gaps > 0 {
+            detail.push(format!("Too many gaps to compare {}", number(gaps)));
+        }
+        if shown > readings.len() {
+            detail.push(format!("No reading for {}", number(shown - readings.len())));
+        }
+        if moves.is_empty() {
+            let point = if level == 0 {
+                format!("No comparison for the {all} {over}")
+            } else {
+                detail.remove(0)
+            };
+            return Said::new(point, (!detail.is_empty()).then(|| detail.join(". ")));
         }
         moves.sort_by(|a, b| b.good.total_cmp(&a.good));
-        let all = count(readings.len(), "number*");
-        let best: Vec<&Move> = moves.iter().filter(|it| it.good > LEVEL).collect();
-        let worst = moves.last().filter(|it| it.good < -LEVEL);
-        let Some(first) = best.first().copied().or(worst) else {
-            return match moves.is_empty() {
-                true => Said::new(format!("{all} tracked"), None),
-                false => Said::new(format!("All {all} are about level"), first_frame(&moves)),
-            };
-        };
-        // "Site visits and Moth preorders about doubled", when both did.
-        let alike = best.iter().take(2).filter(|it| it.did() == first.did());
-        let alike: Vec<String> = alike.map(|it| it.noun.clone()).collect();
-        let point = match alike.as_slice() {
-            [] => first.says(),
-            nouns => did(&list(nouns), nouns.len() > 1, first.did()),
-        };
-        let point = match worst.filter(|_| !alike.is_empty()) {
-            Some(worst) => format!("{point}, {}", worst.says()),
-            None => point,
-        };
-        let up = moves.iter().filter(|it| it.grown > LEVEL).count();
-        let down = moves.iter().filter(|it| it.grown < -LEVEL).count();
-        let level = readings.len() - up - down;
-        let counted = [(up, "up"), (down, "down"), (level, "level")];
-        let counted = counted.iter().filter(|(n, _)| *n > 0);
-        let counted: Vec<String> = counted
-            .map(|(n, way)| format!("{} {way}", number(*n)))
-            .collect();
-        let is = if counted[0].starts_with("one ") {
-            "is"
-        } else {
-            "are"
-        };
-        let counted = list(&counted).replacen(' ', &format!(" {is} "), 1);
-        let rest = format!("Of your {all}, {counted}");
-        let frame = first_frame(&moves);
-        let detail = frame
+        let first = &moves[0];
+        let strong = moves
             .iter()
-            .fold(rest.clone(), |all, frame| format!("{all}. {frame}"));
-        Said::new(capital(&point), detail.clone()).headed(capital(&point), detail)
+            .take(2)
+            .filter(|it| it.good > 0.0 && it.did() == first.did());
+        let names: Vec<_> = strong.map(|it| it.noun.clone()).collect();
+        let point = if names.is_empty() {
+            moves.last().unwrap().says()
+        } else {
+            let point = did(&list(&names), names.len() > 1, first.did());
+            match moves.last().filter(|it| it.good < 0.0) {
+                Some(worst) => format!("{point}, {}", worst.says()),
+                None => point,
+            }
+        };
+        Said::new(capital(&point), detail.join(". "))
     }
 }
-
-/// Less than this is no movement.
-const LEVEL: f64 = 0.02;
 
 /// How one of many numbers moved.
 struct Move {
     noun: String,
     /// 0.93 for 93% more.
-    grown: f64,
+    grown: Option<f64>,
+    direction: Direction,
     /// The same, with less of something bad as something good.
     good: f64,
-    moved: Moved,
 }
 
 impl Move {
     fn did(&self) -> &'static str {
-        match self.grown {
+        let Some(grown) = self.grown else {
+            return if self.direction == Direction::Up {
+                "up"
+            } else {
+                "down"
+            };
+        };
+        match grown {
             it if it > 2.2 => "more than tripled",
             it if it > 1.8 => "about tripled",
             it if it > 1.2 => "more than doubled",
@@ -798,16 +902,6 @@ fn did(noun: &str, many: bool, what: &str) -> String {
         ("up" | "down", false) => format!("{noun} is {what}"),
         _ => format!("{noun} {what}"),
     }
-}
-
-/// What all of it was measured over. Nights and days are the same stretch, and days say more.
-/// Most of all it has to be said when only some of them are finished.
-fn first_frame(moves: &[Move]) -> Option<String> {
-    let days = |it: &&Move| it.moved.before.contains(" day");
-    let covered = |it: &&Move| it.moved.cover.is_some();
-    let first = moves.iter().filter(days).find(covered);
-    let first = first.or_else(|| moves.iter().find(days));
-    first.or(moves.first()).map(|it| it.moved.frame())
 }
 
 /// "sleep numbers", "numbers for Moth preorders"

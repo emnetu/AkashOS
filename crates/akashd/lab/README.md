@@ -1,8 +1,12 @@
-# The container on a PC that can't run Docker
+# The container on a PC without Docker
 
-The PC this was built on has virtualization turned off and no admin rights, so Docker
-can't run on it. Here a small Linux computer with the real Docker Engine runs in QEMU,
-which translates every instruction in software. Windows reaches it at `127.0.0.1`.
+There is no Docker on the PC this was built on. Here a small Linux computer with the real
+Docker Engine runs in QEMU, and Windows' own virtualization runs its programs at the PC's
+speed. Where that is turned off, QEMU translates every instruction in software, which takes
+many times longer. Windows reaches it at `127.0.0.1`.
+
+A WSL2 machine starts in seconds too, but its Linux on this PC is 5.4.72 with cgroup v1. That
+is too old for a folder, and `wsl --update` would change every WSL2 machine here.
 
 From the repository's folder, this builds the current source, starts it at
 <http://127.0.0.1:7803> and opens its window:
@@ -11,11 +15,11 @@ From the repository's folder, this builds the current source, starts it at
 powershell -ExecutionPolicy Bypass -File crates\akashd\lab\lab.ps1
 ```
 
-Add `stop` to stop AkashOS, or `off` to shut the emulated computer down as well: it takes
-over 5 GB of this PC's memory while it runs. Pins and settings are kept, and so is
-everything compiled so far if it is shut down during a build. Once the emulated computer
-is ready, `lab.ps1` runs the same `akash.cmd` as everyone else, with only the port and
-Docker's address changed.
+Add `on` to start only the virtual computer, `stop` to stop AkashOS, or `off` to shut the
+virtual computer down as well: it takes up to 6 GB of this PC's memory while it runs. Pins
+and settings are kept, and so is everything compiled so far if it is shut down during a
+build. Once the virtual computer is ready, `lab.ps1` runs the same `akash.cmd` as everyone
+else, with only the port and Docker's address changed.
 
 `prove.ps1`, started the same way while AkashOS runs, checks the image that `lab.ps1`
 built: size, start, privileges, how a window gets in, the surface, requests from other
@@ -28,7 +32,7 @@ will use.
 ## With a folder to work in
 
 While `AKASH_FOLDERS=1` is set, the start scripts take a folder: `./akash FOLDER`. That
-folder has to be on the computer that runs Docker, so here it is one in the emulated
+folder has to be on the computer that runs Docker, so here it is one in the virtual
 computer. These scripts are started like `prove.ps1`, also while AkashOS runs. They make an
 ordinary account there, give it the source of the last commit, and start AkashOS from there
 with a folder of its own:
@@ -65,19 +69,23 @@ Open `http://127.0.0.1:7803/#enter=` with the ticket after it. A script trades t
 for a proof and sends that with every request, as `Enter-Window` and `Send` in `checks.ps1`
 do. After a restart of AkashOS, both need a new ticket.
 
-## What is emulated
+## What runs where
 
 | Part | Where it runs |
 | --- | --- |
-| Linux, Docker Engine, the build, `akashd` in its container | Emulated, many times slower than this PC |
+| Linux, Docker Engine, the build, `akashd` in its container | In the virtual computer, on 8 of this PC's 24 processor threads |
+| That computer's disk and network | QEMU's devices; the disk is a file in `D:\akash-build\lab` |
 | Docker's command line, the ssh tunnel, the browser | Directly on Windows |
 
-A time measured inside says what this lab does, not what an ordinary computer does. One
-measured from Windows also includes the ssh tunnel, which can stand still for a while: with
-the workspace checks running, one answer took 13.8 s to reach Windows, but none took more
-than 0.92 s when the same was measured inside. And it depends on what else this PC does:
-with its processors 94 % busy, the slowest answer inside took 13.6 s, and starting an empty
-program there up to 5.3 s.
+To see which way it runs, look for `Hypervisor detected: Microsoft Hyper-V` in what
+`ssh -F D:\akash-build\lab\ssh_config akash-lab dmesg` prints. Without that line every
+instruction is translated.
+
+Docker answers 10 to 13 s after power-on, and 500 small programs start in 0.2 s. Translated,
+power-on alone took over a minute. A time also depends on what else this PC does, so write
+down how busy it was. With other work keeping its processors 95 % busy, power-on took between
+19 s and three minutes, until the virtual computer got a higher priority than that work. A
+time measured from Windows includes the ssh tunnel as well.
 
 ## Setting it up again
 
@@ -87,7 +95,7 @@ Everything lives in `D:\akash-build`. No admin rights are needed.
    with the `.sha512` file next to it. Unpack it, don't install it:
    `& 'C:\Program Files\7-Zip\7z.exe' x <file> -oD:\akash-build\qemu`
 2. Get [Alpine's mini root filesystem](https://alpinelinux.org/downloads/) (3.25.1, x86_64).
-   It becomes a WSL1 distro that only makes the disk:
+   It becomes a WSL1 distro that only makes the disk, which takes half a minute:
    `wsl --import akash-build D:\akash-build\wsl\akash-build <file> --version 1`
 3. Put [`docker.exe`](https://download.docker.com/win/static/stable/x86_64/) (29.10.2) in
    `D:\akash-build\docker-cli`, and [buildx](https://github.com/docker/buildx/releases)

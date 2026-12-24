@@ -1,7 +1,7 @@
 //! A question about a project itself: "How does the board decide which ferries to show?"
 //!
-//! Inside a project, a question is about it unless it is plainly about something else the
-//! person has: mail, a date, somebody, a number. From further away it has to name the project,
+//! Even inside a project a question needs a connection to the code or a name there.
+//! From further away it has to name the project,
 //! or a file in it. Only an agent can read files, so without one there is a search instead.
 
 use akash_proto::{Deed, Offer, Place, ProviderId};
@@ -72,6 +72,8 @@ fn about_code(words: &[String], told: &Told) -> bool {
     points
         || has(&["happens"]) && has(&["when", "if"])
         || first == "how" && ends(&["work", "works"])
+        || first == "how" && has(&["calculated", "computed", "implemented", "decide", "decides"])
+        || has(&["how"]) && matches!(words, [.., verb, out] if verb == "worked" && out == "out")
         || first == "what" && words[1] == "does" && ends(&["do"])
 }
 
@@ -171,7 +173,7 @@ fn asked(
     // "What broke the checkout" can be about a mail as well as about checkout.rs. Then both are
     // there, and what is certain to have an answer comes first.
     let second = !sure && (explained || thin);
-    if second && here_is.is_none() || !sure && thin && !holds(&place) {
+    if second && here_is.is_none() || !sure && !how && !software && !holds(&place) {
         return None;
     }
     let ask = offer(

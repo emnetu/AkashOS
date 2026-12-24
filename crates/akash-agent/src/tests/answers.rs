@@ -16,6 +16,108 @@ fn ask(world: &std::sync::Arc<World>, request: &str) -> Answer {
     Answer::read(world, request, TODAY, None)
 }
 
+#[test]
+fn evidence_for_the_subject_does_not_establish_a_different_fact() {
+    let world = world(TODAY);
+    for q in [
+        "Did I get an email from Dad about invoices?",
+        "Open tasks about the coffee receipt",
+        "Is there a task for paying for the train?",
+        "Is Theo free tomorrow morning?",
+        "Who has opened my email?",
+        "Did somebody open the notes from the hall?",
+        "Did Kenji read the email?",
+        "What is Theo's phone number?",
+        "When does the Kura Hall contract expire?",
+        "What time does the shop open?",
+        "Did the studio close early?",
+        "Is the dentist open?",
+        "Can I smoke in the hall?",
+        "What size are my shoes?",
+        "Who took the picture on the hillside?",
+    ] {
+        let answer = ask(&world, q);
+        assert!(answer.plan().is_none(), "{q}: {:?}", answer.plan());
+        assert!(answer.stays_local() && answer.hits.is_empty(), "{q}");
+        assert!(answer.followups().is_empty(), "{q}");
+        let glance = Answer::glance(&world, q, TODAY, None, 1);
+        assert_eq!(
+            glance.headline.as_deref(),
+            Some(answer.notice().title.as_str()),
+            "{q}"
+        );
+        assert!(
+            glance.hits.is_empty() && glance.suggestions.is_empty() && glance.offers.is_empty(),
+            "{q}"
+        );
+    }
+}
+
+#[test]
+fn evidence_for_a_field_or_literal_mention_is_enough() {
+    let world = world(TODAY);
+    for (q, id, text) in [
+        ("When do we fly back?", "event-flight-home", "11:10"),
+        (
+            "Unread emails about the dentist",
+            "email-dentist-reminder",
+            "dentist",
+        ),
+        (
+            "When was the Kura Hall contract edited?",
+            "file-kura-contract",
+            "19 November",
+        ),
+        (
+            "What time does the loading door shut?",
+            "email-kura-loading",
+            "11:00",
+        ),
+        (
+            "What is Theo's email address?",
+            "email-brass-delay",
+            "theo@lindqvist.example",
+        ),
+        (
+            "Do I have mail from Kenji about the headcount?",
+            "email-venue-headcount",
+            "headcount",
+        ),
+        (
+            "What revision is the hinge drawing?",
+            "file-hinge-drawing",
+            "Rev F",
+        ),
+        (
+            "The drawing Theo took to revision F",
+            "file-hinge-drawing",
+            "Rev F",
+        ),
+        ("Find text about shadows", "note-kura-visit", "shadows"),
+        ("What was my reasoning behind 240?", "note-pricing", "240"),
+        (
+            "What fraction of site visits became preorders?",
+            "metric-conversion",
+            "daily average",
+        ),
+    ] {
+        let answer = ask(&world, q);
+        let view = view(&answer).unwrap_or_else(|| panic!("{q}: {}", answer.notice().title));
+        assert_eq!(view.cards[0].items[0].id.as_str(), id, "{q}");
+        assert!(
+            view.summary.as_deref().is_some_and(|s| s.contains(text)),
+            "{q}: {:?}",
+            view.summary
+        );
+        let glance = Answer::glance(&world, q, TODAY, None, 0);
+        assert_eq!(
+            glance.hits.first().map(|hit| hit.item.id.as_str()),
+            Some(id),
+            "{q}"
+        );
+    }
+}
+
 fn all() -> impl Iterator<Item = String> {
     let cases = cases(include_str!("requests.txt"), TODAY);
     cases.into_iter().filter_map(|case| {
@@ -294,13 +396,127 @@ fn many_numbers_say_what_moved_and_the_period_once() {
     let plan = said("Show my numbers");
     assert_eq!(
         plan.summary.unwrap(),
-        "Site visits and Moth preorders about doubled, sleep is down. Of your eight numbers, \
-         four are up, one down and three level. Over the 29 finished days, compared with the \
-         same days 30 days earlier."
+        "Site visits and Moth preorders about doubled, sleep is down. Of the eight numbers \
+         in the last 30 days, four are up, two down and two level."
     );
+    let today = said("Show all my numbers today").summary.unwrap();
+    assert!(
+        today.contains("one is up, one down and one level"),
+        "{today}"
+    );
+    assert!(today.contains("too early to compare five"), "{today}");
+    let history = said("Show all my numbers for 90 days").summary.unwrap();
+    assert!(
+        history.contains("too little history to compare eight"),
+        "{history}"
+    );
+    assert!(!history.contains("level"));
     // Nobody needs to be offered what they just asked for.
     let again = "Chart Sleep for 90 days";
     assert!(!said(again).followups.contains(&again.to_owned()));
+}
+
+/// December 23. The first six readings are the only days of last quarter in the store.
+#[test]
+fn an_extreme_and_its_total_stay_in_the_same_period() {
+    let day = Day {
+        now: TODAY.now + 86_400_000,
+        ..TODAY
+    };
+    let world = world(day);
+    let said = |q: &str| {
+        Answer::read(&world, q, day, None)
+            .plan()
+            .unwrap()
+            .summary
+            .unwrap()
+    };
+    let week = said("Best day for preorders in the last seven days");
+    assert!(
+        week.contains("45 Moth preorders")
+            && week.contains("211 Moth preorders in the last 7 days so far"),
+        "{week}"
+    );
+    assert!(!week.contains("55 orders"));
+    for q in [
+        "Best day for preorders last quarter",
+        "preorders last quarter",
+    ] {
+        let quarter = said(q);
+        assert!(
+            quarter.contains(
+                "39 Moth preorders from 25 to 30 September, the only days on record that quarter"
+            ),
+            "{quarter}"
+        );
+        assert!(!quarter.contains("55 orders"));
+        assert!(
+            !q.starts_with("Best") || quarter.contains("12 Moth preorders"),
+            "{quarter}"
+        );
+    }
+    let comparison = said("Preorders in the last 7 days");
+    assert!(
+        comparison.contains("211 Moth preorders in the last 7 days so far"),
+        "{comparison}"
+    );
+    assert!(
+        comparison.contains("six finished days, down 7%"),
+        "{comparison}"
+    );
+}
+
+#[test]
+fn conversion_followups_keep_the_named_rate_and_distinguish_daily_from_overall() {
+    let day = Day {
+        now: TODAY.now + 86_400_000,
+        ..TODAY
+    };
+    let world = world(day);
+    let asked = "What percentage of visits became orders in the last 7 days?";
+    let answer = Answer::read(&world, asked, day, None);
+    assert!(answer.stays_local());
+    let plan = answer.plan().unwrap();
+    let summary = plan.summary.unwrap();
+    assert!(
+        summary.contains("can't be calculated from daily rates alone"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("daily average") && summary.contains("2.5%"),
+        "{summary}"
+    );
+    assert!(!summary.contains("same as"));
+    assert_eq!(plan.followups.len(), 3);
+    let recent = crate::gather::Recent::of(&answer);
+    for (query, expected, days) in [
+        ("Chart Visit to preorder for 90 days", "2.4%", 90),
+        ("Visit to preorder by day for 2 weeks", "2.5%", 14),
+        ("What was the best day for Visit to preorder?", "3.49%", 90),
+    ] {
+        assert!(
+            plan.followups.iter().any(|next| next == query),
+            "{:?}",
+            plan.followups
+        );
+        for last in [None, recent.as_ref()] {
+            let answer = Answer::read(&world, query, day, last);
+            let shown = view(&answer).unwrap();
+            let summary = shown.summary.unwrap();
+            assert_eq!(
+                shown.cards[0].items[0].id.as_str(),
+                "metric-conversion",
+                "{query}"
+            );
+            assert_eq!(shown.cards[0].window_days, Some(days));
+            assert!(summary.contains(expected), "{query}: {summary}");
+            if query.starts_with("What") {
+                assert!(summary.contains("13 November"), "{summary}");
+            }
+            let preview = Answer::glance(&world, query, day, last, 0);
+            assert_eq!(preview.hits[0].item.id.as_str(), "metric-conversion");
+        }
+    }
 }
 
 /// A photo of a train doesn't say which platform it leaves from.

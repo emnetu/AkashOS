@@ -155,6 +155,7 @@ impl Answer {
             title: "Memory".into(),
             detail,
             can_compose_locally: false,
+            next: None,
         };
         if out.send(AgentEvent::Notice { notice }).await.is_ok() {
             let _ = out

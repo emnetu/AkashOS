@@ -282,7 +282,8 @@ pub(crate) fn stem(word: &str) -> String {
             break;
         }
     }
-    if w.len() > 4 && w.ends_with('e') && !w.ends_with("ee") {
+    // Dropping this e would make a theme match every mention of "them".
+    if w.len() > 4 && w.ends_with('e') && !w.ends_with("ee") && w != "theme" {
         w.pop();
     }
     w
@@ -347,8 +348,10 @@ pub(crate) fn kin(a: &str, b: &str) -> f32 {
     if a == b {
         return 1.0;
     }
-    // One is about whose, the other about who.
-    if matches!((a, b), ("person", "personal") | ("personal", "person")) {
+    if matches!(
+        (a, b),
+        ("person", "personal") | ("personal", "person") | ("them", "theme") | ("theme", "them")
+    ) {
         return 0.0;
     }
     let shared = a

@@ -82,7 +82,7 @@ use super::{
 pub use super::{
     agents::{ProjectLine, StartWay, open_need},
     ask::{
-        found::{Found, Row, grouped},
+        found::{Found, Row, Search, grouped},
         words::Words,
     },
     input::Pressed,
@@ -274,8 +274,8 @@ pub fn found(world: World) -> Option<Found> {
 }
 
 /// Opens a row of it, counted from the first.
-pub fn open_found(world: World, row: usize) {
-    work::open_found(world, row);
+pub fn open_found(world: World, row: usize, search: Option<String>) {
+    work::open_found(world, row, search);
 }
 
 /// What the areas want to hear from the window's one stream.

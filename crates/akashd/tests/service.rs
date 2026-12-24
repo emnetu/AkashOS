@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 mod answers;
+mod ending;
 mod history;
 mod live;
 mod memory;

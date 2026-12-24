@@ -206,6 +206,7 @@ pub async fn answer(
                 title: "The answer didn't arrive".into(),
                 detail,
                 can_compose_locally: can_retry,
+                next: None,
             },
             None,
         ),
@@ -219,6 +220,7 @@ pub fn not_started() -> Notice {
         title: "The question wasn't asked".into(),
         detail: "The browser could not start the request.".into(),
         can_compose_locally: false,
+        next: None,
     }
 }
 
@@ -228,6 +230,7 @@ fn invalid_view(can_compose_locally: bool) -> Notice {
         title: "This view couldn't be drawn".into(),
         detail: "One of the pieces didn't match its contents. Nothing else was changed.".into(),
         can_compose_locally,
+        next: None,
     }
 }
 

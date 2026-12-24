@@ -42,6 +42,8 @@ pub struct Asking {
     open: RwSignal<bool>,
     field: NodeRef<html::Input>,
     chosen: RwSignal<usize>,
+    /// After inspecting a match, follow its path and line while results come back.
+    pub inspected: RwSignal<Option<(String, Option<u32>)>>,
     /// The chosen line can't be undone and was taken once. It waits to be taken again.
     sure: RwSignal<bool>,
     /// The words that last found something worth opening.
@@ -64,6 +66,7 @@ impl Asking {
             open: RwSignal::new(false),
             field: NodeRef::new(),
             chosen: RwSignal::new(0),
+            inspected: RwSignal::new(None),
             sure: RwSignal::new(false),
             last: StoredValue::new(String::new()),
             soon: StoredValue::new(false),
@@ -186,6 +189,7 @@ impl Asking {
     }
 
     pub fn close(&self) {
+        self.soon.set_value(false);
         self.text.set(String::new());
         self.given.set(String::new());
         self.source.set_value(MemoryInput::Typed);
@@ -228,15 +232,20 @@ impl Asking {
         }
         self.soon.set_value(false);
         let words = Words::new(&self.text.get_untracked());
+        let found = untrack(|| areas::found(world));
+        // More typing refines a pending project search. It must never send that search
+        // to the ordinary question handler, even if no row has arrived.
+        if found.as_ref().is_some_and(|found| found.asks.is_some()) {
+            return;
+        }
         let (first, rows) = untrack(|| {
-            let found = areas::found(world);
             let rows = found.as_ref().is_some_and(|found| !found.rows.is_empty());
             let lines = lines(world, found.as_ref(), Understood::default());
             (lines.above.into_iter().next(), rows)
         });
         match first {
             Some(offer) => self.take(world, offer),
-            None if rows => self.take_found(world, 0),
+            None if rows => self.take_found(world, 0, false),
             None => {
                 if let Some(question) = untrack(|| answers::offer(world, &words)) {
                     self.take(world, question);
@@ -284,6 +293,9 @@ impl Asking {
     }
 
     fn choose(&self, at: usize) {
+        if self.inspected.with_untracked(Option::is_some) {
+            self.inspected.set(None);
+        }
         self.sure.set(false);
         self.soon.set_value(false);
         if self.chosen.get_untracked() != at {
@@ -327,10 +339,10 @@ impl Asking {
     }
 
     /// Opens a row that an area found, from where the person was before they asked.
-    fn take_found(&self, world: World, row: usize) {
+    fn take_found(&self, world: World, row: usize, search: bool) {
         self.last.set_value(self.text.get_untracked());
         self.end(world);
-        areas::open_found(world, row);
+        areas::open_found(world, row, search.then(|| self.last.get_value()));
     }
 }
 
@@ -344,13 +356,14 @@ fn writes(event: &KeyboardEvent) -> bool {
 
 /// Every line that fits the words, but for the files that an area found.
 fn lines(world: World, found: Option<&Found>, understood: Understood) -> Lines {
+    if found.is_some_and(|found| found.asks.is_some()) {
+        return Lines::default();
+    }
     let words = Words::new(&world.asking.text.get());
     let mut named = projects(world, &words);
     named.extend(areas::offers(world, &words));
     named.extend(own(world, &words));
-    // Whoever says "find" isn't asking.
-    let looks = found.is_some_and(|found| found.asks.is_some());
-    let question = (!looks).then(|| answers::offer(world, &words)).flatten();
+    let question = answers::offer(world, &words);
     meant::ordered(&words, understood, named, question, found)
 }
 
@@ -430,10 +443,17 @@ fn own(world: World, words: &Words) -> Vec<Offer> {
 pub fn Field() -> impl IntoView {
     let world = World::expect();
     let asking = world.asking;
-    asking.meant.follow(world);
     let found = Memo::new(move |_| {
         let open = asking.open.get();
         open.then(|| areas::found(world)).flatten()
+    });
+    asking.meant.follow(world, found);
+    let asks = move || found.with(|found| found.as_ref()?.asks);
+    let elsewhere = Signal::derive(move || {
+        found.with(|found| {
+            let search = found.as_ref()?.search.as_ref()?;
+            (search.missed && asking.meant.has_hits(world)).then(|| search.query.clone())
+        })
     });
     let lines = Memo::new(move |_| {
         if asking.open.get() {
@@ -450,7 +470,12 @@ pub fn Field() -> impl IntoView {
     let below = move || lines.with(|lines| lines.below.len());
     let fits = move || above() + rows();
     let count = move || fits() + below();
-    let chosen = Signal::derive(move || asking.chosen.get().min(count().saturating_sub(1)));
+    let chosen = Signal::derive(move || {
+        let marked = found.with(|found| found.as_ref()?.search.as_ref()?.marked);
+        marked
+            .unwrap_or_else(|| asking.chosen.get())
+            .min(count().saturating_sub(1))
+    });
     // The rows in sight stay when someone goes on to what is below them.
     let row = Memo::<usize>::new(move |before: Option<&usize>| match chosen.get() {
         at if at < fits() => at.saturating_sub(above()),
@@ -474,7 +499,11 @@ pub fn Field() -> impl IntoView {
     };
     let take = move |at: usize| match offer(at) {
         Some(offer) => asking.take(world, offer),
-        None => asking.take_found(world, at - untrack(above)),
+        None => {
+            let search = found
+                .with_untracked(|found| found.as_ref().is_some_and(|found| found.search.is_some()));
+            asking.take_found(world, at - untrack(above), search);
+        }
     };
     let take_related = move |at: usize| match offer(at) {
         Some(Offer {
@@ -490,16 +519,25 @@ pub fn Field() -> impl IntoView {
     };
     // Until it's known whether anything was found, `Enter` waits and no line is marked.
     let waits = Memo::new(move |_| {
-        let looks = found.with(|found| found.as_ref().is_some_and(|found| found.looking));
-        looks && fits() == 0
+        let empty = fits() == 0;
+        found.with(|found| {
+            let Some(found) = found else { return false };
+            let restoring = asking.inspected.with(Option::is_some)
+                && found
+                    .search
+                    .as_ref()
+                    .is_some_and(|search| search.marked.is_none());
+            found.looking && (empty || restoring)
+        })
     });
     // The lines are still about the words before the last letter, so `Enter` waits as well.
-    let pending = Memo::new(move |_| asking.open.get() && asking.meant.is_pending(world));
+    let pending =
+        Memo::new(move |_| asking.open.get() && asks().is_none() && asking.meant.is_pending(world));
     Effect::new(move |_| {
         if !waits.get() && !pending.get() && asking.soon.get_value() {
             asking.soon.set_value(false);
             if untrack(count) > 0 {
-                untrack(|| take(0));
+                untrack(|| take(chosen.get()));
             }
         }
     });
@@ -554,7 +592,6 @@ pub fn Field() -> impl IntoView {
             }
         }
     };
-    let asks = move || found.with(|found| found.as_ref()?.asks);
     let shows = move || count() > 0 || found.with(Option::is_some);
     let words = Memo::new(move |_| asking.words(world));
     view! {
@@ -565,7 +602,7 @@ pub fn Field() -> impl IntoView {
             on:focusout=left
         >
             <div class="w-ask-more" hidden=move || !asking.open.get() || !shows()>
-                <found::Line found chosen=row.into() turn=turn />
+                <found::Line found elsewhere chosen=row.into() turn=turn />
                 <div
                     class="w-entries"
                     id="w-entries"
@@ -591,7 +628,7 @@ pub fn Field() -> impl IntoView {
                         rows.into_iter()
                             .zip(first..)
                             .map(|(row, at)| {
-                                let chosen = Signal::derive(move || chosen.get() == at);
+                                let chosen = Signal::derive(move || chosen.get() == at && !waits.get());
                                 view! { <Match at row chosen count=Signal::derive(count) take=take /> }
                             })
                             .collect_view()
@@ -751,7 +788,7 @@ fn Match(
             }
         >
             <strong class="w-entry-file">
-                <span>{row.folder}</span>
+                {(!row.folder.is_empty()).then(|| view! { <span>{row.folder}</span> })}
                 {row.title}
             </strong>
             <span>

@@ -23,6 +23,7 @@ use crate::{
 
 mod lab;
 mod questions;
+mod recovery;
 mod work;
 
 const ASKING: &str = "session.sendAndWait";
@@ -48,6 +49,8 @@ pub(super) fn use_installed() {
 enum Reply {
     Say(Value),
     Refuse,
+    RefuseBeforeWriting,
+    NotFound,
     Silence,
     /// It answers as usual, but only after this time.
     Late(Duration),
@@ -177,6 +180,7 @@ impl StandIn {
         let mut stream = BufReader::new(reader);
         let line = Line(Arc::new(tokio::sync::Mutex::new(writer)));
         let mut requests = HashMap::<String, JoinSet<()>>::new();
+        let mut creating = JoinSet::new();
         loop {
             let mut size = 0;
             loop {
@@ -200,6 +204,20 @@ impl StandIn {
                 continue;
             };
             let wait = match self.script.get(method) {
+                // Like the real CLI, let a delete overtake a slow creation.
+                Some(Late(wait)) if method == "session.create" => {
+                    let (program, line, wait) = (self.clone(), line.clone(), *wait);
+                    creating.spawn(async move {
+                        sleep(wait).await;
+                        let Say(result) = program.handle("session.create", &message["params"])
+                        else {
+                            unreachable!()
+                        };
+                        line.send(json!({"jsonrpc": "2.0", "id": message["id"], "result": result}))
+                            .await;
+                    });
+                    continue;
+                }
                 Some(Late(wait)) => *wait,
                 // A program killed right after a call has not acted on it yet.
                 _ => Duration::from_millis(20),
@@ -208,7 +226,16 @@ impl StandIn {
             let mut reply = json!({"jsonrpc": "2.0", "id": id});
             match self.handle(method, &message["params"]) {
                 Say(result) => reply["result"] = result,
-                Refuse => reply["error"] = json!({"code": -32000, "message": "no"}),
+                Refuse | Reply::RefuseBeforeWriting => {
+                    reply["error"] = json!({"code": -32000, "message": "no"});
+                }
+                Reply::NotFound => {
+                    let id = message["params"]["sessionId"].as_str().unwrap();
+                    let reason = format!(
+                        "Request session.delete failed with message: Session file not found for {id}"
+                    );
+                    reply["error"] = json!({"code": -32603, "message": reason});
+                }
                 Silence | Late(_) => continue,
                 Play(mut acts) => {
                     let session = message["params"]["sessionId"].clone();
@@ -311,7 +338,8 @@ impl StandIn {
         state.sent.push(params.clone());
         self.called.notify_waiters();
         match method {
-            "session.create" => {
+            // The CLI can refuse creation after it has already written to disk.
+            "session.create" if !matches!(scripted, Some(Reply::RefuseBeforeWriting)) => {
                 state.kept.insert(id.clone());
             }
             ASKING if matches!(scripted, Some(Silence | Play(_))) => {
@@ -319,6 +347,9 @@ impl StandIn {
             }
             "session.abort" => {
                 state.writing.remove(&id);
+            }
+            "session.delete" if scripted.is_none() && !state.kept.contains(&id) => {
+                return Reply::NotFound;
             }
             _ => {}
         }
@@ -361,7 +392,10 @@ fn next() -> u128 {
 }
 
 fn agent() -> Agent {
-    let kernel = Arc::new(MemoryKernel::new(0).unwrap());
+    agent_on(Arc::new(MemoryKernel::new(0).unwrap()))
+}
+
+fn agent_on(kernel: SharedKernel) -> Agent {
     let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
     fs.put(mail().hits.remove(0).item).unwrap();
     Access::Copilot(Identity {
@@ -374,6 +408,19 @@ fn agent() -> Agent {
     .save(&fs)
     .unwrap();
     Agent::new(fs, kernel).unwrap()
+}
+
+fn recorded(agent: &Agent) -> HashSet<String> {
+    agent
+        .fs
+        .records(cleanup::CONVERSATIONS)
+        .unwrap()
+        .into_iter()
+        .map(|(id, value)| {
+            assert!(value.is_empty());
+            id
+        })
+        .collect()
 }
 
 /// Even when the model fails there is exactly one local view.

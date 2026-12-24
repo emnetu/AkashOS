@@ -254,6 +254,28 @@ fn items_and_events_survive_the_wire() {
 }
 
 #[test]
+fn a_notice_without_a_next_step_keeps_its_wire_format() {
+    let mut wire = json!({
+        "reason": "nothing_found", "title": "Nothing found in your mail",
+        "detail": "", "can_compose_locally": false,
+    });
+    let notice: Notice = from_value(wire.clone()).unwrap();
+    assert_eq!(notice.next, None);
+    assert_eq!(to_value(notice).unwrap(), wire);
+
+    wire["next"] = json!({
+        "label": "Look in files", "effect": "Search project files", "way_back": true,
+        "deed": { "do": "find", "words": "zebra crossing" },
+    });
+    let notice: Notice = from_value(wire.clone()).unwrap();
+    assert!(matches!(
+        notice.next.as_deref().map(|offer| &offer.deed),
+        Some(Deed::Find { project: None, words }) if words == "zebra crossing"
+    ));
+    assert_eq!(to_value(notice).unwrap(), wire);
+}
+
+#[test]
 fn a_key_never_shows_up_in_debug_output() {
     let connect = Connect::ApiKey {
         key: "sk-not-a-real-key".into(),
