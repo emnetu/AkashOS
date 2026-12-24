@@ -25,6 +25,7 @@ mod deeds;
 mod far;
 mod flag;
 mod focus;
+mod hand;
 mod help;
 mod icon;
 mod input;

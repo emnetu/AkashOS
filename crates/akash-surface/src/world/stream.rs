@@ -25,6 +25,7 @@ pub struct Stream {
     /// Rises when the areas want to hear something else.
     asked: RwSignal<u32>,
     open: StoredValue<Option<AbortController>, LocalStorage>,
+    down: RwSignal<bool>,
 }
 
 impl Stream {
@@ -32,6 +33,20 @@ impl Stream {
         Self {
             asked: RwSignal::new(0),
             open: StoredValue::new_local(None),
+            down: RwSignal::new(false),
+        }
+    }
+
+    /// Whether nothing arrives any more: a stream broke off, and trying again right away
+    /// brought nothing either. What changes by itself may be out of date until it is over.
+    #[allow(dead_code)]
+    pub fn is_down(&self) -> bool {
+        self.down.get()
+    }
+
+    fn turn(&self, down: bool) {
+        if self.down.get_untracked() != down {
+            self.down.set(down);
         }
     }
 
@@ -86,6 +101,7 @@ fn listen(world: World, patience: Duration) {
         let ended = live::follow(&request, &signal, |event| {
             if !signal.aborted() {
                 heard.set(true);
+                stream.turn(false);
                 if let StreamEvent::World = event {
                     spawn_local(source::refresh(world));
                 }
@@ -101,6 +117,9 @@ fn listen(world: World, patience: Duration) {
         }
         // What has ended said so, and nobody asks for it again. The rest goes on.
         let wait = if heard.get() { SOON } else { patience };
+        if !heard.get() && patience > SOON {
+            stream.turn(true);
+        }
         set_timeout(
             move || {
                 if !signal.aborted() {

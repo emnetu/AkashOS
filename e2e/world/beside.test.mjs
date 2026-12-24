@@ -4,14 +4,15 @@
 //
 //   node --test e2e/world/beside.test.mjs
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import { agent, memory, minute } from "./memory.mjs";
-import { browser, clean, open, ready, still } from "./window.mjs";
+import { browser, clean, leave, open, ready, still } from "./window.mjs";
 
 let chrome;
 before(async () => {
   chrome = await browser();
 });
+afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 const things = "[data-testid=thing]";
@@ -30,7 +31,8 @@ async function working(width, height, more = {}) {
   const name = await page.locator("[data-testid=place] button.w-work-change code").last().textContent();
   await page.keyboard.press("Control+p");
   await page.keyboard.type(name);
-  await page.locator('[data-testid="entry"]', { hasText: name.split("/").pop() }).first().waitFor();
+  // The list already shows what was found while it still looks, and `Enter` takes the chosen one.
+  await page.locator('[data-testid="entry"][aria-selected="true"]', { hasText: name.split("/").pop() }).waitFor();
   await page.keyboard.press("Enter");
   await page.locator(code).getByText("hour_12 ").first().waitFor();
   await still(page);
@@ -117,6 +119,35 @@ for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [3440, 14
     await page.keyboard.press("Escape");
     const now = await isSameLine(page, at, "Back from it");
     assert.ok(now.focus, "The caret is in the file again");
+    clean(page);
+    await page.context().close();
+  });
+}
+
+for (const [width, height, isSeen] of [[1280, 720, false], [1440, 900, false], [1920, 1080, true], [3440, 1440, true]]) {
+  test(`Finished agents stand small at the foot and take nothing from the file: ${width} by ${height}`, async () => {
+    const { page, kept, at } = await working(width, height);
+    const done = ["Juniper", "Maple"].map(name => agent(kept.place, name, "applied", "The station counts from the night before."));
+    await kept.appear(page, done);
+    await page.locator(things).nth(2).waitFor();
+    await isBack(page, at, "With two finished agents");
+    const [file, ...agents] = await page.locator(things).evaluateAll(all => all.map(one => {
+      const { left, top, right, bottom, height } = one.getBoundingClientRect();
+      return { left, top, right, bottom, height, text: one.innerText };
+    }));
+    for (const one of agents) {
+      assert.ok(one.height < 140, `It is small: ${Math.round(one.height)}`);
+      assert.match(one.text, /Juniper|Maple/, "It says whose work it is");
+      assert.ok(one.left >= file.right || one.top >= file.bottom, "It doesn't lie on the file");
+    }
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/finished-${width}.png` });
+    if (isSeen) {
+      await isAllInSight(page);
+      // Going to one gives it a column, and the file keeps its line.
+      await page.locator(things).nth(1).click();
+      await isSameLine(page, at, "At a finished one");
+      await isAllInSight(page);
+    }
     clean(page);
     await page.context().close();
   });

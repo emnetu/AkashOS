@@ -2,13 +2,14 @@
 //
 //   node --test e2e/world/
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { browser, clean, open, ready, still, where } from "./window.mjs";
+import { after, afterEach, before, test } from "node:test";
+import { browser, clean, leave, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
   chrome = await browser();
 });
+afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 const card = id => `[data-testid="place-card"][data-id="${id}"]`;
