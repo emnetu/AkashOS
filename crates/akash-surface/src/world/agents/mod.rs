@@ -559,6 +559,12 @@ pub fn is_writing(world: World) -> bool {
     Crew::of(world).mail.is_writing()
 }
 
+/// Call after a confirmed change outside History, such as saving a project file.
+/// `how` tells the person where that change can be taken back.
+pub fn undo_elsewhere(world: World, how: impl Into<String>) {
+    Crew::of(world).mail.elsewhere(world.key(), how.into());
+}
+
 pub fn say_to(world: World, run: RunId, pull: u64) -> ReadSignal<Option<akash_proto::RunSaid>> {
     messages::say_to(world, run, pull)
 }
