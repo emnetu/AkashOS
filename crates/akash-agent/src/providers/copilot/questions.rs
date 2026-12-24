@@ -8,9 +8,9 @@ use std::{
 };
 
 use akash_fs::AkashFs;
-use akash_kernel::{Kernel, SharedKernel};
+use akash_kernel::SharedKernel;
 use akash_proto::ProviderId;
-use copilot_sdk::{Client, session::Session};
+use copilot_sdk::session::Session;
 use tokio::{
     sync::{Notify, mpsc, oneshot, watch},
     task::JoinSet,
@@ -18,8 +18,8 @@ use tokio::{
 };
 
 use super::{
-    Access, Call, END_TIMEOUT, Problem, Runtime, TURN_TIMEOUT, config, failure, report, select,
-    session_id,
+    Access, Call, END_TIMEOUT, Name, Problem, Runtime, TURN_TIMEOUT, config, failure, report,
+    select,
 };
 use crate::{
     Agent,
@@ -74,7 +74,7 @@ impl Agent {
         }
     }
 
-    /// Stop answering and wait for the CLI to delete its conversations.
+    /// Wait for questions, runs, noticing and startup cleanup to finish deleting conversations.
     /// Dropping this wait at the service's deadline aborts any stuck programs.
     pub async fn close_questions(&self) {
         let questions = &self.providers.questions;
@@ -92,6 +92,15 @@ impl Agent {
 impl Questions {
     fn programs(&self) -> MutexGuard<'_, Programs> {
         self.programs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) -> Call<()> {
+        let mut programs = self.programs();
+        if programs.closed {
+            return Err(Problem::Interrupted);
+        }
+        programs.spawn(task);
+        Ok(())
     }
 
     pub async fn closing(&self) {
@@ -137,9 +146,12 @@ impl Questions {
 }
 
 impl Programs {
-    fn start(&mut self, agent: &Agent) -> &Warm {
-        // A previous provider choice may still be finishing its last deletion.
+    fn spawn(&mut self, task: impl Future<Output = ()> + Send + 'static) {
         while self.running.try_join_next().is_some() {}
+        self.running.spawn(task);
+    }
+
+    fn start(&mut self, agent: &Agent) -> &Warm {
         let (used, activity) = watch::channel(());
         let (next, requests) = mpsc::channel(1);
         let service = Service {
@@ -148,7 +160,7 @@ impl Programs {
             kernel: agent.kernel.clone(),
             fs: agent.fs.clone(),
         };
-        self.running.spawn(service.run());
+        self.spawn(service.run());
         self.warm.insert(Warm { used, next })
     }
 }
@@ -198,38 +210,26 @@ impl Service {
         let (mut runtime, mut account) = self.start().await?;
         let mut busy = JoinSet::new();
         let result = loop {
-            let ready = prepare(
-                &runtime.client,
-                &account,
-                self.kernel.as_ref(),
-                &mut self.activity,
-            )
-            .await;
-            let mut session = match ready {
-                Ok(session) => session,
+            let (mut session, mut name) = match self.prepare(&runtime, &account).await {
+                Ok(ready) => ready,
                 Err(problem) => break Err(problem),
             };
             let Some(waiting) = self.next(&mut busy).await else {
                 self.requests.close();
-                break Runtime::delete(&runtime.client, session.id().as_str()).await;
+                break name.detach_and_delete(&runtime.client).await;
             };
             // A program lost while idle can be replaced, never a submitted turn.
             if runtime.program.ended() {
-                let old = session.id().to_string();
                 drop(session);
                 let restart = async {
                     (runtime, account) = self.start().await?;
-                    let _ = Runtime::delete(&runtime.client, &old).await;
-                    prepare(
-                        &runtime.client,
-                        &account,
-                        self.kernel.as_ref(),
-                        &mut self.activity,
-                    )
-                    .await
+                    if name.detach_and_delete(&runtime.client).await.is_err() {
+                        tracing::warn!("Copilot did not confirm deletion of the old conversation");
+                    }
+                    self.prepare(&runtime, &account).await
                 };
-                session = match restart.await {
-                    Ok(session) => session,
+                (session, name) = match restart.await {
+                    Ok(ready) => ready,
                     Err(problem) => {
                         let _ = waiting.send(Err(problem));
                         break Err(problem);
@@ -255,7 +255,7 @@ impl Service {
                 };
                 let idle =
                     complete || matches!(timeout(END_TIMEOUT, session.abort()).await, Ok(Ok(())));
-                let result = Runtime::delete(&client, session.id().as_str()).await;
+                let result = name.detach_and_delete(&client).await;
                 let _ = reply.send(result);
                 // A refused deletion belongs to this question alone. Retire
                 // the program if we couldn't stop it writing, either.
@@ -270,6 +270,38 @@ impl Service {
             home.close().map_err(|_| Problem::Scratch)?;
         }
         result
+    }
+
+    async fn prepare(&mut self, runtime: &Runtime, account: &str) -> Call<(Session, Name)> {
+        if self.activity.has_changed().is_err() {
+            return Err(Problem::Disconnected);
+        }
+        let mut name = runtime.note(self.kernel.as_ref(), &self.fs)?;
+        let options = config(prompt::SYSTEM).with_events(|e| e.with_streaming(true));
+        let ready = async {
+            // A delete sent while creation is still running can overtake it.
+            let session = name.create(&runtime.client, options).await?;
+            tokio::select! {
+                biased;
+                () = stopped(&mut self.activity) => return Err(Problem::Disconnected),
+                selected = select(&session, account.to_owned()) => selected?,
+            }
+            Ok(session)
+        };
+        match timeout(TURN_TIMEOUT, ready)
+            .await
+            .unwrap_or(Err(Problem::Timeout))
+        {
+            Ok(session) => Ok((session, name)),
+            Err(problem) => {
+                if name.detach_and_delete(&runtime.client).await.is_err() {
+                    tracing::warn!(
+                        "Copilot did not confirm deletion of the unfinished conversation"
+                    );
+                }
+                Err(problem)
+            }
+        }
     }
 
     async fn next(&mut self, busy: &mut JoinSet<Call<()>>) -> Option<Request> {
@@ -288,32 +320,6 @@ impl Service {
             }
         }
     }
-}
-
-async fn prepare(
-    client: &Client,
-    account: &str,
-    kernel: &dyn Kernel,
-    activity: &mut watch::Receiver<()>,
-) -> Call<Session> {
-    let id = session_id(kernel)?;
-    let options = config(prompt::SYSTEM)
-        .with_events(|e| e.with_streaming(true))
-        .with_session_id(id.clone());
-    let ready = async {
-        let session = client.create_session(options).await.map_err(failure)?;
-        select(&session, account.to_owned()).await?;
-        Ok(session)
-    };
-    let result = tokio::select! {
-        biased;
-        () = stopped(activity) => Err(Problem::Disconnected),
-        result = timeout(TURN_TIMEOUT, ready) => result.unwrap_or(Err(Problem::Timeout)),
-    };
-    if result.is_err() {
-        let _ = Runtime::delete(client, &id).await;
-    }
-    result
 }
 
 pub(in crate::providers) struct Conversation {

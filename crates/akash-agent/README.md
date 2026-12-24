@@ -87,14 +87,26 @@ questions can be replaced, but a submitted question is never replayed. After
 a failed start, typing won't try again for 30 seconds. Asking a question still
 tries at once. Project agents use separate programs.
 
-The CLI keeps conversations on disk until told to delete them. AkashOS asks
-for deletion **after** streaming the words, also on error, timeout or
-cancellation. An unconfirmed deletion is reported to a listening window, even
-alongside another failure. The conversation can still remain if the CLI or
-AkashOS is killed during a request. On an ordinary shutdown AkashOS stops
-generation and waits for deletion of both used and empty conversations within
-the same three seconds as the last HTTP responses. The CLI runs in its own
-process group so that Ctrl+C lets AkashOS finish that cleanup.
+The CLI keeps conversations on disk until told to delete them. On a desktop,
+before starting each conversation AkashOS saves its full UUID and nothing
+else in `copilot-conversations`. A failed write prevents the conversation
+from starting. Private in-memory CLI homes need no such records.
+
+AkashOS asks for deletion **after** streaming the words, also on error,
+timeout or cancellation. An unconfirmed deletion is reported to a listening
+window, even alongside another failure. On shutdown `Agent::close_questions`
+waits for deletion of empty and used question sessions, project runs'
+conversations and those used for noticing. The CLI runs in its own process
+group so Ctrl+C lets AkashOS finish that cleanup. On Windows it also runs
+without sharing the service's console, so closing the window doesn't kill
+the CLI before it can delete the conversations.
+
+After a crash or unconfirmed deletion, `Agent::clean_up` reads the outstanding
+IDs before requests are accepted. In the background it asks the CLI to
+delete only those conversations, even when signed out. A confirmed deletion
+or a missing session clears the record. Other failures leave it for the next
+start. All cleanup shares the three-second shutdown deadline with the last
+HTTP responses.
 
 ## What is sent and checked
 

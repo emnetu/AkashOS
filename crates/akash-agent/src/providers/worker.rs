@@ -270,7 +270,7 @@ impl Agent {
             let Access::Copilot(account) = self.access(provider).await? else {
                 return Err(Problem::Method.into());
             };
-            copilot::work(self.kernel.as_ref(), &account, brief, desk).await
+            copilot::work(self, &account, brief, desk).await
         };
         tokio::select! {
             biased;
