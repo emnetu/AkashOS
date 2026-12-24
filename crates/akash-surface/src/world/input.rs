@@ -368,7 +368,6 @@ fn keys(world: World, hand: Hand, hands: StoredValue<Hands, LocalStorage>) {
             return;
         }
         world.trail.by_hand.set_value(false);
-        world.asking.sent.arrive();
         if leads_out(world, &event) {
             event.prevent_default();
             event.stop_propagation();
