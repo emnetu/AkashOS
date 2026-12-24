@@ -31,6 +31,11 @@ reply to Kenji's mail about the headcount => can't reply for you yet
 delete all my emails => can't delete several things at once yet
 delete everything => can't delete several things at once yet
 
+## a question about their own things
+Which platform do my trains leave from? => nothing
+when does my flight leave? => nothing
+what's in my note about packing? => nothing
+
 ## what the window and the computer can do
 make it dark => dark
 make the text larger => text 17*

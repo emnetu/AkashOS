@@ -104,3 +104,11 @@ How does the board decide which ferries to show? => nothing
 [harbor] What did the agents do last night? => ask
 [harbor] what is using my computer => machine processor
 [harbor] where is pay_now used => find harbor find pay_now
+
+## what somebody calls their own is no part of a project, unless it has something called that
+[harbor] Which platform do my trains leave from? => nothing
+[harbor] where did I put my umbrella? => nothing
+[harbor] which bank has my savings? => nothing
+[harbor] why does my test fail? => ask harbor; ask
+[harbor] where is my checkout form validated? => ask harbor; ask
+[harbor] why is my theme not loading? => ask harbor; ask
