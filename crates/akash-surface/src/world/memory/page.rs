@@ -1,5 +1,6 @@
 //! Like What changed, a field and a list that scrolls by itself. The sentences live
-//! only in this page, not in the world's short forms or in a saved answer.
+//! only in this page, not in the world's short forms or in a saved answer. While memory
+//! is off there is no list, but what it would do and the way to turn it on.
 
 use std::sync::Arc;
 
@@ -99,8 +100,18 @@ fn read<T: DeserializeOwned + Send + Sync + 'static, Q: Serialize + 'static>(
 
 pub(super) fn draw(book: Book, thing: Thing) -> AnyView {
     let world = book.world;
+    let status: Reading<MemoryStatus> = read(book, "/api/memory/status", || serde_json::json!({}));
+    // While it's read again, what was known holds.
+    let is_off = Memo::new(move |before: Option<&Option<bool>>| match status.get() {
+        Some(Ok(state)) => Some(!state.enabled && !paused(&state)),
+        Some(Err(_)) => Some(false),
+        None => before.copied().flatten(),
+    });
+    // What an answer was given is looked for here even then.
+    let is_cited = Memo::new(move |_| book.filter.with(|filter| !filter.cited.is_empty()));
     Effect::new(move |_| {
         book.pending.track();
+        is_off.track();
         spawn_local(async move {
             tick().await;
             if world.at.get_untracked().thing == Some(thing.key) && !world.asking.is_open() {
@@ -117,27 +128,43 @@ pub(super) fn draw(book: Book, thing: Thing) -> AnyView {
     });
     view! {
         <div class="w-system-changes">
-            {move || match book.pending.get() {
-                Some(fact) => consent(book, thing, fact),
-                None => list(book),
+            {move || match (book.pending.get(), is_off.get()) {
+                (Some(draft), _) => consent(book, thing, Some(draft)),
+                (None, None) => looking(),
+                (None, Some(true)) if !is_cited.get() => consent(book, thing, None),
+                _ => list(book, status),
             }}
         </div>
     }
     .into_any()
 }
 
-fn consent(book: Book, thing: Thing, pending: Pending) -> AnyView {
+fn looking() -> AnyView {
+    view! { <p class="w-system-note" role="status">"Looking..."</p> }.into_any()
+}
+
+/// The question before memory is turned on: with a sentence to remember, or by itself.
+fn consent(book: Book, thing: Thing, draft: Option<Pending>) -> AnyView {
     let world = book.world;
-    let Pending { fact, resume } = pending;
+    let resume = draft.as_ref().and_then(|draft| draft.resume);
     let first = resume.is_none();
+    let question = match &draft {
+        None => "Memory is off. Turn it on?",
+        Some(_) if first => "Turn on memory and remember this?",
+        Some(_) => "Resume memory and remember this?",
+    };
+    let has_draft = draft.is_some();
+    let sentence = draft.map(|Pending { fact, .. }| {
+        view! {
+            <p dir="auto" style:overflow-wrap="anywhere">{fact.sentence}</p>
+            <small>{move || place(world, &fact.scope)}</small>
+        }
+    });
     view! {
         <div class="w-system-lines">
             <section class="w-system-row" aria-labelledby="remember-question">
-                <strong id="remember-question">
-                    {if first { "Turn on memory and remember this?" } else { "Resume memory and remember this?" }}
-                </strong>
-                <p dir="auto" style:overflow-wrap="anywhere">{fact.sentence}</p>
-                <small>{move || place(world, &fact.scope)}</small>
+                <strong id="remember-question">{question}</strong>
+                {sentence}
                 <p class="w-system-beside">
                     "AkashOS keeps your words, the date and the project encrypted on this computer. Nothing "
                     "leaves it unless you use a connected AI, which may see relevant memories when it answers."
@@ -164,17 +191,19 @@ fn consent(book: Book, thing: Thing, pending: Pending) -> AnyView {
                         </button>
                     })}
                     <button
-                        data-first
+                        data-first=has_draft
                         class="primary"
                         disabled=move || book.saving.get()
                         on:keydown=move |event| if event.repeat() { event.prevent_default(); }
-                        on:click=move |_| world.run(Deed::EnableMemory)
+                        on:click=move |_| book.enable(false)
                     >
                         {if first { "Only when I say so" } else { "Resume and remember" }}
                     </button>
-                    <button class="link" disabled=move || book.saving.get() on:click=move |_| world.close(thing)>
-                        "Not now"
-                    </button>
+                    {has_draft.then(|| view! {
+                        <button class="link" disabled=move || book.saving.get() on:click=move |_| world.close(thing)>
+                            "Not now"
+                        </button>
+                    })}
                 </div>
             </section>
         </div>
@@ -182,8 +211,7 @@ fn consent(book: Book, thing: Thing, pending: Pending) -> AnyView {
     .into_any()
 }
 
-fn list(book: Book) -> AnyView {
-    let status: Reading<MemoryStatus> = read(book, "/api/memory/status", || serde_json::json!({}));
+fn list(book: Book, status: Reading<MemoryStatus>) -> AnyView {
     let rows: Reading<Vec<Memory>> = read(book, "/api/memory/search", move || MemoryQuery {
         words: book.filter.with(|filter| filter.words.clone()),
         scope: None,
@@ -196,7 +224,7 @@ fn list(book: Book) -> AnyView {
     });
     let reading = move || {
         let (Some(status), Some(rows)) = (status.get(), rows.get()) else {
-            return view! { <p class="w-system-note" role="status">"Looking..."</p> }.into_any();
+            return looking();
         };
         match (status, rows) {
             (Ok(status), Ok(rows)) => {
@@ -262,23 +290,19 @@ fn list(book: Book) -> AnyView {
                 let state = status.get()?.ok()?;
                 let enabled = state.enabled;
                 let automatic = state.automatic;
-                Some(if enabled || paused(&state) {
-                    view! {
-                        <button
-                            class="secondary"
-                            disabled=move || book.saving.get()
-                            on:click=move |_| book.consent(!enabled, automatic, None)
-                        >
-                            {if enabled { "Pause memory" } else { "Resume memory" }}
-                        </button>
-                        <small>{match (enabled, automatic) {
-                            (true, true) => "Automatic memory is on.",
-                            (true, false) => "Only when you ask.",
-                            (false, _) => "Paused. Nothing is saved or used.",
-                        }}</small>
-                    }.into_any()
-                } else {
-                    view! { <small>"Memory is off."</small> }.into_any()
+                Some(view! {
+                    <button
+                        class="secondary"
+                        disabled=move || book.saving.get()
+                        on:click=move |_| book.consent(!enabled, automatic, None)
+                    >
+                        {if enabled { "Pause memory" } else { "Resume memory" }}
+                    </button>
+                    <small>{match (enabled, automatic) {
+                        (true, true) => "Automatic memory is on.",
+                        (true, false) => "Only when you ask.",
+                        (false, _) => "Paused. Nothing is saved or used.",
+                    }}</small>
                 })
             }}
             <Show when=move || book.filter.with(|f| !f.words.is_empty() || !f.cited.is_empty())>

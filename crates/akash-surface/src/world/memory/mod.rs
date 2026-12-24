@@ -169,12 +169,15 @@ impl Book {
         Ok(())
     }
 
+    /// Only for the page, which says before what this means.
     fn enable(self, automatic: bool) {
-        if let Some(draft) = self.pending.get_untracked() {
-            self.consent(true, draft.resume.unwrap_or(automatic), Some(draft.fact));
-        } else {
-            self.world.trouble("Say what you want to remember first.");
-        }
+        let draft = self.pending.get_untracked();
+        let resumed = draft.as_ref().and_then(|draft| draft.resume);
+        self.consent(
+            true,
+            resumed.unwrap_or(automatic),
+            draft.map(|draft| draft.fact),
+        );
     }
 
     fn consent(self, enabled: bool, automatic: bool, pending: Option<Remember>) {
@@ -254,7 +257,10 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             );
         }
         Deed::Remember { sentence } => input::remember(world, sentence),
-        Deed::EnableMemory => Book::of(world).enable(false),
+        Deed::EnableMemory => {
+            let book = Book::of(world);
+            book.open(Filter::default(), book.pending.get_untracked());
+        }
         Deed::ForgetMemories { target, seen } => Book::of(world).forget(target, seen),
         _ => return Some(deed),
     }
