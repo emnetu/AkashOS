@@ -149,15 +149,10 @@ impl Computer {
     pub fn blind(self) -> &'static str {
         match self {
             Self::Windows => {
-                "Without Docker, AkashOS can't measure what uses your computer. Task Manager can: \
-                 Ctrl Shift Esc."
+                "AkashOS can only tell with Docker. Task Manager shows it: Ctrl Shift Esc."
             }
-            Self::Mac => {
-                "Without Docker, AkashOS can't measure what uses your Mac. Activity Monitor can."
-            }
-            Self::Other => {
-                "AkashOS can't measure what uses your computer. Its own system monitor can."
-            }
+            Self::Mac => "AkashOS can only tell with Docker. Activity Monitor shows it.",
+            Self::Other => "AkashOS can't tell. Your computer's own system monitor shows it.",
         }
     }
 }
