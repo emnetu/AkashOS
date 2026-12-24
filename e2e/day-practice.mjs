@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { windowTimeout } from "./contract.mjs";
 import { grant, NotBuilt, projectName, route } from "./day-project.mjs";
-import { action, answer, ask, named, onScreen, readLines, show, type, undoKey, use } from "./day-ui.mjs";
+import { action, answer, ask, named, onScreen, readLines, show, textInSight, type, undoKey, use } from "./day-ui.mjs";
 import { pauseLine } from "./day-work.mjs";
+import { still } from "./world/window.mjs";
 
 const task = "Add a note to the project.";
 const note = "practice-run.md";
@@ -35,13 +36,13 @@ async function absent(project_id, expected = paths) {
 }
 
 async function question(project_id) {
-  const { run_id, question } = await waitForRun(project_id, "needs_you");
+  const { run_id, name, question } = await waitForRun(project_id, "needs_you");
   assert(question?.state.is === "open" && question.before.trim(), "Practice did not ask an open question.");
   const choice = question.choices.findIndex(({ writes }) => writes.some(change =>
     change.path === note && !change.was.length && change.becomes.length));
   assert(choice !== -1, `Practice did not offer to add ${note} to its copy.`);
   await absent(project_id);
-  return { run_id, question, choice, option: question.choices[choice] };
+  return { run_id, name, question, choice, option: question.choices[choice] };
 }
 
 async function answered(project_id, { run_id, question, choice }) {
@@ -178,6 +179,10 @@ export async function readChanges(page, changes, photo, untouched) {
   if (!await panel.isVisible()) await fromAgent.click();
   const sentences = panel.getByRole("region", { name: "The sentences", exact: true });
   const lines = panel.getByRole("region", { name: "The lines", exact: true });
+  // The first row can exist above the viewport until the camera brings the review into place.
+  await show(sentences.getByRole("button", { name: "Show the lines for sentence 1", exact: true }),
+    "the first sentence in the review");
+  if (await page.getByTestId("world").count()) await still(page);
   await reviewChoice(page, false);
   for (const change of changes) {
     const extra = change.path === unmentioned;
@@ -263,7 +268,15 @@ export async function practice({ page, boot, photo, confirm, probe }, whileWorki
   const need = action(page, /^\d+ needs? you\b/i);
   await show(questionPanel.or(need), "the question or a flag that needs an answer");
   if (!await questionPanel.isVisible()) await need.click();
-  await show(questionPanel.getByText(/\bpractice agent asks\b/i), "the practice label");
+  // Earlier windows identified practice in the question itself. Now its own panel names the run.
+  const title = `Practice run ${offer.name}`;
+  const heading = page.getByRole("article", { name: title, exact: true }).filter({ has: questionPanel })
+    .getByRole("heading", { name: title, exact: true });
+  const earlier = questionPanel.getByText(/\bpractice agent asks\b/i);
+  await show(heading.or(earlier), "the practice label");
+  await still(page);
+  assert(await textInSight(heading, title) || await textInSight(earlier),
+    "The active question must visibly identify the practice run.");
   await show(questionPanel.getByText(offer.question.before.trim()), "the sentence to answer");
   const choice = questionPanel.getByRole("radio", { name: `Answer ${offer.choice + 1}`, exact: true })
     .filter({ hasText: offer.option.answer });
