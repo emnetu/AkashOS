@@ -1072,3 +1072,12 @@ is something due at noon tomorrow => todo:#care-card-proof
 what comes after the check-in with Noor => ~ agenda:#theo-call | Call with Theo
 preorders since the 1st => metric:#preorders | since 1 December; 22 days before
 sleep since the start of the month => metric:#sleep | since the start of the month; 21 finished nights
+
+## a view for a question that a model says more about
+summarise what needs a reply => email:reply
+explain why the hinges are late => email:#brass-delay
+describe how the launch is going => ~ agenda:#moth-launch
+should I fly the lamps? => ~ email:#brass-delay | Fly the 40 finished lamps
+should we wait for the hinges? => email:#brass-delay
+should I take the second room? => ~ email:#venue-headcount
+what should I take to Tokyo? => note:#packing

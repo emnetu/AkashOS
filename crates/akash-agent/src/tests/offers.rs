@@ -888,3 +888,63 @@ fn while_typing() {
     );
     println!("{asked} other sentences: an offer at {flashed} of {keys} letters: {seen:?}");
 }
+
+/// What stands first for the questions in a file, and how often that is right.
+/// `AKASH_PIECES=path cargo test -p akash-agent first_piece -- --ignored --nocapture`
+#[test]
+#[ignore = "counts how often the first piece is the right one"]
+fn first_piece() {
+    let text = std::fs::read_to_string(std::env::var("AKASH_PIECES").unwrap()).unwrap();
+    let kernel = Arc::new(MemoryKernel::new(TODAY.now).unwrap());
+    let agent = Agent::new(planted(TODAY), kernel).unwrap();
+    let (mut right, mut second, mut wrong) = (0, 0, vec![]);
+    for case in read(&text) {
+        let request = GlanceRequest {
+            query: case.asked.clone(),
+            utc_offset_min: TODAY.offset,
+            at: case.here.at.clone(),
+            ..GlanceRequest::default()
+        };
+        let glance = agent.glance(&request, case.here, &files, &reader).unwrap();
+        let mut found: Vec<String> = glance.offers.iter().map(brief).collect();
+        let hits = glance.hits.iter().filter(|hit| hit.score > 0.0);
+        found.extend(hits.map(|hit| format!("things: {:?}", hit.item.kind()).to_lowercase()));
+        found.dedup();
+        if found.is_empty() {
+            found.push("nothing".into());
+        }
+        let fits = |found: &String| {
+            case.wanted
+                .split('|')
+                .any(|wanted| match wanted.strip_suffix('*') {
+                    Some(start) => found.starts_with(start),
+                    None => found == wanted,
+                })
+        };
+        match found.iter().position(fits) {
+            Some(0) => right += 1,
+            Some(_) => {
+                second += 1;
+                wrong.push(format!(
+                    "  second [{}] {} => {}  GOT {}",
+                    case.group,
+                    case.asked,
+                    case.wanted,
+                    found.join("; ")
+                ));
+            }
+            None => wrong.push(format!(
+                "  WRONG  [{}] {} => {}  GOT {}",
+                case.group,
+                case.asked,
+                case.wanted,
+                found.join("; ")
+            )),
+        }
+    }
+    println!(
+        "{}\n{right} right, {second} not first, {} wrong",
+        wrong.join("\n"),
+        wrong.len() - second
+    );
+}
