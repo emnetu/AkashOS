@@ -3,20 +3,27 @@ use std::{collections::HashMap, sync::Arc};
 use akash_proto::{MessageState, Run, RunId, RunState, RunStepKind};
 use serde_json::Value;
 
-use super::{events, scene::Scene, story::Story, told, when::Time};
-
-fn story(moment: &str) -> Arc<Story> {
-    Arc::new(Story::open(moment.parse().unwrap()))
-}
+use super::{
+    clock::Clock,
+    events,
+    scene::Scene,
+    story::Story,
+    told,
+    when::{DAY, MINUTE, Time},
+};
 
 /// Everything that happens up to the end of the day's files.
-fn played(moment: &str) -> Scene {
-    let story = story(moment);
-    let mut scene = Scene::new(story.clone(), 0, 0);
+fn plays(clock: Clock) -> Scene {
+    let story = Arc::new(Story::open(clock));
+    let mut scene = Scene::new(story.clone(), 0);
     for event in events::events(&story) {
         scene.apply(&event);
     }
     scene
+}
+
+fn played(moment: &str) -> Scene {
+    plays(Clock::unmoved(moment))
 }
 
 fn day() -> Value {
@@ -36,7 +43,8 @@ fn stands(run: &Run) -> &'static str {
 
 #[test]
 fn the_days_files_can_be_read() {
-    let (told, added) = (told::told(), told::added());
+    let clock = Clock::unmoved("15:20");
+    let (told, added) = (told::told(&clock), told::added(&clock));
     let known = |who: &RunId| told.agents.iter().any(|agent| agent.id == *who);
     assert_eq!(told.agents.len(), 12);
     assert!(added.steps.keys().all(known) && added.summaries.keys().all(known));
@@ -90,10 +98,42 @@ fn at_the_end_each_agent_stands_as_it_is_written() {
     }
 }
 
+/// "It has read nothing since 13:51.", and the step that began then.
+#[test]
+fn a_sentence_names_the_minute_of_the_step_it_is_about() {
+    let morning = 9 * 60 * MINUTE + 12 * MINUTE + 59_999;
+    let after_midnight = 20 * DAY + 11 * MINUTE + 1;
+    for (moment, now_ms, zone) in [
+        ("14:45", morning, 60),
+        ("15:20", after_midnight, 0),
+        ("15:20", after_midnight, -480),
+        ("15:20", morning, 345),
+        ("13:00 x10", after_midnight, 0),
+        ("21:40 x1", after_midnight - 5 * 60 * MINUTE, 0),
+    ] {
+        let scene = plays(Clock::new(moment.parse().unwrap(), now_ms, zone));
+        let shown = |at_ms: i64| {
+            let local = (at_ms + i64::from(zone) * MINUTE).rem_euclid(DAY) / MINUTE;
+            format!("{:02}:{:02}", local / 60, local % 60)
+        };
+        let run = |who: &str| scene.run(&RunId(who.into())).unwrap();
+        let alder = run("alder");
+        let since = format!("since {}.", shown(alder.last.at_ms));
+        assert!(alder.summary.unwrap().0.ends_with(&since), "{moment} {since}");
+
+        let (Some(madder), true) = (run("madder").summary, moment != "14:45") else {
+            continue;
+        };
+        let mut asked = alder.messages.iter().filter(|it| it.message_id.0 == "m15");
+        let at = format!("help at {},", shown(asked.next().unwrap().at_ms));
+        assert!(madder.0.contains(&at), "{moment} {at}");
+    }
+}
+
 #[test]
 fn steps_and_events_go_forward_in_time() {
     for moment in ["15:20", "21:40 x60", "14:45 x1"] {
-        let events = events::events(&story(moment));
+        let events = events::events(&Story::open(Clock::unmoved(moment)));
         let times: Vec<Time> = events.iter().map(|event| event.at).collect();
         assert!(times.is_sorted_by(|a, b| a < b), "{moment}");
     }

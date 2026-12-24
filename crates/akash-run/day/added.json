@@ -33,7 +33,7 @@
     "alder": [
       { "at": { "day": -1, "time": "21:42" }, "text": "Writes down what paper means here before it starts anyone, so that everybody works from the same page." },
       { "at": { "day": -1, "time": "21:58" }, "text": "Four agents work on the harbour, the letters, the boat and the light. All of them have the same five rules for paper." },
-      { "at": { "day": 0, "time": "03:12" }, "text": "The night's work is in: a hill and a quay, fourteen houses, five letters, a boat that rows, and dusk up to the third letter." },
+      { "at": { "day": 0, "time": "03:12" }, "text": "The first round is in: a hill and a quay, fourteen houses, five letters, a boat that rows, and dusk up to the third letter." },
       { "at": { "day": 0, "time": "07:50" }, "text": "Plans the day. The houses don't stand anywhere yet, nobody lives here, and there's no full night and no sound." },
       { "at": { "day": 0, "time": "09:10" }, "text": "Bracken puts houses and people into the harbour, Larch does the full night, Madder the sound. After that it joins everything." }
     ],
@@ -79,11 +79,11 @@
     "teasel": [
       { "at": { "day": -1, "time": "11:20" }, "text": "Works on issue 1179: after a restart Tinwave is louder than you left it." },
       { "at": { "day": -1, "time": "17:05" }, "text": "It hears about each new issue and decides within minutes. Its fix for the volume is up as pull request 1183." },
-      { "at": { "day": 0, "time": "08:17" }, "text": "It hears about each new issue and decides within minutes. The first one today is already somebody else's." },
-      { "at": { "day": 0, "time": "10:06" }, "text": "It hears about each new issue and decides within minutes. Two were not worth it today, each for its own reason." },
-      { "at": { "day": 0, "time": "11:58" }, "text": "It hears about each new issue and decides within minutes. Three were not worth it today, each for its own reason." },
-      { "at": { "day": 0, "time": "13:06" }, "text": "It hears about each new issue and decides within minutes. Four were not worth it today, each for its own reason." },
-      { "at": { "day": 0, "time": "14:46" }, "text": "Four issues were not worth it today, each for its own reason. It has just heard of the fifth." }
+      { "at": { "day": 0, "time": "08:17" }, "text": "It hears about each new issue and decides within minutes. The first one is already somebody else's." },
+      { "at": { "day": 0, "time": "10:06" }, "text": "It hears about each new issue and decides within minutes. Two were not worth it, each for its own reason." },
+      { "at": { "day": 0, "time": "11:58" }, "text": "It hears about each new issue and decides within minutes. Three were not worth it, each for its own reason." },
+      { "at": { "day": 0, "time": "13:06" }, "text": "It hears about each new issue and decides within minutes. Four were not worth it, each for its own reason." },
+      { "at": { "day": 0, "time": "14:46" }, "text": "Four issues were not worth it, each for its own reason. It has just heard of the fifth." }
     ],
     "umber": [
       { "at": { "day": -6, "time": "12:48" }, "text": "Long station names go on in a second line. The fix is up as pull request 1169." },

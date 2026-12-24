@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+mod clock;
 mod events;
 mod pictures;
 mod scene;

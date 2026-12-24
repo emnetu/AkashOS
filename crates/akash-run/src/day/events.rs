@@ -139,7 +139,7 @@ struct Plan<'a> {
 impl Plan<'_> {
     /// `apart` is how far into its minute, for what is still to come.
     fn add(&mut self, written: Time, apart: i64, who: &RunId, what: What) {
-        let moment = &self.story.moment;
+        let moment = &self.story.clock.moment;
         let later = written > moment.at;
         let at = Time(written.0 + if later { apart } else { 0 });
         self.events.extend(moment.when(at).map(|at| Event {
@@ -153,7 +153,7 @@ impl Plan<'_> {
         let id = || word.id.clone();
         let place = self.story.agents().position(|agent| agent.id == word.who);
         let apart = APART * place.unwrap_or(0) as i64;
-        if let Some(sent) = self.story.moment.when(word.at) {
+        if let Some(sent) = self.story.clock.moment.when(word.at) {
             let hears = What::Hears {
                 id: id(),
                 from: word.from.clone(),
@@ -228,6 +228,9 @@ impl Plan<'_> {
         let Some(stuck) = &agent.stuck else {
             return;
         };
+        let Some(since) = self.story.clock.moment.when(stuck.since) else {
+            return;
+        };
         let more = stuck.tries.iter().filter(|at| **at > stuck.noticed);
         for &at in std::iter::once(&stuck.noticed).chain(more) {
             let tries = stuck.tries.iter().filter(|tried| **tried <= at).count();
@@ -237,7 +240,7 @@ impl Plan<'_> {
                     "It has done the same check {tries} times, always with the same result."
                 ),
             };
-            let (since, same) = (stuck.since, stuck.same_line.clone());
+            let same = stuck.same_line.clone();
             self.add(at, apart, &agent.id, What::Stuck { since, why, same });
         }
     }

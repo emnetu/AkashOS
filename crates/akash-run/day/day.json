@@ -33,7 +33,7 @@
       "about": "1169",
       "kind": "pull request",
       "since": { "day": -1, "time": "22:14" },
-      "line": "Close 1169. Somebody else's fix went in last night.",
+      "line": "Close 1169. Somebody else's fix went in at 22:14.",
       "why_here": "That frees a place, and Woad's fix has been finished since 13:20."
     },
     {
@@ -47,7 +47,7 @@
       "about": "1183",
       "kind": "pull request",
       "since": { "day": 0, "time": "11:52" },
-      "line": "1183 has a conflict with a change that went in today.",
+      "line": "1183 has a conflict with a change that went in at 11:52.",
       "why_here": "Send it back to Teasel or close it. Nobody waits for it."
     }
   ],
@@ -89,7 +89,7 @@
         "taken": 3
       },
       "line": "3 of 3 places are taken. Close 1169 and Woad's fix can go in.",
-      "summary": "One of your three isn't needed any more, because somebody else's fix went in last night. One has had a conflict since 11:52. One waits for a review. Of five new issues today, Teasel took one.",
+      "summary": "One of your three isn't needed any more, because somebody else's fix went in at 22:14. One has had a conflict since 11:52. One waits for a review. Of five new issues, Teasel took one.",
       "counts": {
         "asks": 0,
         "stuck": 1,
@@ -555,7 +555,7 @@
           "at": { "day": 0, "time": "13:41" },
           "kind": "think",
           "line": "A turn shows every mistake.",
-          "text": "Behind a boat that goes straight, every wake looks good. So the picture shows a turn, straight from above, at the same place as last night. Lay one on the other, and only the water is different."
+          "text": "Behind a boat that goes straight, every wake looks good. So the picture shows a turn, straight from above, at the same place as in the picture before. Lay one on the other, and only the water is different."
         },
         {
           "at": { "day": 0, "time": "13:52" },
@@ -1085,8 +1085,8 @@
           "why": "Took issue 1204."
         }
       ],
-      "line": "Works on issue 1204, the sleep timer. Took 1 of 5 today.",
-      "summary": "It hears about each new issue and decides within minutes. Four were not worth it today, each for its own reason. The fifth is small, so it started five minutes after hearing of it.",
+      "line": "Works on issue 1204, the sleep timer. Took 1 of 5.",
+      "summary": "It hears about each new issue and decides within minutes. Four were not worth it, each for its own reason. The fifth is small, so it started five minutes after hearing of it.",
       "messages_waiting": 0,
       "steps": [
         {
@@ -1217,7 +1217,7 @@
         }
       ],
       "line": "Done. 1176 waits for a review, 1169 isn't needed any more.",
-      "summary": "Two fixes, two pull requests. A maintainer wants to look at the stop button tomorrow. The long names were solved by somebody else last night, and Umber asked you whether to close its own.",
+      "summary": "Two fixes, two pull requests. A maintainer wants to look at the stop button tomorrow. The long names were solved by somebody else at 22:14, and Umber asked you whether to close its own.",
       "messages_waiting": 1,
       "steps": [
         {
@@ -1487,7 +1487,7 @@
           "state": "solved elsewhere"
         }
       ],
-      "line": "Not needed any more. Somebody else's fix went in last night.",
+      "line": "Not needed any more. Somebody else's fix went in at 22:14.",
       "what": "A long station name goes on in a second line instead of being cut off.",
       "checks": {
         "passed": 61,

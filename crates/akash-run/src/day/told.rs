@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 
 use akash_proto::RunId;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::Value;
 
-use super::when::Time;
+use super::{clock::Clock, when::Time};
 
 #[derive(Deserialize)]
 pub struct Told {
@@ -233,11 +234,18 @@ pub struct Because {
     pub to: Time,
 }
 
-pub fn told() -> Told {
-    serde_json::from_str(include_str!("../../day/day.json")).expect("the sample day can be read")
+pub fn told(clock: &Clock) -> Told {
+    read(include_str!("../../day/day.json"), clock)
 }
 
-pub fn added() -> Added {
-    let added = include_str!("../../day/added.json");
-    serde_json::from_str(added).expect("what is added to the sample day can be read")
+pub fn added(clock: &Clock) -> Added {
+    read(include_str!("../../day/added.json"), clock)
+}
+
+fn read<T: DeserializeOwned>(file: &str, clock: &Clock) -> T {
+    let read = serde_json::from_str(file).and_then(|mut file: Value| {
+        clock.moves(&mut file);
+        serde_json::from_value(file)
+    });
+    read.expect("the files of the sample day can be read")
 }

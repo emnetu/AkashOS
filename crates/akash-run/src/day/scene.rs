@@ -25,7 +25,6 @@ const BEGINS: &str = "It works on a copy. Your project changes only when you app
 pub struct Scene {
     story: Arc<Story>,
     versions: Vec<Version>,
-    midnight_ms: i64,
     /// In the order they started.
     agents: Vec<Actor>,
     /// Every version, the oldest first.
@@ -37,11 +36,10 @@ pub struct Scene {
 
 impl Scene {
     /// Before anything has happened. `cursor` is where an earlier scene stopped.
-    pub fn new(story: Arc<Story>, midnight_ms: i64, cursor: u64) -> Self {
+    pub fn new(story: Arc<Story>, cursor: u64) -> Self {
         Self {
             versions: pictures::versions(&story.told),
             story,
-            midnight_ms,
             agents: Vec::new(),
             made: Vec::new(),
             cursor,
@@ -50,7 +48,7 @@ impl Scene {
     }
 
     pub fn apply(&mut self, event: &Event) {
-        let at_ms = self.midnight_ms + event.at.0;
+        let at_ms = self.story.clock.real(event.at);
         if matches!(event.what, What::Begins) {
             return self.begins(&event.who, at_ms);
         }
@@ -66,7 +64,7 @@ impl Scene {
         self.cursor += 1;
         let agent = &mut self.agents[place];
         agent.cursor = self.cursor;
-        agent.apply(&event.what, at_ms, self.midnight_ms);
+        agent.apply(&event.what, at_ms, &self.story.clock);
     }
 
     fn begins(&mut self, who: &RunId, at_ms: i64) {

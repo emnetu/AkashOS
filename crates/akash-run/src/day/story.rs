@@ -6,8 +6,9 @@
 use akash_proto::RunId;
 
 use super::{
+    clock::Clock,
     told::{self, Added, Agent, Because, Kind, Message, Picture, Stands, Step, Told},
-    when::{Moment, Time},
+    when::Time,
 };
 
 /// What the files call the person.
@@ -16,7 +17,7 @@ const YOU: &str = "you";
 pub struct Story {
     pub told: Told,
     pub added: Added,
-    pub moment: Moment,
+    pub clock: Clock,
 }
 
 /// What somebody told one agent.
@@ -35,17 +36,17 @@ pub struct Word {
 }
 
 impl Story {
-    pub fn open(moment: Moment) -> Self {
+    pub fn open(clock: Clock) -> Self {
         Self {
-            told: told::told(),
-            added: told::added(),
-            moment,
+            told: told::told(&clock),
+            added: told::added(&clock),
+            clock,
         }
     }
 
     /// Everyone who is there sooner or later.
     pub fn agents(&self) -> impl Iterator<Item = &Agent> {
-        let there = |agent: &&Agent| agent.started_by != YOU || agent.started <= self.moment.at;
+        let there = |agent: &&Agent| agent.started_by != YOU || agent.started <= self.clock.moment.at;
         self.told.agents.iter().filter(there)
     }
 
@@ -68,9 +69,9 @@ impl Story {
             .moments
             .iter()
             .filter_map(|it| Some((it.away_since?, it.at)));
-        let mut before = breaks.filter(|(left, _)| *left < self.moment.at);
+        let mut before = breaks.filter(|(left, _)| *left < self.clock.moment.at);
         let (left, came) = before.next_back()?;
-        Some((left, came.min(self.moment.at)))
+        Some((left, came.min(self.clock.moment.at)))
     }
 
     /// Whether this can happen without words that nobody has said.
@@ -87,7 +88,7 @@ impl Story {
 
     fn was_said(&self, message: &str) -> bool {
         let mut messages = self.told.messages.iter();
-        messages.any(|it| it.id == message && (it.from != YOU || it.at <= self.moment.at))
+        messages.any(|it| it.id == message && (it.from != YOU || it.at <= self.clock.moment.at))
     }
 
     /// What it told whoever wants to know when it was done, at that moment.
@@ -112,7 +113,7 @@ impl Story {
         let mut words = Vec::new();
         for message in &self.told.messages {
             let from = match message.from.as_str() {
-                YOU if message.at <= self.moment.at => None,
+                YOU if message.at <= self.clock.moment.at => None,
                 YOU => continue,
                 other => match self.agent(other) {
                     Some(agent) if self.happens(&agent.id, message.at) => Some(agent),
@@ -151,7 +152,7 @@ impl Story {
         };
         let later = agent.asked.iter().zip(1..).skip(1);
         let mine = later.filter(|(asked, _)| {
-            asked.by == YOU && asked.at <= self.moment.at && !known(&asked.text)
+            asked.by == YOU && asked.at <= self.clock.moment.at && !known(&asked.text)
         });
         let words = mine.map(|(asked, n)| Word {
             id: format!("{}-{n}", agent.id.0),
@@ -190,7 +191,7 @@ mod tests {
     use super::*;
 
     fn at(moment: &str) -> Story {
-        Story::open(moment.parse().unwrap())
+        Story::open(Clock::unmoved(moment))
     }
 
     #[test]
@@ -218,7 +219,7 @@ mod tests {
         let story = at("10:00 x1");
         assert!(story.agent("woad").is_none() && story.agent("yarrow").is_none());
         let words = story.words();
-        let later = |word: &&Word| word.from.is_none() && word.at > story.moment.at;
+        let later = |word: &&Word| word.from.is_none() && word.at > story.clock.moment.at;
         assert_eq!(words.iter().filter(later).count(), 0);
         // Dunlin was only asked for a wake at 10:31. Without that it stays done.
         let dunlin = story.agent("dunlin").unwrap();

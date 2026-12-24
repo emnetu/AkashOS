@@ -5,7 +5,10 @@ use akash_proto::{
     RunStuck, Said,
 };
 
-use crate::day::events::{Step, What};
+use crate::day::{
+    clock::Clock,
+    events::{Step, What},
+};
 
 pub struct Actor {
     /// What it counts and lists is worked out when somebody looks.
@@ -40,7 +43,7 @@ impl Actor {
         running.or(self.steps.last()).unwrap_or(&self.run.last)
     }
 
-    pub fn apply(&mut self, what: &What, at_ms: i64, midnight_ms: i64) {
+    pub fn apply(&mut self, what: &What, at_ms: i64, clock: &Clock) {
         match what {
             What::Begins => {}
             What::Hears {
@@ -51,7 +54,7 @@ impl Actor {
             } => self.messages.push(RunMessage {
                 message_id: MessageId(id.clone()),
                 from: from.clone(),
-                at_ms: midnight_ms + sent.0,
+                at_ms: clock.real(*sent),
                 text: text.clone(),
                 state: MessageState::Queued,
             }),
@@ -83,7 +86,7 @@ impl Actor {
             }
             What::Stuck { since, why, same } => {
                 self.run.stuck = Some(RunStuck {
-                    since_ms: midnight_ms + since.0,
+                    since_ms: clock.real(*since),
                     why: why.clone(),
                     same: same.clone(),
                 });

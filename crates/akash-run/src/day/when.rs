@@ -43,12 +43,21 @@ impl TryFrom<Written> for Time {
             Written::OnDay { day, time } => (day, time),
             Written::Today(time) => (0, time),
         };
-        let since_midnight = clock(&time).ok_or(format!("{time} is not a time"))?;
-        Ok(Self(day * DAY + since_midnight))
+        let time = since_midnight(&time).ok_or(format!("{time} is not a time"))?;
+        Ok(Self(day * DAY + time))
     }
 }
 
-fn clock(time: &str) -> Option<i64> {
+impl Time {
+    /// Each time of a clock comes once: an evening is the one before the day.
+    pub fn of_the_day(since_midnight: i64) -> Self {
+        let evening = since_midnight > LAST.0;
+        Self(since_midnight - if evening { DAY } else { 0 })
+    }
+}
+
+/// "13:51", in milliseconds.
+pub fn since_midnight(time: &str) -> Option<i64> {
     let (hour, minute) = time.split_once(':')?;
     let number = |text: &str, below: i64| {
         let two = text.len() == 2 && text.bytes().all(|byte| byte.is_ascii_digit());
@@ -71,7 +80,7 @@ impl FromStr for Moment {
 
     fn from_str(written: &str) -> Result<Self> {
         let mut words = written.split_whitespace();
-        let time = words.next().and_then(clock).ok_or(UNCLEAR)?;
+        let time = words.next().and_then(since_midnight).ok_or(UNCLEAR)?;
         let speed = match words.next() {
             Some(word) => {
                 let times = word.strip_prefix('x').and_then(|times| times.parse().ok());
@@ -80,8 +89,7 @@ impl FromStr for Moment {
             }
             None => None,
         };
-        // An evening is the one before the day.
-        let at = Time(if time > LAST.0 { time - DAY } else { time });
+        let at = Time::of_the_day(time);
         if at < FIRST || words.next().is_some() {
             return Err(UNCLEAR);
         }
