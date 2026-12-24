@@ -136,6 +136,59 @@ test("Ctrl P README.md Enter opens the project file before a late glance", async
   await page.context().close();
 });
 
+for (const query of ["parcel", "README.md"]) {
+  test(`Enter waits for the project when suggestions arrive first for ${query}`, async () => {
+    const { page } = await project();
+    const file = query === "README.md";
+    const words = file ? query : `find ${query}`;
+    const other = () => page.locator(".w-keys, .w-answer-body").count();
+    const before = await other();
+    // Keep the service's mail, and offer an action that would be unmistakable if taken.
+    await page.route("**/api/glance", async route => {
+      if (route.request().postDataJSON().query !== query) return route.fallback();
+      const response = await route.fetch();
+      const json = await response.json();
+      json.offers = [{ label: "Help with keys", effect: "What every key does", way_back: true, deed: { do: "help" } }];
+      await route.fulfill({ response, json });
+    });
+    const search = await hold(page, "live/search", query);
+    const glance = await hold(page, "glance", query);
+    try {
+      await type(page, words, file ? "Control+p" : "Control+k");
+      const [, request] = await Promise.all([search.waiting, glance.waiting]);
+      await page.keyboard.press("Enter");
+      glance.release();
+      const reply = await (await request.response()).json();
+      assert.equal(reply.offers[0].deed.do, "help");
+      if (!file) assert.ok(reply.hits.some(hit => hit.score > 0 && hit.item.title.includes("parcel")));
+      await still(page);
+      assert.equal(await page.getByRole("option").count(), 0);
+      assert.equal(await elsewhere(page).count(), 0);
+      assert.equal(await other(), before);
+      assert.equal(await page.locator(".w-work-lines").count(), 0);
+      assert.equal((await where(page)).focus, "ask");
+      assert.equal(await field(page).inputValue(), file ? "file README.md" : words);
+      search.release();
+      if (file) {
+        await opened(page);
+        assert.equal(await editor(page).getAttribute("aria-label"), "README.md");
+      } else {
+        await page.getByText("Nothing in foldmouth.", { exact: true }).waitFor();
+        await elsewhere(page).waitFor();
+        await still(page);
+        assert.equal((await where(page)).focus, "ask");
+        assert.equal(await field(page).inputValue(), words);
+      }
+      assert.equal(await other(), before);
+      clean(page);
+    } finally {
+      search.release();
+      glance.release();
+    }
+    await page.context().close();
+  });
+}
+
 test("An empty glance offers no way out and a cancelled search never opens a late result", async () => {
   const { page } = await project();
   await page.route("**/api/glance", route => route.fulfill({ json: {
