@@ -39,7 +39,12 @@ impl Work {
         match did.what {
             Done::Closed => world.say(format!("{number} is closed."), self.undo(&did)),
             Done::Reopened => world.say(format!("{number} is open again."), None),
-            Done::Answered => self.is_published(number),
+            Done::Answered => {
+                self.is_published(number);
+                if !world.sample {
+                    world.say("Your answer is on GitHub.".to_owned(), None);
+                }
+            }
             _ => {}
         }
         pulls.did.update(|all| {
