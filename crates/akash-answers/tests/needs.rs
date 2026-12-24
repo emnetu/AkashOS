@@ -279,6 +279,22 @@ fn a_need_that_no_known_agent_has_is_still_there() {
 }
 
 #[test]
+fn an_empty_needs_check_is_distinct_from_other_short_answers() {
+    let waiting = run("Bo", RunState::NeedsYou, 0, TODAY);
+    for who in [false, true] {
+        let empty = needs(&[], &[], &[], 1, who, CLOCK);
+        assert!(empty.evidence.no_needs);
+        let known = slice::from_ref(&waiting);
+        let one = needs(&asked(known), known, &[], 1, who, CLOCK);
+        assert!(!one.evidence.no_needs);
+        assert_eq!(one.evidence.records.len(), 1);
+    }
+    let other = akash_answers::agents(None, &[], CLOCK);
+    assert!(other.evidence.records.is_empty());
+    assert!(!other.evidence.no_needs);
+}
+
+#[test]
 fn invented_data_is_called_that() {
     let mut mail = mail("mail-1", "Ines", Importance::Normal);
     mail.sample = true;

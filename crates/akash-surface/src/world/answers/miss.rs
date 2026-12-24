@@ -78,6 +78,7 @@ fn sentence(view: &ViewSpec, offset_min: i32) -> Option<Said> {
     let lines: Vec<String> = lines.into_iter().map(stopped).collect();
     Some(Said {
         text: lines.join(" "),
+        no_needs: evidence.is_some_and(|proof| proof.no_needs),
         ..Said::default()
     })
 }

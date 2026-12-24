@@ -10,7 +10,7 @@ use leptos::prelude::*;
 
 use super::{
     areas,
-    deeds::Offers,
+    deeds::{Offers, Said},
     focus::{self, Why},
     icon::{Icon, Sign},
     keys::{self, Keys},
@@ -80,7 +80,18 @@ fn collect(world: World, history: bool) -> Vec<(Need, Key)> {
 pub fn next(world: World, backwards: bool) {
     let all = untrack(|| collect(world, backwards));
     if all.is_empty() {
-        world.say("Nothing in your projects needs you right now.", None);
+        let protected = world.said.with_untracked(|current| {
+            current
+                .as_ref()
+                .is_some_and(|line| line.wrong || line.undo.is_some())
+        });
+        if !protected {
+            world.said.set(Some(Said {
+                text: "Nothing in your projects needs you right now.".into(),
+                no_needs: true,
+                ..Said::default()
+            }));
+        }
         return;
     }
     // Going through them again starts at the most urgent.
@@ -145,6 +156,18 @@ fn visit(world: World, place: Place, need: &Need) {
 pub fn Mark() -> impl IntoView {
     let world = World::expect();
     let all = Memo::new(move |_| needs(world));
+    // The flag and the reply can arrive in either order. While raised, also listen
+    // for a later answer to an earlier check. Retire it even behind a draft.
+    Effect::new(move |_| {
+        if all.with(Vec::is_empty) {
+            return;
+        }
+        for status in [world.asking.sent.missed, world.said] {
+            if status.with(|line| line.as_ref().is_some_and(|line| line.no_needs)) {
+                status.set(None);
+            }
+        }
+    });
     view! {
         <Show when=move || !all.with(Vec::is_empty)>
             <button

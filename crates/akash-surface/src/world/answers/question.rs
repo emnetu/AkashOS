@@ -85,15 +85,15 @@ impl Question {
                 return;
             }
             if let Some((question, said)) = body.miss(world) {
+                let miss = said.no_needs || body.state.with_untracked(|state| {
+                    matches!(state, State::Nothing(notice) if notice.reason == NoticeReason::NothingFound)
+                });
                 let told = if typed {
                     world.asking.tells(&question, said)
                 } else {
                     world.said.set(Some(said));
                     true
                 };
-                let miss = body.state.with_untracked(|state| {
-                    matches!(state, State::Nothing(notice) if notice.reason == NoticeReason::NothingFound)
-                });
                 if told || miss {
                     body.state.set(State::Gone);
                     return;

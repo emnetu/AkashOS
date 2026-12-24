@@ -11,6 +11,8 @@ use super::{areas, flag, focus, help, keys::Keys, state::World};
 #[derive(Clone, Default, PartialEq)]
 pub struct Said {
     pub text: String,
+    /// Withdraw this particular status as soon as the flag has a need.
+    pub no_needs: bool,
     /// More to press beside it: "Bring it back", "Back to Codex", "Try again".
     pub more: Vec<(String, Deed)>,
     /// Said right before "Undo" when that is about something else: "Before that: deleted

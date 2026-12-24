@@ -24,6 +24,7 @@ fn answer() -> ViewSpec {
             Value::Code("let berths: Vec<Berth> = all(); // **sorted**".into()),
         );
     let evidence = Evidence {
+        no_needs: false,
         parts: vec![Part {
             shows: Shows::Table,
             says: None,
@@ -285,6 +286,7 @@ fn reply() -> ViewSpec {
             Value::Code("Ferries leave by time.".into()),
         );
     let evidence = Evidence {
+        no_needs: false,
         reply: vec![reply.id.clone()],
         parts: vec![Part {
             shows: Shows::Quotes,

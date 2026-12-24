@@ -99,7 +99,9 @@ pub fn needs(
             1 => format!("{nothing} One agent is at work."),
             n => format!("{nothing} {} agents are at work.", capital(number(n))),
         };
-        return Answer::new(says, from, clock).then(&next);
+        let mut answer = Answer::new(says, from, clock).then(&next);
+        answer.evidence.no_needs = true;
+        return answer;
     };
     let more = match all.len() - 1 {
         0 => String::new(),
