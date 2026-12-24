@@ -630,13 +630,7 @@ pub fn Field() -> impl IntoView {
                     aria-activedescendant=move || {
                         (count() > 0 && !waits.get()).then(|| format!("w-entry-{}", chosen.get()))
                     }
-                    placeholder=move || {
-                        if asking.open.get() {
-                            "A project, or what to do"
-                        } else {
-                            "Type to ask"
-                        }
-                    }
+                    placeholder="Ask AkashOS or search"
                     autocomplete="off"
                     spellcheck="false"
                     maxlength=akash_cards::MAX_REQUEST
