@@ -4,7 +4,9 @@ mod changes;
 mod project;
 mod sheet;
 
-use akash_proto::{Deed, DiffHunk, DiffLine, DiffLineKind, LineEnding, Offer, ProjectId, TextSpan};
+use akash_proto::{
+    Deed, DiffHunk, DiffLine, DiffLineKind, FileDiff, LineEnding, Offer, ProjectId, TextSpan,
+};
 use leptos::prelude::*;
 
 use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, syntax, text};
@@ -102,6 +104,14 @@ pub(crate) fn paint(row: web_sys::Element, source: Source) {
 /// A file, with a break wherever the comparison left out unchanged lines.
 pub(crate) fn lines_for(path: &str, hunks: Vec<DiffHunk>) -> AnyView {
     read(path, rows(hunks))
+}
+
+/// A whole file with what there is to say about it, for whoever has a heading of their own.
+pub(super) fn file_for(file: &FileDiff) -> AnyView {
+    let words = changes::description(file);
+    let words = words.map(|words| view! { <p class="notice">{words}</p> });
+    let lines = (!file.hunks.is_empty()).then(|| lines_for(&file.path, file.hunks.clone()));
+    view! { {words}{lines} }.into_any()
 }
 
 /// A single block from a review. Its numbers are already absolute.

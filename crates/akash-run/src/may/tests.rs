@@ -6,7 +6,7 @@ use akash_proto::{
 };
 use serde_json::json;
 
-use crate::{Error, Runs, lab::*};
+use crate::{Error, lab::*, runs::Runs};
 
 fn only(paths: &[&str]) -> MayChange {
     let paths = paths.iter().map(|path| (*path).into()).collect();

@@ -18,8 +18,10 @@ mod last;
 mod lines;
 mod merge;
 mod moving;
+mod needed;
 mod page;
 mod patch;
+mod pull;
 mod query;
 mod save;
 mod selected;
@@ -35,7 +37,7 @@ mod typing;
 mod unsaved;
 mod wanted;
 
-use akash_proto::{Deed, Offer, ProjectId, RunAbout};
+use akash_proto::{Deed, Offer, ProjectId, PullRequests, RunAbout};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -55,6 +57,8 @@ use unsaved::Unsaved;
 pub enum Body {
     /// The files of the project with this key.
     Code(Key),
+    /// What needs someone who comes back to the code of that project.
+    Needed(Key),
     Page(page::Page),
 }
 
@@ -65,7 +69,7 @@ const SIZE: Size = Size { w: 700.0, h: 440.0 };
 impl Body {
     pub fn size(&self) -> Size {
         match self {
-            Self::Code(_) => SIZE,
+            Self::Code(_) | Self::Needed(_) => SIZE,
             Self::Page(_) => page::SIZE,
         }
     }
@@ -75,6 +79,13 @@ impl Body {
             Self::Code(place) => {
                 let work = world.place(place).map(|place| Area::of(world).work(place));
                 work.map(|work| view! { <code::Code work /> }).into_any()
+            }
+            Self::Needed(place) => {
+                let area = Area::of(world);
+                let place = world.place(place);
+                place
+                    .map(|place| view! { <needed::List area place thing /> })
+                    .into_any()
             }
             Self::Page(page) => page::draw(page, thing),
         }
@@ -101,6 +112,12 @@ pub fn unsaved(world: World) -> Vec<Unsaved> {
     Area::of(world).unsaved()
 }
 
+/// Since when someone is away, or was the last time, for whoever says what happened
+/// meanwhile. It holds after a restart too.
+pub fn away(world: World) -> Option<away::Break> {
+    Area::of(world).away.gone.get()
+}
+
 /// The lines someone has selected in the code of this place, saved or not, for an agent that
 /// is told about them. The error is a sentence that says why no agent can be.
 pub fn selected(world: World, place: Place) -> Result<Option<RunAbout>, &'static str> {
@@ -124,6 +141,17 @@ pub fn brief(world: World, place: Place, room: Signal<usize>) -> Option<AnyView>
 /// Whether that says all there is to say about a project nobody works in.
 pub fn tells(world: World, place: Place) -> bool {
     place.project.with(Option::is_some) && Area::of(world).work(place).start.tells()
+}
+
+/// The pull requests of a project as they were last read, without asking for them. `None`:
+/// nobody has said yet.
+pub fn pulls(world: World, place: Place) -> ReadSignal<Option<PullRequests>> {
+    Area::of(world).work(place).pulls.now.read_only()
+}
+
+/// Goes to one of them. `Esc` leads back to where that was asked for.
+pub fn open_pull(world: World, place: Place, number: u64) {
+    Area::of(world).work(place).open_pull(number);
 }
 
 /// The ways to every file, in the line with the project's name. Below an open file they

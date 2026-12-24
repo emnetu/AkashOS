@@ -40,6 +40,10 @@ pub struct RunStuck {
     /// One sentence: "It has done the same step 14 times, with the same result each time." Or
     /// it has given no sign of life for ten minutes.
     pub why: String,
+    /// The line that comes back each time, as it stands in what these steps
+    /// [show](crate::RunStep::shows). As untrusted as they are.
+    #[serde(default)]
+    pub same: Option<String>,
 }
 
 /// `POST /api/run/say`: the person's words to one, some or all agents. Answers with
@@ -50,6 +54,10 @@ pub struct RunSay {
     pub to: RunAudience,
     /// 1 to 4000 characters.
     pub text: String,
+    /// The number of the [pull request](crate::PullRequest) the person sends back with these
+    /// words. An agent can have several, so AkashOS tells it which one is meant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,9 +67,9 @@ pub enum RunAudience {
     Runs {
         runs: Vec<RunId>,
     },
-    /// This one and everyone below it. Here and in the next two, a tree gets it while the agent
-    /// at its top is at work or waits for an answer. Whoever has ended below isn't woken up. It
-    /// hears it when it goes on.
+    /// This one and everyone below it. Here and in the next two, a tree gets it unless the
+    /// agent at its top was applied, stopped or has failed. Whoever has ended in another one
+    /// isn't woken up. It hears it when it goes on.
     Tree {
         run: RunId,
     },
@@ -272,7 +280,8 @@ pub struct ProjectNews {
     /// `None` when the project isn't granted any more.
     pub project_id: Option<ProjectId>,
     pub project: String,
-    /// "1 agent asks you something, 1 is stuck, 4 are at work, 2 are done."
+    /// How it stands now, as in [`Standing::line`](crate::Standing::line): "8 agents: 1 asks you
+    /// something, 1 is stuck, 4 are working, 2 are done."
     pub line: String,
     /// What holds up others first, then what else needs the person, then the latest first. Each
     /// agent is there once, as it stands now: one that asked, got its answer and finished has
@@ -289,7 +298,7 @@ pub struct RunEvent {
     pub at_ms: i64,
     /// The way down to the agent it is about, which is the last one.
     pub who: Vec<NamedRun>,
-    /// One sentence that can stand alone.
+    /// One or two sentences that can stand alone.
     pub text: String,
     /// The [`Need`](crate::Need) that belongs to it, by its id. `None` when there is nothing
     /// to decide.

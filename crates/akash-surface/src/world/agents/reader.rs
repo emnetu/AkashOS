@@ -4,8 +4,8 @@
 use akash_proto::{MayChange, Run, RunId, RunState};
 use leptos::prelude::*;
 
-use super::{Asked, Crew};
-use crate::world::state::World;
+use super::{Asked, Crew, Decision};
+use crate::world::state::{Thing, World};
 
 /// Whether it was asked something. It may change nothing, so there is nothing to review.
 pub(super) fn only_reads(run: &Run) -> bool {
@@ -23,6 +23,28 @@ pub fn one(world: World, id: &RunId) -> Option<Run> {
     let crew = Crew::of(world);
     crew.runs
         .with(|runs| runs.iter().find(|run| run.run_id == *id).cloned())
+}
+
+pub(super) fn sheet(world: World) -> Option<Thing> {
+    world
+        .at
+        .get_untracked()
+        .thing
+        .and_then(|key| world.thing(key))
+        .filter(|thing| thing.id.with_value(|id| id == super::ATTENTION))
+}
+
+pub(crate) fn deciding(world: World) -> bool {
+    world.at.track();
+    sheet(world).is_some()
+}
+
+/// The question beside this agent already has its actions, including Stop.
+pub fn answering(world: World, id: &RunId) -> bool {
+    deciding(world) && Crew::of(world).current.with(|current| match current {
+        Some(Decision::Question(group)) => group.members().any(|asked| asked.run == *id),
+        _ => false,
+    })
 }
 
 /// Takes in what the service has just said about it. The shared stream may be slower.

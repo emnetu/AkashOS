@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FileDiff, ProjectId};
+use crate::{FileDiff, MadeId, NamedRun, ProjectId, Said};
 
 /// Somebody else's words from GitHub: a title, a comment, a branch, the name of a check.
 ///
@@ -52,6 +52,33 @@ pub struct PullRequests {
     pub to_review: Vec<PullRequest>,
     /// How many more there are of both. AkashOS doesn't read any number of them.
     pub left_out: u32,
+    /// What agents have for this repository that isn't open there yet, in the order in which it
+    /// goes in. When a place gets free, the first one takes it, but not before the closing that
+    /// freed it can't be taken back any more ([`PullBack::until_ms`]).
+    #[serde(default)]
+    pub next: Vec<PullWaiting>,
+}
+
+/// An agent's work that is going to be a pull request. Nobody on GitHub can see it yet, and it may
+/// open by itself only if the person agreed to that for this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullWaiting {
+    pub run: NamedRun,
+    /// What it will be called there.
+    pub title: Said,
+    /// What changes for whoever uses the project, in one sentence of that agent.
+    #[serde(default)]
+    pub what: Option<Said>,
+    /// As [`PullRequest::pictures`].
+    #[serde(default)]
+    pub pictures: Vec<PullPicture>,
+    /// "All 61 checks passed. It takes the next free place." AkashOS's own words. The time isn't
+    /// in them, because everybody reads that their own way: it is in `since_ms`.
+    pub line: String,
+    /// It is finished, and only a place is missing.
+    pub ready: bool,
+    /// Since when it has been like that.
+    pub since_ms: Option<i64>,
 }
 
 /// Both names are checked: letters, digits, `-`, `_` and `.`.
@@ -166,6 +193,19 @@ pub struct PullRequest {
     pub number: u64,
     pub title: Foreign,
     pub by: GitHubUser,
+    /// The agent on this computer that made it, if one did.
+    #[serde(default)]
+    pub agent: Option<NamedRun>,
+    /// What changes for whoever uses the project, in one sentence of that agent.
+    #[serde(default)]
+    pub what: Option<Said>,
+    /// What that agent says about how it stands now: how it differs from what was merged in
+    /// the meantime, or what doesn't go together.
+    #[serde(default)]
+    pub says: Option<Said>,
+    /// What it looks like, before and after. The one that shows most comes first.
+    #[serde(default)]
+    pub pictures: Vec<PullPicture>,
     /// What its author wrote about it.
     pub about: Foreign,
     pub branch: Foreign,
@@ -177,10 +217,16 @@ pub struct PullRequest {
     pub changed_ms: i64,
     /// Its author says it isn't finished.
     pub draft: bool,
-    /// Its page on GitHub, put together by AkashOS.
+    /// Its page on GitHub, put together by AkashOS. Empty on the
+    /// [sample day](crate::SampleDay), like every other address in here: what is invented has no
+    /// page, and somebody real could have one under that name. Then there is no link.
     pub address: String,
     pub standing: PullStanding,
     pub merging: PullMerging,
+    /// What it doesn't go together with, the newest first. GitHub only says that there is a
+    /// conflict, so this is empty for one that no agent on this computer made.
+    #[serde(default)]
+    pub conflicts: Vec<PullConflict>,
     /// Those that failed first.
     pub checks: Vec<PullCheck>,
     /// The last word of everybody who reviewed it, the newest first.
@@ -200,6 +246,50 @@ pub struct PullRequest {
     pub shortened: bool,
 }
 
+/// The same view before and after. Something new has no `before`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullPicture {
+    pub before: Option<PullShot>,
+    pub after: Option<PullShot>,
+}
+
+/// `POST /api/run/picture` draws it, as every other picture that an agent made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullShot {
+    pub made_id: MadeId,
+    /// In pixels, so that its place is kept before it is there.
+    pub width: u32,
+    pub height: u32,
+    pub at_ms: i64,
+}
+
+/// One change that went in meanwhile and touches the same places. What the agent says about both
+/// is in [`PullRequest::says`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullConflict {
+    /// `None`: nobody knows which one it was.
+    pub with: Option<PullMerged>,
+    pub files: Vec<PullClash>,
+}
+
+/// Another pull request that is in already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullMerged {
+    pub number: u64,
+    pub title: Foreign,
+    pub by: GitHubUser,
+    pub at_ms: i64,
+    pub address: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullClash {
+    pub path: Foreign,
+    /// How many places of it both changed. `None`: the whole file, because one of them deleted
+    /// it, or because it isn't text.
+    pub places: Option<u32>,
+}
+
 /// Whose turn it is. Worked out from the facts beside it, without a model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullStanding {
@@ -216,6 +306,8 @@ pub struct PullStanding {
 pub enum PullTurn {
     /// There is something only the person can do now.
     Yours,
+    /// The agent that made it is at it again: it repairs a check, or the person sent it back.
+    Agent,
     /// It waits for somebody else: a review, an approval, the merge itself.
     Others,
     /// Checks are running. Nobody has to do anything yet.
@@ -247,6 +339,9 @@ pub struct PullCheck {
     pub required: Option<bool>,
     /// When it began, or when it ended, if it has.
     pub at_ms: Option<i64>,
+    /// What it says about its result, in one line: "houses/house-09.png has 3.4 MB".
+    #[serde(default)]
+    pub says: Option<Foreign>,
     /// Its own page. Only an `https` address, and it opens like every other link.
     pub address: Option<String>,
 }
@@ -362,8 +457,11 @@ pub struct PullFiles {
     pub left_out: u32,
 }
 
-// The three actions. Agreed on, but not built: no route takes any of this yet.
+// What can be done about one. Nothing of it reaches GitHub yet: only the sample day has these two
+// routes, and it answers them out of its own memory.
 
+/// Words that only its agent should read aren't in here. They go out with
+/// [`RunSay::pull`](crate::RunSay::pull) and never appear on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PullAction {
@@ -376,12 +474,16 @@ pub enum PullAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         says: Option<String>,
     },
-    /// Back to its author, with what is missing in the person's own words. On somebody else's
-    /// it is a review that asks for changes. On their own it is a comment, because GitHub lets
-    /// nobody review their own.
-    SendBack {
+    /// A comment below it, in the person's own words and under their name. Everybody there can
+    /// read it.
+    Answer {
         says: String,
     },
+    /// Opens it again after it was closed. It takes a place like before.
+    Reopen,
+    /// Opens a second pull request that undoes this one after it was merged. Everybody there can
+    /// read that one too.
+    Revert,
 }
 
 /// `POST /api/live/pulls/plan`: what would happen. Nothing does yet.
@@ -418,7 +520,8 @@ pub struct PullEffect {
     pub about: Option<Foreign>,
 }
 
-/// `POST /api/live/pulls/do`: the person's yes to one plan. It works once.
+/// `POST /api/live/pulls/do`: the person's yes to one plan, or to one [`PullBack`]. It works once.
+/// The answer is [`PullDone`].
 ///
 /// Only the window sends it, after a press on that one plan. No agent and no view plan can, and
 /// there is no yes for several at once. `409` when something changed since the plan was shown: a
@@ -427,7 +530,7 @@ pub struct PullEffect {
 #[serde(deny_unknown_fields)]
 pub struct DoPull {
     pub project_id: ProjectId,
-    /// [`PullPlan::seen`]
+    /// [`PullPlan::seen`] or [`PullBack::seen`]
     pub seen: String,
 }
 
@@ -437,4 +540,23 @@ pub struct PullDone {
     pub number: u64,
     pub did: PullAction,
     pub at_ms: i64,
+    /// `None`: nobody can take it back, like an answer that others may have read.
+    #[serde(default)]
+    pub back: Option<PullBack>,
+}
+
+/// The way back, where the person just did something. One press is enough, because `says` is all
+/// there is to read before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullBack {
+    /// What a yes to it names.
+    pub seen: String,
+    /// [`PullAction::Reopen`] after closing, [`PullAction::Revert`] after merging. Only the first
+    /// one is an undo: the second makes something new that everybody can see.
+    pub does: PullAction,
+    /// "It can be opened again until Woad takes its place." AkashOS's own words.
+    pub says: String,
+    /// It works until then, and before that nobody takes the place it freed. `None`: nobody
+    /// waits for the place, so it stays possible.
+    pub until_ms: Option<i64>,
 }

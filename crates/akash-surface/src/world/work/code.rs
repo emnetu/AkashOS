@@ -9,6 +9,7 @@ use super::{
     find::{FILE, FIND},
     head::{Head, stay},
     lines::Lines,
+    pull::page::Page,
     spot::Refusal,
     start::Brief,
     state::{FIRST, File, State, Work},
@@ -34,7 +35,12 @@ pub fn Code(work: Work) -> impl IntoView {
         }
     });
     view! {
-        <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
+        <div
+            node_ref=node
+            class="w-work"
+            data-empty=move || is_empty.get().then_some("")
+            on:keydown=move |event| work.area.needed.leads(work, &event)
+        >
             <Show when=move || is_empty.get()>
                 <Brief work room=CHANGES part=FIRST />
             </Show>
@@ -56,6 +62,13 @@ pub fn Code(work: Work) -> impl IntoView {
             <Show when=move || work.reading.open.get()>
                 {work.thing().map(|thing| work.reading.draw(work.area.world, thing))}
             </Show>
+            <For
+                each=move || work.pulls.open.get().map(|open| open.number)
+                key=|number| *number
+                let:number
+            >
+                <Page work number />
+            </For>
             <super::page::Address work />
         </div>
     }

@@ -2,7 +2,7 @@ use std::fs;
 
 use akash_proto::{MayChange, ProviderId, Run, RunAbout, RunResume, RunStart, RunState, RunWith};
 
-use crate::{Error, Runs, lab::*};
+use crate::{Error, lab::*, runs::Runs};
 
 fn at(path: &str, line: u32, lines: &[&str]) -> RunAbout {
     RunAbout {

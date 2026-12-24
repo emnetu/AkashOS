@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use akash_proto::{MayChange, RunGap, RunPlan, RunPreview};
+use akash_proto::{LeftOutWhy, MayChange, RunGap, RunPlan, RunPreview};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
@@ -109,21 +109,6 @@ fn details(report: &RunPreview) -> impl IntoView + use<> {
             </p>
         }
     });
-    let excluded = (!report.left_out.is_empty()).then(|| {
-        let shown = report.left_out.len();
-        let total = report.left_out_count as usize;
-        view! {
-            <details>
-                <summary>"Not in the copy (" {total} ")"</summary>
-                {(shown < total).then(|| format!("Showing the first {shown}."))}
-                <ul>
-                    {report.left_out.iter().map(|file| view! {
-                        <li><bdi>{file.path.clone()}</bdi></li>
-                    }).collect_view()}
-                </ul>
-            </details>
-        }
-    });
     view! {
         {report.hurdles.iter().map(|hurdle| view! { <p role="alert">{hurdle.says.clone()}</p> }).collect_view()}
         {report.unsaved.then_some(view! {
@@ -131,8 +116,61 @@ fn details(report: &RunPreview) -> impl IntoView + use<> {
         })}
         {ignored}
         {rules}
-        {excluded}
         {(!report.whole).then_some(view! { <p>"AkashOS couldn’t check the whole project."</p> })}
-        {report.blind_spot.clone().map(|note| view! { <p role="status" class="w-agents-quiet">{note}</p> })}
+        {excluded(report)}
     }
+}
+
+fn excluded(report: &RunPreview) -> AnyView {
+    let note = report
+        .blind_spot
+        .clone()
+        .map(|note| view! { <span role="status">{note}</span> });
+    let total = report.left_out_count as usize;
+    let shown = report.left_out.len();
+    if shown == 0 {
+        return note.map(|note| view! { <small>{note}</small> }).into_any();
+    }
+    let (summary, more) = if let [file] = &report.left_out[..]
+        && total == 1
+    {
+        let why = match file.why {
+            LeftOutWhy::Private => "Its name suggests it may be private.",
+            LeftOutWhy::HoldsKey => "It contains a key.",
+            LeftOutWhy::Git => "Git keeps its own data here.",
+            LeftOutWhy::Ignored => "Git ignores it.",
+            LeftOutWhy::Unsafe => "It’s a link or an unsafe path.",
+            LeftOutWhy::TooLarge => "It’s too large to copy.",
+            LeftOutWhy::NotText => "It isn’t text.",
+        };
+        (
+            view! { "Not in the copy: " <bdi>{file.path.clone()}</bdi> }.into_any(),
+            why.into_any(),
+        )
+    } else {
+        let files = report
+            .left_out
+            .iter()
+            .map(|file| {
+                view! {
+                    <li><bdi>{file.path.clone()}</bdi></li>
+                }
+            })
+            .collect_view();
+        (
+            format!("Not in the copy ({total})").into_any(),
+            view! {
+                {(shown < total).then(|| format!("Showing the first {shown}."))}
+                <ul>{files}</ul>
+            }
+            .into_any(),
+        )
+    };
+    view! {
+        <details class="w-agents-excluded">
+            <summary>{summary}{note.map(|note| view! { " · " {note} })}</summary>
+            {more}
+        </details>
+    }
+    .into_any()
 }

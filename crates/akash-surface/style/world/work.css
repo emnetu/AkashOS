@@ -13,7 +13,7 @@
 }
 
 /* Without an open file the project itself shows, with nothing around it. */
-.w-thing .w-full[data-work="project"] {
+.w-thing .w-full:is([data-work="project"], [data-work="needed"]) {
   overflow: visible;
   border-color: transparent;
   background: none;
@@ -187,6 +187,10 @@
   font-size: var(--size-control);
 }
 
+.w-work > footer > .link {
+  flex: none;
+}
+
 .w-work-file[data-current] > header {
   border-bottom: var(--hairline) solid var(--rule);
 }
@@ -247,6 +251,85 @@
 .w-work-returned .link {
   font: inherit;
   vertical-align: baseline;
+}
+
+/* What needs them, beside the code. The outline of a row stands outside its words. */
+.w-work-needed {
+  --out: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  max-width: 38em;
+  height: 100%;
+  min-height: 0;
+  color: var(--body);
+  outline: none;
+}
+
+.w-work-needed > * {
+  flex: none;
+}
+
+.w-work-needed > :is(header, .w-work-order),
+.w-work-needed small {
+  color: var(--quiet);
+  font-size: var(--size-control);
+}
+
+.w-work-needed > header {
+  padding-top: var(--space-2);
+}
+
+.w-work-needed > header .link {
+  font: inherit;
+  vertical-align: baseline;
+}
+
+.w-work-needed > h3 {
+  margin: var(--space-6) 0 0;
+  color: var(--ink);
+  font: var(--weight-action) var(--size-body) / var(--leading-body) var(--plain);
+}
+
+.w-work-needed > ul {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: var(--space-3) calc(-1 * var(--out)) 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.w-work-needed li::before {
+  content: "";
+  display: block;
+  margin-inline: var(--out);
+  border-top: var(--hairline) solid var(--rule);
+}
+
+.w-work-needed li > button {
+  display: grid;
+  justify-content: stretch;
+  width: 100%;
+  padding: var(--space-3) var(--out);
+  text-align: start;
+  white-space: normal;
+}
+
+.w-work-needed li > button:is(:focus-visible, [data-state="focus"]) {
+  outline-offset: calc(-1 * var(--space-1));
+}
+
+.w-work-needed li b {
+  color: var(--ink);
+}
+
+.w-work-needed > footer {
+  min-height: var(--height-row);
+  margin-top: auto;
+  padding: var(--space-3) 0;
+  border-top: var(--hairline) solid var(--rule);
+  font-size: var(--size-control);
 }
 
 .w-work-file > .notice {

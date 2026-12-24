@@ -1,0 +1,124 @@
+{
+  "about": "What the player needs beside day.json, all of it invented: steps for somebody who comes before 15:20, what a running step has shown so far, where each agent was with its task, and what only happens because of a message.",
+  "steps": {
+    "bracken": [
+      { "at": "13:20", "kind": "think", "line": "The step is one and a half sheets high.", "text": "One sheet is too low, houses 4 and 9 still hide each other's door. Two sheets are a staircase. With one and a half, folded over, the hill looks as if it had always had this step." },
+      { "at": "14:12", "kind": "change", "line": "Cuts a second step into the hill", "text": "scene/hill.json: cut as far as the middle\nhouses 4, 9 and 12 wait for it", "running": true },
+      { "at": "14:55", "kind": "read", "line": "Read Rook's message", "without": "m18" },
+      { "at": "14:57", "kind": "change", "line": "Cuts the second step to its end", "text": "scene/hill.json: cut as far as the last house", "running": true, "without": "m18" },
+      { "at": "15:08", "kind": "change", "line": "Put houses 4 and 12 on the second step", "text": "scene/harbour.json\n13 of 14 houses stand\nhouse 9 waits until Rook has made it smaller", "without": "m18" }
+    ],
+    "sorrel": [
+      { "at": "13:50", "kind": "change", "line": "Lets the nine people turn their heads", "text": "people/turn.js\n6 of 9 look up when the boat comes close\nopen: the one asleep, and the two who look away from each other", "running": true },
+      { "at": "14:56", "kind": "think", "line": "Not all at once.", "text": "If nine heads turn in the same moment, it looks like an order. So each has its own distance. Ottilie looks up when the boat is still far away, the boy on the crate a little later, and the one asleep only when it touches the quay.", "without": "m17" },
+      { "at": "15:03", "kind": "change", "line": "Gives each of the nine its own distance", "text": "people/turn.js\ndone: Ottilie, the boy on the crate, the one asleep\nopen: six", "running": true, "without": "m17" }
+    ],
+    "rook": [
+      { "at": "14:41", "kind": "run", "line": "Looks for what makes house 9 so big", "text": "houses/house-09.png: 3.4 MB\n31 sheets, the others have about 12", "running": true }
+    ],
+    "teasel": [
+      { "at": "14:46", "kind": "read", "line": "Read issue 1204: Sleep timer cuts the news off in the middle of a word" }
+    ]
+  },
+  "grows": {
+    "alder": [
+      { "at": "13:51", "text": "scene/harbour.json was changed by Bracken, Rook, Dunlin and Larch\n23 places fit by themselves\n6 places don't" },
+      { "at": "14:02", "text": "scene/harbour.json was changed by Bracken, Rook, Dunlin and Larch\n23 places fit by themselves\n6 places don't\n  1 solved: the height of the quay" },
+      { "at": "14:13", "text": "scene/harbour.json was changed by Bracken, Rook, Dunlin and Larch\n23 places fit by themselves\n6 places don't\n  1 solved: the height of the quay\n  2 solved: where the water ends" },
+      { "at": "14:24", "text": "scene/harbour.json was changed by Bracken, Rook, Dunlin and Larch\n23 places fit by themselves\n6 places don't\n  1 solved: the height of the quay\n  2 solved: where the water ends\n  3 solved: the order of the sheets" },
+      { "at": "14:37", "text": "scene/harbour.json was changed by Bracken, Rook, Dunlin and Larch\n23 places fit by themselves\n6 places don't\n  1 solved: the height of the quay\n  2 solved: where the water ends\n  3 solved: the order of the sheets\n  4 solved: the light from the left\n  5 open: house 9 stands where the lamp post stands\n  6 open: the last sheet of night covers the hill" }
+    ]
+  },
+  "summaries": {
+    "alder": [
+      { "at": { "day": -1, "time": "21:42" }, "text": "Writes down what paper means here before it starts anyone, so that everybody works from the same page." },
+      { "at": { "day": -1, "time": "21:58" }, "text": "Four agents work on the harbour, the letters, the boat and the light. All of them have the same five rules for paper." },
+      { "at": { "day": 0, "time": "03:12" }, "text": "The first round is in: a hill and a quay, fourteen houses, five letters, a boat that rows, and dusk up to the third letter." },
+      { "at": { "day": 0, "time": "07:50" }, "text": "Plans the next round. The houses don't stand anywhere yet, nobody lives here, and there's no full night and no sound." },
+      { "at": { "day": 0, "time": "09:10" }, "text": "Bracken puts houses and people into the harbour, Larch does the full night, Madder the sound. After that it joins everything." }
+    ],
+    "bracken": [
+      { "at": { "day": -1, "time": "22:11" }, "text": "Cuts the hill and the quay itself. Rook gets the houses, and the people wait until there's a quay to stand on." },
+      { "at": { "day": 0, "time": "00:52" }, "text": "The first cut is there: hill, quay and water, still without houses." },
+      { "at": { "day": 0, "time": "01:44" }, "text": "The hill and the quay stand, and the quay has a torn edge now." },
+      { "at": { "day": 0, "time": "09:05" }, "text": "Puts the houses on the hill. Rook folds them, and a new one, Sorrel, does the people." },
+      { "at": { "day": 0, "time": "11:50" }, "text": "The hill and the quay are finished, and eleven of fourteen houses stand. For the other three the hill needs a second step." },
+      { "at": { "day": 0, "time": "15:08" }, "text": "Thirteen of fourteen houses stand. House 9 is still too big, and Rook makes it smaller.", "without": "m18" }
+    ],
+    "clove": [
+      { "at": { "day": -1, "time": "21:59" }, "text": "Writes five letters, each about something small. What they all avoid is the story." },
+      { "at": { "day": -1, "time": "23:48" }, "text": "Five letters for five doors. The third names Ottilie, and Clove asks whether that's too early." },
+      { "at": { "day": 0, "time": "01:04" }, "text": "Writes the third letter again, about something smaller." }
+    ],
+    "dunlin": [
+      { "at": { "day": -1, "time": "22:04" }, "text": "Cuts the water into long strips that the boat pushes apart, so that it feels heavy." },
+      { "at": { "day": 0, "time": "02:15" }, "text": "The boat rows with two keys, one for each oar, and is always a little late." },
+      { "at": { "day": 0, "time": "10:35" }, "text": "The boat rows. Now the water behind it learns to close again, slowly, the way you asked." }
+    ],
+    "larch": [
+      { "at": { "day": -1, "time": "22:09" }, "text": "Night comes as blue sheets behind the scene, one for each letter, each darker than the one before." },
+      { "at": { "day": 0, "time": "02:58" }, "text": "Dusk works up to the third letter. The full night is still missing." },
+      { "at": { "day": 0, "time": "09:12" }, "text": "Adds the last two sheets, so that it's full night at the fifth letter." },
+      { "at": { "day": 0, "time": "12:55" }, "text": "Night falls with every letter. On the fifth evening the doors are gone, so it makes two pictures, one without a moon and one with." }
+    ],
+    "rook": [
+      { "at": { "day": -1, "time": "22:31" }, "text": "Cuts fourteen houses. At night only the shape of a door helps, so five doors are unlike all the others." },
+      { "at": { "day": 0, "time": "01:40" }, "text": "Fourteen houses are cut and lie flat. No two roofs are the same." },
+      { "at": { "day": 0, "time": "09:03" }, "text": "Folds the fourteen houses so that they stand, for one pull request." }
+    ],
+    "sorrel": [
+      { "at": { "day": 0, "time": "09:24" }, "text": "Cuts nine people who have been waiting for post for a long time. They only look up." },
+      { "at": { "day": 0, "time": "13:48" }, "text": "Nine people wait on the quay. Now they learn to turn their heads when the boat comes close." }
+    ],
+    "madder": [
+      { "at": { "day": 0, "time": "08:46" }, "text": "Makes the sounds from paper: tearing for the oars, rustling for the water. Only the foghorn is real." },
+      { "at": { "day": 0, "time": "13:57" }, "text": "Oars and water can be heard. The foghorn is in, and Madder checks whether you hear it." },
+      { "at": { "day": 0, "time": "14:17" }, "text": "Oars and water can be heard. The foghorn can't, and Madder doesn't see why." },
+      { "at": { "day": 0, "time": "14:41" }, "text": "Oars and water can be heard. The foghorn can't, and Madder doesn't see why. It asked Alder for help at 14:41, and Alder hasn't read that yet." }
+    ],
+    "teasel": [
+      { "at": { "day": -1, "time": "11:20" }, "text": "Works on issue 1179: after a restart Tinwave is louder than you left it." },
+      { "at": { "day": -1, "time": "17:05" }, "text": "It hears about each new issue and decides within minutes. Its fix for the volume is up as pull request 1183." },
+      { "at": { "day": 0, "time": "08:17" }, "text": "It hears about each new issue and decides within minutes. The first one is already somebody else's." },
+      { "at": { "day": 0, "time": "10:06" }, "text": "It hears about each new issue and decides within minutes. Two were not worth it, each for its own reason." },
+      { "at": { "day": 0, "time": "11:58" }, "text": "It hears about each new issue and decides within minutes. Three were not worth it, each for its own reason." },
+      { "at": { "day": 0, "time": "13:06" }, "text": "It hears about each new issue and decides within minutes. Four were not worth it, each for its own reason." },
+      { "at": { "day": 0, "time": "14:46" }, "text": "Four issues were not worth it, each for its own reason. It has just heard of the fifth." }
+    ],
+    "umber": [
+      { "at": { "day": -6, "time": "12:48" }, "text": "Long station names go on in a second line. The fix is up as pull request 1169." },
+      { "at": { "day": -3, "time": "16:52" }, "text": "Two fixes, two pull requests: long station names, and a stop button that you can see. Both wait for a review." },
+      { "at": { "day": -1, "time": "22:20" }, "text": "Two fixes, two pull requests. The long names were solved by somebody else at 22:14, and Umber asks you whether to close its own." }
+    ],
+    "woad": [
+      { "at": { "day": 0, "time": "10:52" }, "text": "The last station lies in a place that every update empties. It moves to the settings." },
+      { "at": { "day": 0, "time": "12:58" }, "text": "The last station is kept with the settings now, and every check passed." }
+    ],
+    "yarrow": [
+      { "at": { "day": 0, "time": "13:04" }, "text": "Draws twelve labels: one big word on each, and everything else small." }
+    ]
+  },
+  "ends": {
+    "alder": { "day": 0, "time": "13:51" },
+    "bracken": { "day": 0, "time": "14:57" },
+    "clove": { "day": 0, "time": "01:31" },
+    "dunlin": { "day": 0, "time": "13:52" },
+    "larch": { "day": 0, "time": "14:35" },
+    "rook": { "day": 0, "time": "14:39" },
+    "sorrel": { "day": 0, "time": "14:55" },
+    "madder": { "day": 0, "time": "15:17" },
+    "teasel": { "day": 0, "time": "14:51" },
+    "umber": { "day": 0, "time": "09:20" },
+    "woad": { "day": 0, "time": "13:20" },
+    "yarrow": { "day": 0, "time": "13:31" }
+  },
+  "because_of": [
+    { "message": "m9", "who": "dunlin", "from": "10:35", "to": "14:20" },
+    { "message": "m17", "who": "sorrel", "from": "14:53", "to": "15:16" },
+    { "message": "m18", "who": "larch", "from": "14:52", "to": "14:52" },
+    { "message": "m18", "who": "madder", "from": "14:54", "to": "14:54" },
+    { "message": "m18", "who": "bracken", "from": "14:55", "to": "15:02" },
+    { "message": "m18", "who": "rook", "from": "14:58", "to": "14:58" }
+  ],
+  "third_letter_before": "Two plates again tonight, Ottilie, and I ate from both. Nobody here says your name out loud any more, so I say it to the eels. They don't answer either. Come on Friday. The door is still too tall for all of us. Jory"
+}
