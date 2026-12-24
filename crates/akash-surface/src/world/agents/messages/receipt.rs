@@ -150,18 +150,31 @@ impl Receipt {
         changed
     }
 
-    pub(super) fn withdrew(&mut self, said: &RunSaid) {
+    /// Only a complete withdrawal undoes the send. A miss on the original send
+    /// never got the words. A miss on withdrawal means someone read them first.
+    pub(super) fn withdrew(&mut self, said: &RunSaid) -> bool {
+        let mut withdrawn = false;
         for person in &mut self.people {
-            if said.runs.iter().any(|run| run.run_id == person.id)
-                && (person.delivery.queued() || person.delivery == Delivery::Unconfirmed)
-            {
-                person.delivery = Delivery::TakenBack;
-            } else if said.missed.iter().any(|miss| miss.run_id == person.id)
-                && (person.delivery.queued() || person.delivery == Delivery::Unconfirmed)
-            {
+            if !person.delivery.queued() && person.delivery != Delivery::Unconfirmed {
+                continue;
+            }
+            if said.missed.iter().any(|miss| miss.run_id == person.id) {
                 person.delivery = Delivery::AlreadyRead;
+            } else if let Some(run) = said.runs.iter().find(|run| run.run_id == person.id) {
+                if let Some(message) = sent(run, &self.id) {
+                    person.delivery.update(&message.state);
+                } else {
+                    person.delivery = Delivery::TakenBack;
+                    withdrawn = true;
+                }
             }
         }
+        withdrawn
+            && said.missed.is_empty()
+            && self
+                .people
+                .iter()
+                .all(|p| matches!(p.delivery, Delivery::TakenBack | Delivery::Missed(_)))
     }
 
     pub fn waiting(&self) -> usize {
@@ -220,6 +233,7 @@ impl Receipt {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Action, Last, Mail};
     use super::*;
     use crate::world::agents::sample;
     use akash_proto::{RunMessage, RunMissed, Said};
@@ -257,17 +271,14 @@ mod tests {
         assert!(!confirmed(&address, "Try this", &said));
     }
 
-    #[test]
-    fn a_late_step_cannot_reverse_a_reply_or_a_confirmed_withdrawal() {
-        let mut run = sample::kite();
-        let id = MessageId("note".into());
-        let mut receipt = Receipt {
-            id: id.clone(),
+    fn queued(ids: impl IntoIterator<Item = RunId>) -> Receipt {
+        Receipt {
+            id: MessageId("note".into()),
             pull: None,
             at_ms: None,
-            who: "both".into(),
+            who: "team".into(),
             text: "Try this".into(),
-            people: [run.run_id.clone(), RunId("other".into())]
+            people: ids
                 .into_iter()
                 .map(|id| Recipient {
                     name: id.0.clone(),
@@ -275,7 +286,97 @@ mod tests {
                     delivery: Delivery::Known(MessageState::Queued),
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn a_read_while_withdrawing_leaves_the_send_in_order_with_nothing_to_retry() {
+        let owner = Owner::new();
+        owner.set();
+        let mail = Mail::new();
+        let run = sample::kite();
+        let receipt = queued([run.run_id.clone()]);
+        let id = receipt.id.clone();
+        mail.receipts.set(vec![receipt]);
+        mail.remember(Last {
+            turn: 1,
+            head: Some(Ok(1)),
+            action: Action::Words(id.clone()),
+        });
+        mail.record_withdrawal(&RunSaid {
+            message_id: id.clone(),
+            runs: vec![],
+            missed: vec![RunMissed {
+                run_id: run.run_id,
+                why: "Already read.".into(),
+            }],
+        });
+        mail.receipts.with_untracked(|all| {
+            assert_eq!(all[0].waiting(), 0);
+            assert!(matches!(all[0].people[0].delivery, Delivery::AlreadyRead));
+        });
+        mail.order
+            .with_value(|all| assert_eq!(all.last().unwrap().action, Action::Words(id)));
+    }
+
+    #[test]
+    fn only_a_complete_withdrawal_releases_the_older_action() {
+        let owner = Owner::new();
+        owner.set();
+        let mail = Mail::new();
+        let run = sample::kite();
+        let mut other = run.clone();
+        other.run_id = RunId("other".into());
+        let receipt = queued([run.run_id.clone(), other.run_id.clone()]);
+        let id = receipt.id.clone();
+        mail.receipts.set(vec![receipt]);
+        let older = Action::Words(MessageId("older".into()));
+        let sent = Action::Words(id.clone());
+        for (turn, action) in [(1, older.clone()), (2, sent.clone())] {
+            mail.remember(Last {
+                turn,
+                head: Some(Ok(1)),
+                action,
+            });
+        }
+        let mut reply = RunSaid {
+            message_id: id,
+            runs: vec![run],
+            missed: vec![],
         };
+        mail.record_withdrawal(&reply);
+        mail.order
+            .with_value(|all| assert_eq!(all.last().unwrap().action, sent));
+        reply.runs = vec![other];
+        mail.record_withdrawal(&reply);
+        mail.order
+            .with_value(|all| assert_eq!(all.last().unwrap().action, older));
+        mail.receipts
+            .with_untracked(|all| assert_eq!(all[0].waiting(), 0));
+    }
+
+    #[test]
+    fn a_missing_confirmation_is_not_the_same_as_an_initial_delivery_failure() {
+        let run = sample::kite();
+        let mut receipt = queued([run.run_id.clone(), RunId("other".into())]);
+        let reply = RunSaid {
+            message_id: receipt.id.clone(),
+            runs: vec![run],
+            missed: vec![],
+        };
+        receipt.people[1].delivery = Delivery::Unconfirmed;
+        let mut failed = receipt.clone();
+        failed.people[1].delivery = Delivery::Missed("The agent has stopped.".into());
+        assert!(!receipt.withdrew(&reply));
+        assert_eq!(receipt.waiting(), 0);
+        assert!(failed.withdrew(&reply));
+    }
+
+    #[test]
+    fn a_late_step_cannot_reverse_a_reply_or_a_confirmed_withdrawal() {
+        let mut run = sample::kite();
+        let mut receipt = queued([run.run_id.clone(), RunId("other".into())]);
+        let id = receipt.id.clone();
         run.messages.push(RunMessage {
             message_id: MessageId("another".into()),
             from: None,
@@ -296,14 +397,16 @@ mod tests {
         assert_eq!(receipt.waiting(), 1);
         let mut other = run.clone();
         other.run_id = RunId("other".into());
-        receipt.withdrew(&RunSaid {
+        let mut withdrawn = other.clone();
+        withdrawn.messages.clear();
+        assert!(!receipt.withdrew(&RunSaid {
             message_id: id,
-            runs: vec![other.clone()],
+            runs: vec![withdrawn],
             missed: vec![RunMissed {
                 run_id: run.run_id.clone(),
                 why: "Already read.".into(),
             }],
-        });
+        }));
         run.messages[0].state = MessageState::Queued;
         assert!(!receipt.hear(&[run, other]));
         assert_eq!(receipt.waiting(), 0);
