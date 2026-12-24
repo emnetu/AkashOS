@@ -13,6 +13,7 @@ mod apply;
 mod blocks;
 mod called;
 mod copy;
+mod day;
 mod desk;
 mod found;
 mod given;

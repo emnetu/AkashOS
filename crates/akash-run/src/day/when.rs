@@ -52,7 +52,8 @@ fn clock(time: &str) -> Option<i64> {
     let (hour, minute) = time.split_once(':')?;
     let number = |text: &str, below: i64| {
         let two = text.len() == 2 && text.bytes().all(|byte| byte.is_ascii_digit());
-        text.parse().ok().filter(|n| two && *n < below)
+        let number: i64 = text.parse().ok()?;
+        (two && number < below).then_some(number)
     };
     Some((number(hour, 24)? * 60 + number(minute, 60)?) * MINUTE)
 }
@@ -116,8 +117,21 @@ mod tests {
         assert_eq!(read("15:20"), (920, None));
 
         for unclear in [
-            "", "now", "14", "4:45", "24:00", "14:60", "+4:45", "15:21", "21:39", "14:45 x0",
-            "14:45 x61", "14:45 10", "14:45 x-1", "14:45 x1.5", "14:45 x1 x2",
+            "",
+            "now",
+            "14",
+            "4:45",
+            "24:00",
+            "14:60",
+            "+4:45",
+            "15:21",
+            "21:39",
+            "14:45 x0",
+            "14:45 x61",
+            "14:45 10",
+            "14:45 x-1",
+            "14:45 x1.5",
+            "14:45 x1 x2",
         ] {
             let moment = unclear.parse::<Moment>();
             assert!(matches!(moment, Err(Error::Invalid(_))), "{unclear}");

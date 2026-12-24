@@ -83,8 +83,6 @@ pub struct Step {
     pub running: bool,
     /// It wrote the [`Letters`].
     pub made: Option<String>,
-    /// The message without which this doesn't happen.
-    pub because_of: Option<String>,
     /// The message that puts something else in its place.
     pub without: Option<String>,
 }
@@ -200,21 +198,31 @@ pub struct Got {
 pub struct Added {
     /// Steps that somebody sees who comes at another time than the end of the day.
     pub steps: HashMap<RunId, Vec<Step>>,
-    /// What the step an agent is at has shown so far, as it grows.
+    /// What the step an agent is at has shown so far.
     pub grows: HashMap<RunId, Vec<Line>>,
     /// Where an agent was with its task, from that moment on.
     pub summaries: HashMap<RunId, Vec<Line>>,
-    /// What only happens because the person wrote this, by message: "sorrel 14:53".
-    pub because_of: HashMap<String, Vec<String>>,
-    /// The third letter before it was written again.
-    pub letter_before: String,
+    /// Since when its summary in `day.json` is true.
+    pub ends: HashMap<RunId, Time>,
+    pub because_of: Vec<Because>,
+    /// Clove has written it again since, and `day.json` only knows the new one.
+    pub third_letter_before: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 pub struct Line {
     pub at: Time,
     pub text: String,
-    pub because_of: Option<String>,
+    pub without: Option<String>,
+}
+
+/// What an agent does in this time, it only does because the person wrote that message.
+#[derive(Deserialize)]
+pub struct Because {
+    pub message: String,
+    pub who: RunId,
+    pub from: Time,
+    pub to: Time,
 }
 
 pub fn told() -> Told {
