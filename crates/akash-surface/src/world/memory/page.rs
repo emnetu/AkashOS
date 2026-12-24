@@ -5,8 +5,7 @@
 use std::sync::Arc;
 
 use akash_proto::{
-    ConfirmGuess, Deed, Forget, Memory, MemoryQuery, MemorySource, MemoryStatus, Offer, Remember,
-    Remembered,
+    ConfirmGuess, Deed, Forget, Memory, MemoryQuery, MemorySource, MemoryStatus, Offer, Remembered,
 };
 use leptos::{
     html,
