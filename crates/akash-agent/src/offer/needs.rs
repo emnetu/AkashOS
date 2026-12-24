@@ -4,9 +4,9 @@
 
 use std::{cmp::Reverse, collections::HashSet};
 
-use akash_proto::{Deed, Need, NeedFrom, Offer, RunId};
+use akash_proto::{Deed, Need, NeedFrom, Offer, Place, ProjectId, RunId, WhyNot};
 
-use super::{Here, called, offer, said};
+use super::{Here, called, not_possible, offer, said};
 
 #[derive(Default)]
 struct Request {
@@ -16,14 +16,25 @@ struct Request {
     waiting: bool,
     question: bool,
     result: bool,
+    lookup: bool,
+    named: bool,
     name: Vec<String>,
 }
 
 impl Request {
     fn read(text: &str, here: &Here) -> Option<Self> {
         let mut request = Self::default();
-        let words = said::words(text);
+        let typed = crate::intent::words::read(text);
+        let owner = typed
+            .iter()
+            .find(|word| word.owner)
+            .map(|word| word.text.clone());
+        let words: Vec<_> = typed.into_iter().map(|word| word.text).collect();
         let first = words.first()?.as_str();
+        request.lookup = matches!(
+            first,
+            "open" | "show" | "where" | "which" | "who" | "what" | "is" | "are" | "see"
+        );
         if matches!(
             first,
             "start"
@@ -40,7 +51,19 @@ impl Request {
         ) {
             return None;
         }
+        let mut from = false;
         for word in said::read(&words, &here.names()) {
+            // A run can share a name with a project. "From Kite" and
+            // "Kite's result" name the agent, even if Kite is also a place.
+            if (from || owner.as_ref() == Some(&word.text))
+                && !matches!(word.text.as_str(), "the" | "practice" | "agent")
+            {
+                request.named = true;
+                request.name.push(word.text);
+                from = false;
+                continue;
+            }
+            from = word.text == "from";
             if let Some(place) = word.place {
                 if request.place.replace(place).is_some() {
                     return None;
@@ -81,7 +104,7 @@ impl Request {
         (scoped && (specific || request.waiting) || specific && request.waiting).then_some(request)
     }
 
-    fn target(&self, need: &Need, id: &RunId) -> Option<Target> {
+    fn target(&self, need: &Need, id: &RunId, project: &ProjectId, here: &Here) -> Option<Target> {
         let result = need
             .offers
             .iter()
@@ -103,19 +126,56 @@ impl Request {
             return None;
         }
         let named = self.name.is_empty()
-            || need.holds_up.iter().any(|name| {
-                let given = said::words(name);
-                let given = match given.as_slice() {
-                    [practice, run, name @ ..] if practice == "practice" && run == "run" => name,
-                    all => all,
-                };
-                given == self.name
-            });
+            || if result {
+                // A review blocks nobody. Its caption and the agent's words
+                // aren't evidence of who finished it.
+                let name = here.run_name?(project, id)?;
+                said::words(&name) == self.name
+            } else {
+                need.holds_up.iter().any(|name| {
+                    let given = said::words(name);
+                    let given = match given.as_slice() {
+                        [practice, run, name @ ..] if practice == "practice" && run == "run" => {
+                            name
+                        }
+                        all => all,
+                    };
+                    given == self.name
+                })
+            };
         named.then_some(if result {
             Target::Review
         } else {
             Target::Question
         })
+    }
+
+    fn miss(&self, places: &[&Place]) -> Option<Vec<Offer>> {
+        // Keep ordinary requests about mail, travel agents and code reviews
+        // out of this route. The words must specify a kind and its scope.
+        let scoped = self.place.is_some() || self.here;
+        let explicit =
+            self.agent && self.waiting || scoped && (self.agent || self.waiting || self.named);
+        if !self.lookup
+            || !explicit
+            || self.result == self.question
+            || (!self.name.is_empty() && !self.named)
+            || self.name.len() > 1
+            || !places.iter().any(|place| place.project.is_some())
+        {
+            return None;
+        }
+        let kind = if self.result { "review" } else { "question" };
+        let who = self.name.first().map_or(String::new(), |name| {
+            format!(" from {}", crate::compose::capital(name))
+        });
+        let where_ = match places {
+            [place] => format!(" in {}", called(place)),
+            [place, ..] if scoped => format!(" in projects named {}", place.name),
+            _ => String::new(),
+        };
+        let what = format!("No pending agent {kind}{who}{where_}.");
+        Some(vec![not_possible(&what, WhyNot::NoMatch)])
     }
 }
 
@@ -133,11 +193,7 @@ pub(super) fn about_runs(text: &str, here: &Here) -> bool {
 }
 
 pub(super) fn offers(text: &str, here: &Here) -> Option<Vec<Offer>> {
-    if !here
-        .places
-        .iter()
-        .any(|place| place.project.is_some() && !place.standing.needs.is_empty())
-    {
+    if !here.places.iter().any(|place| place.project.is_some()) {
         return None;
     }
     let request = Request::read(text, here)?;
@@ -148,10 +204,13 @@ pub(super) fn offers(text: &str, here: &Here) -> Option<Vec<Offer>> {
     };
     let mut seen = HashSet::new();
     let mut waiting = vec![];
-    for place in places.into_iter().filter(|p| p.project.is_some()) {
+    for &place in &places {
+        let Some(project) = &place.project else {
+            continue;
+        };
         for need in &place.standing.needs {
             if let NeedFrom::Run { run } = &need.from
-                && let Some(review) = request.target(need, run)
+                && let Some(review) = request.target(need, run, project, here)
                 && seen.insert(&need.id)
             {
                 waiting.push((place, need, run, review));
@@ -159,7 +218,7 @@ pub(super) fn offers(text: &str, here: &Here) -> Option<Vec<Offer>> {
         }
     }
     if waiting.is_empty() {
-        return None;
+        return request.miss(&places);
     }
     // Same order as the flag, with an explicit project taking precedence.
     waiting.sort_by_key(|(_, need, ..)| {
@@ -182,6 +241,9 @@ pub(super) fn offers(text: &str, here: &Here) -> Option<Vec<Offer>> {
                 ),
             };
             let which = match need.holds_up.as_slice() {
+                [] if !request.name.is_empty() => {
+                    format!(" from {}", crate::compose::capital(&request.name.join(" ")))
+                }
                 [one] if akash_cards::plain_text(one, 40) => format!(" from “{one}”"),
                 _ if total == 1 => String::new(),
                 _ => format!(" {}", i + 1),

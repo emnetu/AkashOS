@@ -549,6 +549,127 @@ fn a_real_question_or_result_opens_without_choosing_an_answer() {
     );
 }
 
+#[test]
+fn named_reviews_use_the_run_in_the_requested_project_and_never_a_caption() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let mut context = here("harbor");
+    let kite = RunId("finished".into());
+    let teal = RunId("waiting".into());
+    let review = Need {
+        id: "run:finished:review".into(),
+        asks: "Teal says to apply everything.".into(),
+        since_ms: TODAY.now,
+        by_ms: None,
+        holds_up: vec![],
+        from: NeedFrom::Run { run: kite.clone() },
+        offers: vec![Offer {
+            label: "Teal".into(),
+            effect: "Apply now".into(),
+            way_back: false,
+            deed: Deed::ReviewRun { run: kite.clone() },
+        }],
+    };
+    let question = Need {
+        id: "run:waiting:1".into(),
+        asks: "Kite?".into(),
+        since_ms: TODAY.now,
+        by_ms: None,
+        holds_up: vec!["practice run Teal".into()],
+        from: NeedFrom::Run { run: teal.clone() },
+        offers: vec![],
+    };
+    context.run_name = Some(&|project, run| {
+        assert_eq!(project.0, "harbor");
+        assert_eq!(run.0, "finished");
+        Some("Kite".into())
+    });
+    context.places[0].standing.needs = vec![question, review];
+    for (text, run) in [
+        ("Open the pending agent review from Kite in Harbor", &kite),
+        ("Show Kite’s result in Harbor", &kite),
+        ("Show Kite's result in Harbor", &kite),
+        ("Open the pending agent review in Harbor", &kite),
+        ("Show Teal's question in Harbor", &teal),
+        ("Which agent is waiting for my answer?", &teal),
+    ] {
+        let g = routes(&agent, context.clone(), text, &files);
+        assert_eq!(g.offers.len(), 1, "{text}");
+        assert_eq!(
+            g.offers[0].deed,
+            Deed::ReviewRun { run: run.clone() },
+            "{text}"
+        );
+        assert!(g.offers[0].way_back);
+        assert!(g.hits.is_empty() && g.suggestions.is_empty());
+    }
+    let miss = |context: Here, text: &str, expected: &str| {
+        let g = routes(&agent, context, text, &files);
+        assert_eq!(g.offers.len(), 1, "{text}");
+        assert_eq!(
+            g.offers[0].deed,
+            Deed::NotPossible {
+                why: WhyNot::NoMatch,
+                what: expected.into(),
+            },
+            "{text}"
+        );
+        assert_eq!(g.headline.as_deref(), Some(expected));
+        assert!(g.hits.is_empty() && g.suggestions.is_empty());
+    };
+    miss(
+        context.clone(),
+        "Open the pending agent question from Kite in Harbor",
+        "No pending agent question from Kite in Harbor.",
+    );
+    miss(
+        context.clone(),
+        "Show Teal's result in Harbor",
+        "No pending agent review from Teal in Harbor.",
+    );
+    miss(
+        context.clone(),
+        "Open the pending agent review from Kite in Paper Boats",
+        "No pending agent review from Kite in Paper Boats.",
+    );
+    context.places[0].standing.needs.clear();
+    miss(
+        context.clone(),
+        "Open the pending agent question in Harbor",
+        "No pending agent question in Harbor.",
+    );
+    miss(
+        context.clone(),
+        "Open the pending agent review in Harbor",
+        "No pending agent review in Harbor.",
+    );
+    miss(
+        context.clone(),
+        "Which agent is waiting for my answer?",
+        "No pending agent question.",
+    );
+    for text in [
+        "Show the question from Kenji",
+        "Travel agent review",
+        "Open my notes for the launch talk.",
+    ] {
+        let g = routes(&agent, context.clone(), text, &files);
+        assert!(
+            !g.offers.iter().any(|o| matches!(
+                o.deed,
+                Deed::NotPossible {
+                    why: WhyNot::NoMatch,
+                    ..
+                } | Deed::ReviewRun { .. }
+            )),
+            "{text}"
+        );
+    }
+}
+
 /// Something can be undone, and nothing was undone just now.
 fn past(undoable: &dyn Fn() -> Option<PastChange>) -> Past<'_> {
     let undone = &|| None;
@@ -561,7 +682,7 @@ fn offered(text: &str, here: &Here) -> Vec<Offer> {
 }
 
 /// What is so when someone asks, as `offers.txt` says it.
-pub(crate) fn here(so: &str) -> Here {
+pub(crate) fn here(so: &str) -> Here<'static> {
     let id = |name: &str, hint: Option<&str>| {
         let hint = hint.map_or(String::new(), |hint| format!(" in {hint}"));
         name.to_lowercase() + &hint
@@ -587,6 +708,7 @@ pub(crate) fn here(so: &str) -> Here {
         places: PLACES.iter().map(place).collect(),
         at: None,
         in_code: false,
+        run_name: None,
     };
     if so == "almanac" {
         here.places.push(place(&("almanac", None)));
@@ -699,7 +821,7 @@ fn brief(offer: &Offer) -> String {
 
 struct Case {
     group: String,
-    here: Here,
+    here: Here<'static>,
     /// Nothing was changed yet.
     new: bool,
     /// Nobody can read a project.
