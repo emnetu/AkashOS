@@ -166,18 +166,34 @@ impl World {
             self.at.set(at);
             let (sky, heading) = (self.view.screen(), self.heading(place));
             let was = left.eye(sky);
-            let kept = self.loose.get_untracked().into_iter();
-            let kept = kept
-                .map(|thing| self.rect(thing))
-                .filter(|rect| was.holds(&dot(rect.center())));
+            let loose = self.loose.get_untracked();
+            let kept = loose
+                .iter()
+                .filter(|thing| thing.place == Some(place.key) && thing.kept.get_untracked())
+                .map(|thing| self.rect(*thing));
+            // Only the top of a kept answer is known before its contents are
+            // measured. If that was in view instead of the project heading,
+            // keep the original view, including its zoom.
+            if left.zoom >= READABLE
+                && !was.touches(&heading)
+                && kept.clone().any(|rect| {
+                    let start = Rect {
+                        h: layout::Takes::GUESS.head,
+                        ..rect
+                    };
+                    was.holds(&start) && rect.x <= left.x && left.x <= rect.right()
+                })
+            {
+                return self.view.jump(left);
+            }
+            let kept = kept.filter(|rect| was.holds(&dot(rect.center())));
+            // The gap between two answers is not part of either one.
+            let middle = dot(was.center());
+            let centered = kept.clone().any(|rect| rect.holds(&middle));
             if let Some(kept) = Rect::around(kept).filter(|kept| !to.eye(sky).holds(kept)) {
                 let margin = self.room.get_untracked().margin();
                 let both = to.making_room(kept, Some(heading), sky, margin, READABLE);
-                let middle = dot(Point {
-                    x: left.x,
-                    y: left.y,
-                });
-                if both.eye(sky).holds(&heading) || kept.holds(&middle) {
+                if both.eye(sky).holds(&heading) || centered {
                     to = both;
                 }
             }
