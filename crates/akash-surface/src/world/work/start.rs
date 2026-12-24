@@ -259,7 +259,7 @@ pub fn Brief(
                         .unwrap_or_else(|| "All committed".to_owned()),
                     (true, true) => "Some files couldn't be compared".to_owned(),
                 };
-                Some(view! { <h3>{what} " on " <code>{branch.to_owned()}</code></h3> })
+                Some(view! { <h3><Sign icon=Icon::Pull /> {what} " on " <code>{branch.to_owned()}</code></h3> })
             }
             _ => None,
         })
@@ -328,6 +328,7 @@ pub fn Brief(
                 <ul>
                     <For each=move || commits.get() key=|one| one.id.clone() let:commit>
                         <li>
+                            <code class="w-commit-id">{commit.id.chars().take(7).collect::<String>()}</code>
                             <time>{move || commit_time(commit.id.as_str(), commits).map(time)}</time>
                             <span>{commit.subject.clone()}</span>
                         </li>

@@ -497,3 +497,112 @@
   visibility: hidden;
   white-space: pre;
 }
+
+/* Commit subjects are the primary column. The rail describes chronological
+   order only, with the abbreviated object ID and time aligned on the right. */
+.w-work-head h3 svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.7;
+  stroke: currentColor;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.w-work-brief ul {
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+}
+
+.w-work-brief li {
+  position: relative;
+  padding-left: 20px;
+  font-size: var(--size-control);
+}
+
+.w-work-brief li::before,
+.w-work-brief li::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.w-work-brief li::before {
+  inset: 0 auto 0 4px;
+  width: 1px;
+  background: var(--edge);
+}
+
+.w-work-brief li:first-child::before {
+  top: 50%;
+}
+
+.w-work-brief li:last-child::before {
+  bottom: 50%;
+}
+
+.w-work-brief li::after {
+  left: 0;
+  top: calc(50% - 4px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--quiet);
+  border-radius: 50%;
+  background: var(--base);
+}
+
+.w-work-brief li:first-child::after {
+  background: var(--action);
+  border-color: var(--action);
+}
+
+.w-work-brief li > span {
+  order: -1;
+  overflow-wrap: anywhere;
+  margin-inline-end: auto;
+}
+
+.w-commit-id {
+  display: none;
+  color: var(--quiet);
+  font-size: var(--size-meta);
+}
+
+.w-work-brief time {
+  min-width: 3em;
+  text-align: end;
+}
+
+.w-preview + .w-work-brief li,
+.w-work[data-empty] .w-work-brief li {
+  min-height: 36px;
+}
+
+.w-full[data-work="project"] {
+  box-shadow: none;
+}
+
+.w-work[data-empty] > .w-work-brief {
+  padding: var(--space-5);
+  background: var(--surface);
+  border-radius: var(--inner);
+  box-shadow: var(--rim), var(--w-lift);
+}
+
+.w-work-ways button {
+  color: var(--body);
+}
+
+.w-work-ways button:hover {
+  color: var(--action);
+}
+
+@container window (width >= 64em) {
+  .w-work[data-empty] .w-commit-id,
+  .w-far[data-browser] .w-commit-id {
+    display: block;
+  }
+}

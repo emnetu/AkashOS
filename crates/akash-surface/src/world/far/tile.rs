@@ -11,9 +11,31 @@ use super::super::{
 };
 use super::{activity::Activity, share::Share};
 
+/// A project keeps its contour when cards reorder. These lines carry no activity data.
+fn contour(seed: u32) -> String {
+    use std::fmt::Write;
+
+    let mut path = String::with_capacity(1400);
+    let tilt = (seed % 5) as i32 * 12 - 24;
+    for i in 0..24 {
+        let y = 8 + 3 * i;
+        let crest = 145 - i * 5 + tilt;
+        let trough = -88 + i * 6 - tilt;
+        let end = 15 + i * 4;
+        write!(
+            path,
+            "M0 {y}C85 {crest} 125 {trough} 212 {y}S345 {crest} 400 {end}"
+        )
+        .unwrap();
+    }
+    path
+}
+
 /// What every card looks at, worked out once for the whole sheet.
 #[derive(Clone, Copy)]
 pub struct Shared {
+    pub preview: RwSignal<Option<Key>>,
+    pub selected: Memo<Option<Key>>,
     pub needs: Memo<Vec<(Need, Key)>>,
     /// The projects somebody is asking for right now. The others step back.
     pub named: Memo<Option<Vec<Key>>>,
@@ -51,6 +73,10 @@ pub fn Card(
     #[prop(optional, into)] share: Option<Signal<Share>>,
 ) -> impl IntoView {
     let world = World::expect();
+    let seed = place.name.with_untracked(|name| {
+        name.bytes()
+            .fold(0u32, |s, b| s.wrapping_mul(31).wrapping_add(u32::from(b)))
+    });
     let all = move || share.is_some_and(|share| share.get().answers);
     let lines = share.map(|share| Signal::derive(move || share.get().lines));
     let need = Memo::new(move |_| {
@@ -116,6 +142,9 @@ pub fn Card(
             id=format!("card-{}", place.key)
             data-testid="place-card"
             data-id=place.id.get_value().0
+            data-tone=(seed % 6).to_string()
+            data-preview=move || shared.selected.get() == Some(place.key)
+            data-desk=place.desk
             data-looks=move || looks.get().name()
             data-chosen=move || world.at.get().place == Some(place.key)
             data-missed=missed
@@ -128,13 +157,15 @@ pub fn Card(
                 <button
                     class="project-row w-way-in"
                     class:quiet=move || looks.get() == Looks::Quiet
+                    on:focus=move |_| if !place.desk { shared.preview.set(Some(place.key)); }
                     on:click=move |_| world.go(place)
                 >
                     {move || {
                         sign().map(|icon| view! { <span class="w-marker"><Sign icon /></span> })
                     }}
+                    <span class="w-folder"><Sign icon=Icon::Folder /></span>
                     <span class="w-words">
-                        <b class="project-name">
+                        <b class="project-name" id=format!("name-{}", place.key)>
                             <Name place />
                             {number}
                         </b>
@@ -144,6 +175,15 @@ pub fn Card(
                         (looks.get() == Looks::Working).then(|| view! { <Activity seed=place.key /> })
                     }}
                 </button>
+                {(!world.sample && !place.desk && share.is_some()).then(|| view! {
+                    <button class="w-inspect"
+                        aria-label="Preview project"
+                        aria-describedby=format!("name-{}", place.key)
+                        aria-pressed=move || (shared.selected.get() == Some(place.key)).to_string()
+                        on:click=move |_| shared.preview.set(Some(place.key))>
+                        <Sign icon=Icon::Right />
+                    </button>
+                })}
                 {move || {
                     need.get()
                         .map(|need| {
@@ -153,7 +193,34 @@ pub fn Card(
             </div>
             {lines
                 .and_then(|lines| areas::brief(world, place, lines))
-                .map(|facts| view! { <div class="w-nearby">{facts}</div> })}
+                .map(|facts| view! {
+                    <div class="w-nearby">
+                        {(!world.sample && !place.desk).then(|| view! {
+                            <header class="w-preview">
+                                <svg class="w-contour" viewBox="0 0 400 100" preserveAspectRatio="none" aria-hidden="true">
+                                    <path d=contour(seed) />
+                                </svg>
+                                <h2 class="w-preview-name"><Name place /></h2>
+                                <div class="w-preview-actions">
+                                    <button class="primary" on:click=move |_| world.go(place)>
+                                        <Sign icon=Icon::Folder /> "Open project"
+                                    </button>
+                                    <button class="secondary" on:click=move |event| {
+                                        if event.is_trusted() && event.detail() < 2
+                                            && let Some(project) = place.project.get_untracked() {
+                                            world.run(akash_proto::Deed::PrepareRun {
+                                                project: Some(project), task: String::new(), practice: false
+                                            });
+                                        }
+                                    }>
+                                        <Sign icon=Icon::Team /> "New agent"
+                                    </button>
+                                </div>
+                            </header>
+                        })}
+                        {facts}
+                    </div>
+                })}
         </article>
     }
 }
