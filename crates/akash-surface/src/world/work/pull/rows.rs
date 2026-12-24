@@ -2,9 +2,10 @@
 //! are at it: what GitHub knows by now changes in its place, and a new one comes last.
 
 use akash_proto::{PullBack, PullRequest, PullRequests, PullTurn, PullWaiting, RunId};
+use serde::{Deserialize, Serialize};
 
 /// What someone can choose.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Which {
     Pull(u64),
     /// What this agent has that isn't on GitHub yet.

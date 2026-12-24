@@ -16,6 +16,7 @@ use web_sys::Storage;
 use super::{
     draft::Standing,
     last::Last,
+    pull::{self, Seen, places, rows::Which},
     service,
     state::{Area, File, State, Top, Work},
     text::{Span, Spot, Text},
@@ -29,7 +30,12 @@ const WITHIN_MS: i32 = 400;
 struct Pile {
     files: Vec<Page>,
     current: Option<String>,
-    /// Someone was in the text of the current one.
+    /// The chosen pull request, and the one whose lines were in front.
+    #[serde(default)]
+    pull: Option<Which>,
+    #[serde(default)]
+    open: Option<Seen>,
+    /// Someone was in what showed.
     #[serde(default)]
     within: bool,
 }
@@ -120,16 +126,10 @@ impl Work {
         let is_current = |file: &&File| Some(file.path.get_value()) == pile.current;
         self.current.set(files.iter().find(is_current).copied());
         self.files.set(files);
+        self.pulls.picked.set(pile.pull);
+        self.pulls.open.set(pile.open);
         if pile.within {
-            spawn_local(async move {
-                tick().await;
-                let is_free = document()
-                    .active_element()
-                    .is_none_or(|active| active.tag_name() == "BODY");
-                if is_free && self.area.world.here() == Some(self.place) {
-                    self.go_in();
-                }
-            });
+            self.go_on_within();
         }
 
         // Only what shows is read, and what has something to say about itself.
@@ -148,6 +148,8 @@ impl Work {
         });
         Effect::new(move |before: Option<()>| {
             self.current.track();
+            self.pulls.picked.track();
+            self.pulls.open.track();
             for file in self.files.get() {
                 file.turn.track();
                 file.draft.edits.track();
@@ -156,6 +158,29 @@ impl Work {
             if before.is_some() {
                 self.area.keep_soon();
             }
+        });
+    }
+
+    /// The focus goes back to where someone was as soon as that shows, unless they went
+    /// somewhere else by then.
+    fn go_on_within(self) {
+        let shows = Memo::new(move |_| {
+            !self.is_empty() || self.pulls.which.with(Option::is_some)
+        });
+        Effect::new(move |was: Option<bool>| {
+            let is_done = was == Some(true);
+            if !is_done && shows.get() {
+                spawn_local(async move {
+                    tick().await;
+                    let is_free = document()
+                        .active_element()
+                        .is_none_or(|active| active.tag_name() == "BODY");
+                    if is_free && self.area.world.here() == Some(self.place) {
+                        self.go_in();
+                    }
+                });
+            }
+            is_done || shows.get()
         });
     }
 
@@ -195,17 +220,22 @@ impl Work {
         let is_kept = |file: &File| !file.private.get_value();
         let files = self.files.get_untracked().into_iter().filter(is_kept);
         let current = self.current.get_untracked().filter(is_kept);
-        let has_focus = |file: &File| {
-            document()
-                .active_element()
-                .is_some_and(|active| active.get_attribute("data-field") == Some(file.field()))
+        let (picked, open) = (self.pulls.picked.get_untracked(), self.pulls.open.get_untracked());
+        let field = match &current {
+            Some(file) => Some(file.field()),
+            None if open.is_some() => Some(pull::FIELD.to_owned()),
+            None => self.pulls.which.get_untracked().as_ref().map(places::field),
         };
+        let focus = document().active_element();
+        let focus = focus.and_then(|active| active.get_attribute("data-field"));
         let pile = Pile {
             files: files.map(page).collect(),
-            within: current.as_ref().is_some_and(has_focus),
+            within: field.is_some() && field == focus,
             current: current.map(|file| file.path.get_value()),
+            pull: picked,
+            open,
         };
-        match pile.files.is_empty() {
+        match pile.files.is_empty() && pile.pull.is_none() && pile.open.is_none() {
             true => forget(&self.pile()),
             false => drop(write(&self.pile(), &pile)),
         }

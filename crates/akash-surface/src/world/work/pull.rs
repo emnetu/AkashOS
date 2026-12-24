@@ -22,7 +22,7 @@ mod facts;
 mod offer;
 pub mod page;
 mod paths;
-mod places;
+pub mod places;
 mod press;
 pub mod rows;
 #[cfg(test)]
@@ -100,7 +100,7 @@ pub struct Pulls {
 }
 
 /// A pull request, and the commit of it whose lines show.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     pub number: u64,
     /// Empty until the list is there.
