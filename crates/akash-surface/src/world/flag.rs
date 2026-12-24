@@ -111,6 +111,12 @@ pub fn show(world: World, place: Place, need: &Need) {
     {
         world.close(thing);
     }
+    world
+        .trail
+        .during_draft(world, || visit(world, place, need));
+}
+
+fn visit(world: World, place: Place, need: &Need) {
     if let Some(key) = areas::open_need(world, need) {
         world
             .flag

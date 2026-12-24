@@ -48,6 +48,8 @@ pub struct Trail {
     /// What had the focus when it went to the lines around the world, by a click or a tab.
     /// By the time anyone asks where the person was, it is there already.
     left: StoredValue<Option<Field>, LocalStorage>,
+    /// The next step is Help or a visit to what needs someone, begun in a draft.
+    from_draft: StoredValue<Option<Field>, LocalStorage>,
 }
 
 struct Step {
@@ -81,6 +83,7 @@ impl Trail {
             by_hand: StoredValue::new(false),
             worked: StoredValue::new(None),
             left: StoredValue::new_local(None),
+            from_draft: StoredValue::new_local(None),
         }
     }
 
@@ -90,14 +93,33 @@ impl Trail {
             .set_value(element.map(|element| Field::of(world, element)));
     }
 
+    /// Only the interruption opened by this command should lead back into the
+    /// asking field. A later answer still takes the place of its question.
+    pub fn during_draft(&self, world: World, show: impl FnOnce()) {
+        let field = world
+            .asking
+            .draft_field()
+            .map(|field| Field::of(world, field));
+        self.from_draft.set_value(field);
+        show();
+        self.from_draft.set_value(None);
+    }
+
+    /// Whether moving focus out of the field is a break from writing.
+    pub fn paused(&self) -> bool {
+        self.steps
+            .with_value(|steps| steps.last().is_some_and(|step| step.moment.draft))
+    }
+
     /// Keeps where someone is, before something else takes over.
     pub fn interrupt(&self, world: World, why: Why) {
+        let draft = self.from_draft.try_update_value(Option::take).flatten();
         let going_on = self
             .steps
             .try_update_value(|steps| match (steps.last_mut(), why) {
                 (Some(last), _) if last.why == why => true,
                 // What was asked for opens. Going back still leads to before the question.
-                (Some(last), Why::Opened(_)) if last.why == Why::Asked => {
+                (Some(last), Why::Opened(_)) if last.why == Why::Asked && draft.is_none() => {
                     last.why = why;
                     true
                 }
@@ -107,7 +129,12 @@ impl Trail {
         if going_on {
             return;
         }
-        self.keep(why, Moment::here(world));
+        let mut here = Moment::here(world);
+        if let Some(field) = draft {
+            here.field = Some(field);
+            here.draft = true;
+        }
+        self.keep(why, here);
     }
 
     fn keep(&self, why: Why, moment: Moment) {
@@ -282,6 +309,7 @@ pub struct Moment {
     at: At,
     view: Seen,
     field: Option<Field>,
+    draft: bool,
     /// An open review can move and become a receipt while somebody writes.
     loose: Option<Rect>,
 }
@@ -293,6 +321,7 @@ impl Moment {
             at,
             view: world.seen(),
             field: Field::here(world).or_else(|| world.trail.left.get_value()),
+            draft: false,
             loose: at
                 .thing
                 .and_then(|key| world.thing(key))

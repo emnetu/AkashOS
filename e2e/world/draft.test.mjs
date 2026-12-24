@@ -282,7 +282,9 @@ for (const [key, focus] of [["F1", ".w-keys"], ["F8", "[data-testid=offer]"]]) {
     await selected(page, false);
     await page.keyboard.press("Escape");
     await still(page);
-    await selected(page, false);
+    await selected(page);
+    await page.keyboard.type("last");
+    assert.equal(await page.getByTestId("ask").inputValue(), "The last question");
     clean(page);
     await page.context().close();
   });

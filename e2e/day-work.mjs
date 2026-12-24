@@ -3,7 +3,7 @@ import { readFile } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { origin, send } from "./contract.mjs";
-import { file, findInProject, grant, halfName, NotBuilt, route, word } from "./day-project.mjs";
+import { file, findInProject, grant, halfName, NotBuilt, projectName, route, word } from "./day-project.mjs";
 import { action, answer, ask, escapeWorld, named, onScreen, readLines, show, textInSight, type, use } from "./day-ui.mjs";
 import { loopback } from "./faults.mjs";
 import { still } from "./world/window.mjs";
@@ -39,7 +39,7 @@ export async function serviceSearch(boot, repo) {
 export async function find({ page, boot, repo, photo, confirm, probe }) {
   const result = await probe(() => findInProject(boot, repo.lines));
   await confirm(() => searchSummary(result));
-  const results = page.getByRole("group", { name: /^Matches in /i });
+  const results = page.getByRole("group", { name: `Matches in ${projectName}`, exact: true });
   const status = results.getByRole("status");
   const partial = status.filter({ hasText: /there may be more/i });
   await search(page, /find (a )?file|file name|go to file|open file/i, "file", halfName);
@@ -51,25 +51,38 @@ export async function find({ page, boot, repo, photo, confirm, probe }) {
   await show(editor(page), `an editor named ${filename}`);
   await search(page, /find in files|search (all files|project|in files)|project search/i, "find", word);
 
-  // The window publishes batches as the scan advances, including an incomplete first page.
+  // The status names the project now. Older windows gave the count there instead.
   const remaining = new Set(repo.lines);
   const total = remaining.size;
-  const count = new RegExp(`^${total} matching lines?\\b`, "i");
-  await answer(page, status.filter({ hasText: count }), `the count of ${total} matching lines for "${word}"`);
+  const count = total.toLocaleString("en-US");
+  const scope = new RegExp(`^(In ${RegExp.escape(projectName)}|${count} matching lines?)(?:\\. There may be more\\.)?$`);
+  await answer(page, status.filter({ hasText: scope }), `the project or count for "${word}"`);
   if (result.textPartial) await show(partial, "the partial word search warning");
+  const ranges = results.getByText(/^\d+-\d+ of [\d,]+$/).filter({ visible: true });
+  const rows = results.locator("..").getByRole("listbox").getByRole("option");
+  const next = results.getByRole("button", { name: /^Next(?:\s*PgDn)?$/i });
   for (let n = 1; remaining.size; n++) {
-    const matches = named(page, ["option", "button", "link", "treeitem", "row"], /\S/)
-      .filter({ hasText: word });
-    await answer(page, matches, `lines matching "${word}"`);
     const before = remaining.size;
+    const first = total - before + 1;
+    // Batches can arrive before the final total. A single page has no range at all.
+    const range = ranges.filter({ hasText: new RegExp(`^${first}-\\d+ of ${count}$`) });
+    await answer(page, n === 1 ? range.or(rows.nth(total - 1)) : range,
+      `page ${n} of ${total} matching lines for "${word}"`);
+    const size = await rows.count();
+    if (await ranges.count()) {
+      assert.equal(await ranges.innerText(), `${first}-${first + size - 1} of ${count}`, "Wrong search range.");
+    } else {
+      assert(!await next.isVisible(), "Paged results have no range.");
+      assert.equal(size, total, "Wrong number of search rows.");
+    }
+    const matches = rows.filter({ hasText: word });
     for (const location of remaining) {
-      const hit = matches.filter({ hasText: new RegExp(`${RegExp.escape(location)}\\b`, "i") });
+      const hit = matches.filter({ hasText: new RegExp(`^${RegExp.escape(location)}\\b`, "i") });
       if (await onScreen(hit.first())) remaining.delete(location);
     }
+    assert.equal(before - remaining.size, size, "Each row must show a different matching line from git grep.");
     await photo(`word-${n}`);
     if (!remaining.size) break;
-    const next = results.getByRole("button", { name: "Next", exact: true })
-      .or(action(page, /^next\b.*(?:pgdn|matches|results)/i));
     assert(before > remaining.size && await onScreen(next) && await next.isEnabled(),
       `No visible "${word}" result at ${[...remaining][0]}.`);
     await next.click();

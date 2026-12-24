@@ -8,22 +8,29 @@ import { crowdedPanels, requireContent, textInSight, use } from "../day-ui.mjs";
 import { compare, edits, find, pauseLine, previewTitleInSight } from "../day-work.mjs";
 import { checkStep } from "../day.mjs";
 
-test("Find keeps the mode and waits for the last batch and warning before paging", () =>
-  withChrome(browser => withPage(browser, async page => {
+function pageSearch(status) {
+  return withChrome(browser => withPage(browser, async page => {
     await page.setContent(`
       <button onclick="start(this, 'file ')">Find a file</button>
       <button onclick="start(this, 'find ')">Find in files</button>
       <input role="combobox" aria-label="Ask">
       <article data-testid="world">timetable.rs<textarea aria-label="timetable.rs" hidden></textarea></article>
       <button onclick="list.textContent = ''">Next file F6</button>
-      <div role="group" aria-label="Matches in project"><div role="status"></div>
-        <button hidden onclick="list.textContent = ''; add('b.rs:8:1 ${word}')">Next</button>
+      <div role="group" aria-label="Matches in ${projectName}"><div role="status"></div>
+        <span id="range"></span>
+        <button hidden onclick="next()">Next <kbd>PgDn</kbd></button>
       </div>
       <div role="listbox"></div>
       <script>
         const input = document.querySelector("input");
         const list = document.querySelector("[role=listbox]");
         const count = document.querySelector("[role=status]");
+        const range = document.getElementById("range");
+        function next() {
+          range.textContent = "2-2 of 2";
+          list.textContent = "";
+          add("b.rs:8:1 ${word}");
+        }
         function start(button, prefix) {
           input.setAttribute("aria-label", button.innerText);
           input.value = prefix;
@@ -44,10 +51,11 @@ test("Find keeps the mode and waits for the last batch and warning before paging
             };
           }
           if (input.value === "find ${word}") {
-            count.textContent = "1 matching line";
+            count.textContent = "${status === "2 matching lines" ? "1 matching line" : status}";
             add("a.rs:3:1 ${word}");
             setTimeout(() => {
-              count.textContent = "2 matching lines";
+              count.textContent = "${status}";
+              range.textContent = "1-1 of 2";
               document.querySelector("button[hidden]").hidden = false;
               setTimeout(() => count.textContent += ". There may be more.", 100);
             }, 150);
@@ -66,6 +74,37 @@ test("Find keeps the mode and waits for the last batch and warning before paging
       },
     });
     assert.deepEqual(pages, [`a.rs:3:1 ${word}`, `b.rs:8:1 ${word}`]);
+  }), { checkGraphics: false });
+}
+
+test("Find keeps the mode and waits for the last batch and warning before paging", () =>
+  pageSearch(`In ${projectName}`));
+test("Find still checks the older status with a line count", () => pageSearch("2 matching lines"));
+
+test("Find checks the actual rows without paging and rejects a wrong range, missing page or repeated line", () =>
+  withChrome(browser => withPage(browser, async page => {
+    const check = async (range, lines) => {
+      await page.setContent(`
+        <input role="combobox" aria-label="Find a file" value="file ">
+        <button>timetable.rs</button>
+        <article data-testid="world">timetable.rs<textarea aria-label="timetable.rs"></textarea></article>
+        <input role="combobox" aria-label="Find in files" value="find ">
+        <div role="group" aria-label="Matches in another project"><span>1-2 of 2</span><button>Next</button></div>
+        <div role="group" aria-label="Matches in ${projectName}">
+          <span role="status">In ${projectName}</span><span>${range}</span>
+        </div>
+        <div role="listbox">${lines.map(path => `<div role="option">${path}:1 ${word}</div>`).join("")}</div>`);
+      return find({
+        page, repo: { lines: ["a.rs:3", "b.rs:8"] },
+        probe: async () => ({ matches: 2, files: 2 }), confirm: read => read(), photo: async () => {},
+      });
+    };
+    const both = ["a.rs:3", "b.rs:8"];
+    assert.match(await check("", both), /on all 2 lines/);
+    await assert.rejects(check("1-2 of 20", both), /Wrong search range/);
+    await assert.rejects(check("1-1 of 2", ["a.rs:3"]), /No visible .*b\.rs:8/);
+    await assert.rejects(check("", ["a.rs:3", "a.rs:3"]), /different matching line/);
+    await assert.rejects(check("", [...both, "other.rs:4"]), /Wrong number of search rows/);
   }), { checkGraphics: false }));
 
 test("returning to a wrapped editable region must restore the draft, scroll and exact caret", () =>
