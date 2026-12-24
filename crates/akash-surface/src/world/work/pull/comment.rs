@@ -52,6 +52,22 @@ impl Comments {
         words.unwrap_or_default()
     }
 
+    /// What was written in this project and isn't out yet.
+    pub fn kept(&self, place: Key) -> Vec<(u64, String)> {
+        let is_here = |(about, words): (&About, &String)| {
+            let is_kept = about.0 == place && !words.trim().is_empty();
+            is_kept.then(|| (about.1, words.clone()))
+        };
+        self.words
+            .with(|all| all.iter().filter_map(is_here).collect())
+    }
+
+    pub fn put_back(&self, place: Key, kept: Vec<(u64, String)>) {
+        let kept = kept.into_iter();
+        let kept = kept.map(|(number, words)| ((place, number), words));
+        self.words.update(|all| all.extend(kept));
+    }
+
     /// Everybody can read it now.
     fn is_out(&self, about: About) {
         self.words.update(|all| {

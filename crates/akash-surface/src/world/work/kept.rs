@@ -35,6 +35,9 @@ struct Pile {
     pull: Option<Which>,
     #[serde(default)]
     open: Option<Seen>,
+    /// Answers for GitHub that nobody has published.
+    #[serde(default)]
+    comments: Vec<(u64, String)>,
     /// Someone was in what showed.
     #[serde(default)]
     within: bool,
@@ -128,6 +131,8 @@ impl Work {
         self.files.set(files);
         self.pulls.picked.set(pile.pull);
         self.pulls.open.set(pile.open);
+        let comments = self.area.comments;
+        comments.put_back(self.place.key, pile.comments);
         if pile.within {
             self.go_on_within();
         }
@@ -150,6 +155,7 @@ impl Work {
             self.current.track();
             self.pulls.picked.track();
             self.pulls.open.track();
+            comments.kept(self.place.key);
             for file in self.files.get() {
                 file.turn.track();
                 file.draft.edits.track();
@@ -234,10 +240,12 @@ impl Work {
             current: current.map(|file| file.path.get_value()),
             pull: picked,
             open,
+            comments: untrack(|| self.area.comments.kept(self.place.key)),
         };
-        match pile.files.is_empty() && pile.pull.is_none() && pile.open.is_none() {
-            true => forget(&self.pile()),
-            false => drop(write(&self.pile(), &pile)),
+        let has_pulls = pile.pull.is_some() || pile.open.is_some() || !pile.comments.is_empty();
+        match has_pulls || !pile.files.is_empty() {
+            true => drop(write(&self.pile(), &pile)),
+            false => forget(&self.pile()),
         }
         for file in self.all() {
             file.notes_time();
