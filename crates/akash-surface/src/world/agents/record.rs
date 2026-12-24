@@ -27,7 +27,7 @@ pub fn open_agent(world: World, id: RunId, step: Option<u32>) {
         title: crew.label(&run),
         line: run.project.clone(),
         body: areas::Body::Agents(Body::Record {
-            width: world.widest().max(1100.0),
+            width: super::panel_width(world),
             id,
             step,
         }),
@@ -106,6 +106,7 @@ fn made_at(run: &RunId, step: u32, made: &[Made]) -> Vec<Made> {
 #[component]
 pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> impl IntoView {
     let world = crew.world;
+    super::fit_panel(world, thing);
     let id = StoredValue::new(id);
     let current = Memo::new(move |_| reader::one(world, &id.get_value()));
     let Some(run) = current.get_untracked() else {
@@ -156,6 +157,26 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
     tree::keep_in_view(list, move || {
         at.track();
         near.track();
+    });
+    // The project can finish moving after the first focus attempt. Only recover a
+    // missing focus, never take it from a draft, a preview or another decision.
+    Effect::new(move |_| {
+        if world.view.moving.get() || world.at.get().thing != Some(thing.key) {
+            return;
+        }
+        let Some(seq) = at.get() else { return };
+        request_animation_frame(move || {
+            if at.try_get_untracked() == Some(Some(seq))
+                && world.at.get_untracked().thing == Some(thing.key)
+                && !world.asking.is_open()
+                && !crew.mail.at_field()
+                && document()
+                    .active_element()
+                    .is_some_and(|el| el.tag_name() == "BODY")
+            {
+                focus::to_field(world, thing, format!("step-{seq}"));
+            }
+        });
     });
     let selected = Memo::new(move |_| {
         let seq = at.get()?;

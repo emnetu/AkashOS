@@ -56,7 +56,7 @@ pub(super) fn open(crew: Crew, place: Option<Place>) {
         },
         line: String::new(),
         body: areas::Body::Agents(Body::Tree {
-            width: crew.world.widest().max(1100.0),
+            width: super::panel_width(crew.world),
             place,
         }),
     };
@@ -156,6 +156,7 @@ pub(super) fn keep_in_view(list: NodeRef<html::Ol>, watch: impl Fn() + 'static) 
 
 #[component]
 pub(super) fn Tree(crew: Crew, thing: Thing, place: Option<Place>) -> impl IntoView {
+    super::fit_panel(crew.world, thing);
     let rows = Memo::new(move |_| {
         crew.runs.with(|runs| {
             let here = runs

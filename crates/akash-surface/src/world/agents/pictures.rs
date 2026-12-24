@@ -272,34 +272,15 @@ pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
     let Ok(buttons) = document().query_selector_all(&selector) else {
         return false;
     };
-    let visible = |button: &HtmlElement| {
-        let rect = button.get_bounding_client_rect();
-        let Some(frame) = document().document_element() else {
-            return false;
-        };
-        rect.width() > 0.0
-            && rect.height() > 0.0
-            && rect.left() >= 0.0
-            && rect.top() >= 0.0
-            && rect.right() <= f64::from(frame.client_width())
-            && rect.bottom() <= f64::from(frame.client_height())
-            && document()
-                .element_from_point(
-                    (rect.x() + rect.width() / 2.0) as f32,
-                    (rect.y() + rect.height() / 2.0) as f32,
-                )
-                .is_some_and(|top| button.contains(Some(&top)))
-    };
+    // Inspection is safe even if the edge of the preview is clipped. A digit for
+    // this pair must never navigate to the project with the same number.
     let mut matches = (0..buttons.length())
         .filter_map(|i| buttons.item(i)?.dyn_into::<HtmlElement>().ok())
-        .filter(visible);
+        .filter(|button| button.closest("[inert], [hidden]").ok().flatten().is_none());
     let Some(button) = matches.next() else {
         return false;
     };
-    if matches.next().is_some() {
-        return false;
-    }
-    if !event.repeat() {
+    if !event.repeat() && matches.next().is_none() {
         button.click();
     }
     true

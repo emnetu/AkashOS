@@ -49,6 +49,24 @@ pub use tree::open_tree;
 
 const ATTENTION: &str = "agents/decision";
 
+// The project can extend beyond a narrow window. The two pictures have to fit together.
+fn panel_width(world: World) -> f64 {
+    let room = world.room.get_untracked();
+    world
+        .widest()
+        .min(room.size().w)
+        .min(room.sky.w - 2.0 * super::layout::GAP)
+        .max(super::layout::ASIDE + 1.0)
+}
+
+fn fit_panel(world: World, thing: Thing) {
+    Effect::watch(
+        move || world.room.with(|room| room.sky.w),
+        move |_, _, _| world.becomes(thing, panel_width(world)),
+        false,
+    );
+}
+
 #[derive(Clone, PartialEq, Eq)]
 enum Decision {
     Question(Group),
@@ -347,7 +365,8 @@ impl Crew {
         let width = match &decision {
             // Leave the editor beside the review when a clear column can hold it.
             Decision::Review(_) => wide.clamp(super::layout::READING, 1320.0),
-            _ => wide.max(1100.0),
+            Decision::Agent(_) => panel_width(world),
+            Decision::Question(_) => wide.max(1100.0),
         };
         let body = areas::Body::Agents(Body::Decision { width });
         self.current.set(Some(decision));
