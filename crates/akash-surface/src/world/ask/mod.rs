@@ -98,7 +98,17 @@ impl Asking {
     pub fn open(&self, world: World) {
         self.sent.waits.set(false);
         if !self.open.get_untracked() {
-            world.trail.interrupt(world, Why::Asked);
+            // The answer can have opened without getting the caret yet. Until it does,
+            // the last field (and before layout, the view) still belongs to the file
+            // or answer underneath. Esc goes into the new answer first.
+            if self.has_caret()
+                && let Some(key) = world.at.get_untracked().thing
+                && world.trail.is(Why::Opened(key))
+            {
+                world.trail.left(world, None);
+            } else {
+                world.trail.interrupt(world, Why::Asked);
+            }
             self.choose(0);
             self.sent.missed.set(None);
             self.open.set(true);
