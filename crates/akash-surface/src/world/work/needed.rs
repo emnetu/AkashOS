@@ -291,10 +291,6 @@ pub fn List(area: Area, place: Place, thing: Thing) -> impl IntoView {
     };
 
     let away = Memo::new(move |_| Some(back::away(area.away.gone.get()?, &clock(world))));
-    let order = move || {
-        let reason = rows.with(|rows| back::order(rows.iter().map(|(need, _)| need)))?;
-        Some(view! { <p class="w-work-order">{reason}</p> })
-    };
     let foot =
         move || {
             if is_here() {
@@ -347,7 +343,6 @@ pub fn List(area: Area, place: Place, thing: Thing) -> impl IntoView {
                 </button>
             </header>
             <h3>{TITLE}</h3>
-            {order}
             <ul>
                 <ForEnumerate
                     each=move || rows.get()
