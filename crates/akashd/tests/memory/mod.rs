@@ -67,10 +67,15 @@ async fn a_matching_memory_never_substitutes_for_the_computers_readings() {
         .split_inclusive(|b| *b == b'\n')
         .map(|line| serde_json::from_slice(line).unwrap())
         .collect();
-    assert!(events.iter().any(|event| matches!(
-        event, AgentEvent::View { view, .. }
-            if view.evidence.is_some() && view.title.contains("readings are not available")
-    )));
+    let view = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::View { view, .. } => Some(view),
+            _ => None,
+        })
+        .expect("a view of the computer");
+    answers::check_unavailable_reading(&view.title);
+    assert!(view.evidence.is_some());
     assert!(matches!(
         events.last(),
         Some(AgentEvent::Done { memory: None, .. })

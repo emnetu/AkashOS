@@ -32,7 +32,8 @@ impl Slowdown {
             MachineScope::VirtualMachine => "the virtual machine",
             MachineScope::Computer => "this computer",
             MachineScope::Unavailable if cfg!(windows) => {
-                return "Usage readings are not available to AkashOS on Windows; check CPU and memory in Task Manager.".into();
+                return "AkashOS can only tell with Docker. Task Manager shows it: Ctrl Shift Esc."
+                    .into();
             }
             MachineScope::Unavailable => {
                 return "Machine readings are not available here, so AkashOS can't see what's slowing this computer down.".into();

@@ -75,8 +75,7 @@ fn rows(view: &ViewSpec) -> Vec<(String, String, String)> {
 
 #[test]
 fn without_readings_the_sentence_says_what_cannot_be_seen_and_nothing_else_does() {
-    let why = "Usage readings are not available to AkashOS on Windows; check CPU and memory in \
-               Task Manager.";
+    let why = "AkashOS can only tell with Docker. Task Manager shows it: Ctrl Shift Esc.";
     let reading = MachineReading {
         current: sample(MachineScope::Unavailable),
         workloads: vec![],

@@ -93,11 +93,20 @@ fn leads(view: &ViewSpec) -> Option<&Deed> {
     record.unwrap().opens.as_ref()
 }
 
+pub(super) fn check_unavailable_reading(title: &str) {
+    #[cfg(windows)]
+    assert_eq!(title, live::WINDOWS_UNAVAILABLE);
+    #[cfg(not(windows))]
+    assert!(title.contains("readings are not available"), "{title}");
+}
+
 #[tokio::test]
 async fn the_mail_never_answers_a_question_about_the_work_or_the_computer() {
     let app = service_on(Arc::new(MemoryKernel::new(NOW).unwrap())).await;
+    let computer = asked(&app, "Why is my computer slow?").await;
+    check_unavailable_reading(&computer.title);
+    assert!(computer.evidence.is_some() && computer.cards.is_empty());
     for (question, says) in [
-        ("Why is my computer slow?", "readings are not available"),
         (
             "Where did I stop yesterday?",
             "I can't know that. No project",

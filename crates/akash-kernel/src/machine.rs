@@ -128,12 +128,19 @@ mod tests {
     use super::*;
     use crate::{Kernel, MemoryKernel};
 
+    #[cfg(windows)]
+    const WINDOWS_UNAVAILABLE: &str =
+        "AkashOS can only tell with Docker. Task Manager shows it: Ctrl Shift Esc.";
+
     #[tokio::test]
     async fn unsupported_is_one_explicit_answer_not_a_machine_with_zero_usage() {
         let kernel = MemoryKernel::new(4500).unwrap();
         let mut sub = kernel.subscribe_machine().unwrap();
         let reading = sub.next().await.unwrap();
         assert_eq!(reading.current, empty(MachineScope::Unavailable, 4500));
+        #[cfg(windows)]
+        assert_eq!(reading.why_slow, WINDOWS_UNAVAILABLE);
+        #[cfg(not(windows))]
         assert!(reading.why_slow.contains("not available"));
         assert!(reading.workloads.is_empty());
         assert!(sub.next().await.is_none());
@@ -154,7 +161,7 @@ mod tests {
         let reading = sub.next().await.unwrap();
         assert_eq!(reading.current, empty(MachineScope::Unavailable, 1200));
         #[cfg(windows)]
-        assert!(reading.why_slow.contains("Task Manager"));
+        assert_eq!(reading.why_slow, WINDOWS_UNAVAILABLE);
         assert!(sub.next().await.is_none());
     }
 

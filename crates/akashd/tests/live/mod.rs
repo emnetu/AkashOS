@@ -12,6 +12,9 @@ mod isolated;
 
 const ORIGIN: &str = "http://127.0.0.1:7777";
 const OPEN: &str = "/api/live/terminal/open";
+#[cfg(windows)]
+pub(super) const WINDOWS_UNAVAILABLE: &str =
+    "AkashOS can only tell with Docker. Task Manager shows it: Ctrl Shift Esc.";
 
 pub(super) fn request(path: &str, body: Value) -> Request<Body> {
     Request::post(path)
@@ -831,6 +834,9 @@ async fn machine_readings_can_stand_alone_or_share_the_window_stream() {
     assert_eq!(event["source"], "machine");
     assert_eq!(event["current"], json!({"scope":"unavailable","at_ms":NOW}));
     assert_eq!(event["workloads"], json!([]));
+    #[cfg(windows)]
+    assert_eq!(event["why_slow"], WINDOWS_UNAVAILABLE);
+    #[cfg(not(windows))]
     assert!(
         event["why_slow"]
             .as_str()
