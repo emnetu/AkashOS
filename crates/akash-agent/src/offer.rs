@@ -10,6 +10,7 @@
 
 mod files;
 mod kept;
+mod memory;
 mod project;
 mod said;
 mod task;
@@ -78,6 +79,9 @@ fn settled(text: &str, here: &Here, past: Past<'_>) -> Vec<Offer> {
         let words = said::words(text);
         if explains_itself(&words) {
             return vec![help()];
+        }
+        if let Some(memory) = memory::offers(&words) {
+            return memory;
         }
         let read = |words: &[String]| {
             let (plain, asks) = said::plain(words.to_vec(), &names);

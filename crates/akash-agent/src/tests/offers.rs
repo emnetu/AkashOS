@@ -142,6 +142,8 @@ fn brief(offer: &Offer) -> String {
             format!("settings {}", word(serde_json::to_value(about).unwrap()))
         }
         Deed::Help => "help".into(),
+        Deed::ShowMemoryExport => "export memory".into(),
+        Deed::ShowMemoryImport => "import memory".into(),
         Deed::Undo { change } => {
             assert_eq!(*change, Some(7), "{offer:?}");
             "undo".into()
