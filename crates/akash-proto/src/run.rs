@@ -176,6 +176,8 @@ pub struct Run {
     pub state: RunState,
     /// A restart of AkashOS stopped it, not the person. It can go on where it was.
     pub cut_off: bool,
+    /// The person wanted nothing of its result. Its copy is still here, and words send it back.
+    pub refused: bool,
     /// Only while it is at work.
     pub stuck: Option<RunStuck>,
     pub since_ms: i64,

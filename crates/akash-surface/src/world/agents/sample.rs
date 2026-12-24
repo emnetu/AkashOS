@@ -469,6 +469,7 @@ pub(super) fn kite() -> Run {
         by: RunAgent::Practice,
         state: RunState::NeedsYou,
         cut_off: false,
+        refused: false,
         stuck: None,
         since_ms: asked_ms,
         because: "Waiting for your answer.".into(),

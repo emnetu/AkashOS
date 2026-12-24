@@ -44,6 +44,7 @@ fn run(name: &str, state: RunState, changed: u32, since_ms: i64) -> Worked {
         },
         state,
         cut_off: false,
+        refused: false,
         stuck: None,
         since_ms,
         because: "It is so.".into(),

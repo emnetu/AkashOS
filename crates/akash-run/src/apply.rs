@@ -296,6 +296,7 @@ impl Runs {
                 draft.step(RunStepKind::Stopped, because);
                 let because = format!("{because} Its copy is still here.");
                 draft.state(RunState::Stopped, because);
+                draft.record.refused = true;
             })?
         } else if chosen.all {
             self.done(run, |draft| {
