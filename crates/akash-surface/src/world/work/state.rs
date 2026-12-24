@@ -20,11 +20,12 @@ use super::{
     back, diff,
     draft::{Draft, Standing},
     find::{FILE, Find},
+    head::said,
     kept::{Kept, Mark},
     needed::Needed,
     page::Page,
     service,
-    spot::{Refusal, quantity},
+    spot::Refusal,
     start::{Start, Turns},
     text::{Span, Target, Text, split},
 };
@@ -328,7 +329,7 @@ impl Work {
         Effect::new(move |_| {
             work.place.things.track();
             let (title, line) = match work.current.get() {
-                Some(file) => (file.path.get_value(), file.long().unwrap_or_default()),
+                Some(file) => (file.path.get_value(), said(file, false).to_owned()),
                 None if work.reading.open.get() => {
                     (TITLE.to_owned(), "Changes since the last commit".to_owned())
                 }
@@ -649,18 +650,6 @@ impl File {
 
     pub fn was_asked(&self) -> bool {
         self.asked.get_value() != 0
-    }
-
-    /// "41 lines", once the text is there.
-    pub fn long(&self) -> Option<String> {
-        self.turn.track();
-        self.draft.edits.track();
-        (self.state.get() == State::Ready).then(|| {
-            self.text.with_value(|text| match text.is_empty() {
-                true => "Empty file".to_owned(),
-                false => quantity(text.count(), "line"),
-            })
-        })
     }
 
     /// Selects what is meant, and brings it to the middle.
