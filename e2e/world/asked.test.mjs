@@ -21,8 +21,6 @@ async function overview(options) {
   await ready(page);
   await page.keyboard.press("0");
   await still(page);
-  // A folder without a repository says so while the page loads.
-  page.wrong.length = 0;
   return page;
 }
 
