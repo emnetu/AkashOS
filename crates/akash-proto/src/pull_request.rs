@@ -583,12 +583,21 @@ impl PullRequests {
     ///
     /// One piece of work is one need: while a pull request waits for the person, the agent that
     /// made it doesn't also ask them to look at its result. A question of its own stays.
+    ///
+    /// Whoever has done its part and waits for a place isn't a need either: nothing can be done
+    /// about it there. The pull request that would free the place names it in `holds_up`.
     pub fn add_needs(&self, needs: &mut Vec<Need>) {
         let agents: Vec<&RunId> = yours(&self.mine)
             .filter_map(|pull| Some(&pull.agent.as_ref()?.run_id))
             .collect();
+        let next = self.next.iter().filter(|next| next.ready);
+        let next: Vec<&RunId> = next.map(|next| &next.run.run_id).collect();
         needs.retain(|need| match &need.from {
-            NeedFrom::Run { run } => !(need.is_finished_work() && agents.contains(&run)),
+            NeedFrom::Run { run } => {
+                let result = need.is_finished_work() && agents.contains(&run);
+                let place = need.offers.is_empty() && next.contains(&run);
+                !(result || place)
+            }
             _ => true,
         });
         needs.extend(self.needs());
@@ -875,5 +884,47 @@ mod tests {
             with(PullTurn::Checks),
             ["Finch is finished", "Kite is finished", "Kite asks"]
         );
+    }
+
+    #[test]
+    fn whoever_only_waits_for_a_place_is_no_need_of_its_own() {
+        let need = |offers| Need {
+            id: "Finch".into(),
+            asks: "Finch is stuck.".into(),
+            since_ms: 1,
+            by_ms: None,
+            holds_up: vec!["Finch".into()],
+            from: NeedFrom::Run {
+                run: agent("Finch").run_id,
+            },
+            offers,
+        };
+        let left = |ready, offers| {
+            let mut pulls = list(vec![]);
+            pulls.next = vec![PullWaiting {
+                run: agent("Finch"),
+                title: Said("Paint the boat".into()),
+                what: None,
+                pictures: vec![],
+                line: String::new(),
+                ready,
+                since_ms: None,
+            }];
+            let mut needs = vec![need(offers)];
+            pulls.add_needs(&mut needs);
+            needs.len()
+        };
+        let stop = Offer {
+            label: "Stop it".into(),
+            effect: "It ends at once.".into(),
+            way_back: true,
+            deed: Deed::StopRun {
+                run: agent("Finch").run_id,
+            },
+        };
+        assert_eq!(left(true, vec![]), 0);
+        // It isn't done yet, or there is something to do about it.
+        assert_eq!(left(false, vec![]), 1);
+        assert_eq!(left(true, vec![stop]), 1);
     }
 }
