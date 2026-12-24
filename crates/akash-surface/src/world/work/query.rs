@@ -80,6 +80,15 @@ fn meant(asked: &str) -> &str {
 }
 
 pub fn read(asked: &str) -> Query {
+    // The whole label belongs to the command list. Once someone has
+    // chosen a search, the same words can be its literal contents.
+    if super::is_search_label(asked) {
+        return Query::Nothing;
+    }
+    search(asked)
+}
+
+pub fn search(asked: &str) -> Query {
     if let Some((identifier, project)) = defined_in(asked.trim()) {
         return Query::InProject {
             project: project.to_owned(),
@@ -159,10 +168,9 @@ fn defined_in(asked: &str) -> Option<(&str, &str)> {
 /// words inside would otherwise change a setting.
 pub fn literal_text(asked: &str) -> bool {
     let asked = asked.trim_start();
-    asked
-        .get(..5)
-        .is_some_and(|head| head.eq_ignore_ascii_case("text:"))
-        || after(asked, "text").is_some_and(|rest| rest.starts_with('"'))
+    asked.get(..5).is_some_and(|head| {
+        head.eq_ignore_ascii_case("text:") || head.eq_ignore_ascii_case("find:")
+    }) || after(asked, "text").is_some_and(|rest| rest.starts_with('"'))
 }
 
 /// Leave unquoted text-size commands to Settings, including the setting
@@ -410,6 +418,43 @@ mod tests {
             lines,
             whole,
         })
+    }
+
+    #[test]
+    fn a_search_label_leaves_enter_to_its_command() {
+        for asked in [
+            "Find a file",
+            "Find in files",
+            "  FIND A FILE ",
+            "find in files",
+        ] {
+            assert!(
+                asks_for_files(asked),
+                "{asked} still needs files in the sample day"
+            );
+            assert_eq!(read(asked), Query::Nothing, "{asked}");
+        }
+    }
+
+    #[test]
+    fn explicit_searches_can_still_look_for_the_words_of_a_command() {
+        for text in ["a file", "in files"] {
+            for asked in [
+                format!("find: {text}"),
+                format!("find \"{text}\""),
+                format!("text: {text}"),
+                format!("text {text}"),
+            ] {
+                assert_eq!(read(&asked), words(text, false, true, false), "{asked}");
+            }
+            assert!(literal_text(&format!("find: {text}")));
+        }
+        for text in ["a file name", "a file.", "in files now"] {
+            assert_eq!(
+                read(&format!("find {text}")),
+                words(text, false, true, false)
+            );
+        }
     }
 
     #[test]

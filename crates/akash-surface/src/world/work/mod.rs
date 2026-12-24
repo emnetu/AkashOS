@@ -426,6 +426,12 @@ const WAYS: [(&str, &str, &str); 2] = [
     ("Find in files", "Every line with the words", FIND),
 ];
 
+/// Match the complete label without dropping the quotes or colon of a literal search.
+fn is_search_label(asked: &str) -> bool {
+    WAYS.iter()
+        .any(|(label, ..)| asked.trim().eq_ignore_ascii_case(label))
+}
+
 /// What can be done here and fits the words, for the asking field.
 pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     if world.sample_day.get().is_some() {
@@ -435,13 +441,16 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
     // search, but the name of a line.
     let asked = world.asking.text.get();
     let asked = asked.trim_start().to_lowercase();
-    let is_line = WAYS.iter().any(|(label, ..)| words.are(label));
-    if !is_line && (asked.starts_with(FILE) || asked.starts_with(FIND)) {
+    if !is_search_label(&asked) && (asked.starts_with(FILE) || asked.starts_with(FIND)) {
         return Vec::new();
     }
     let Some(project) = Area::of(world).searched().and_then(|work| work.project()) else {
         return Vec::new();
     };
+    project_offers(words, project)
+}
+
+fn project_offers(words: &Words, project: ProjectId) -> Vec<Offer> {
     let sought = match query::read(&words.text) {
         Query::Several => Some(words.text.clone()),
         Query::Words(one) if one.names => Some(one.text),
@@ -471,6 +480,28 @@ pub fn offers(world: World, words: &Words) -> Vec<Offer> {
         .chain(page::offer(words))
         .chain(sought)
         .collect()
+}
+
+#[test]
+fn both_search_commands_offer_the_same_prefix_as_their_shortcut() {
+    let project = ProjectId("crossing".into());
+    for (key, label, prefix) in [
+        ("Ctrl P", "Find a file", FILE),
+        ("Ctrl Shift F", "Find in files", FIND),
+    ] {
+        assert!(KEYS.contains(&(key, label)));
+        let words = Words::new(label);
+        let offers = project_offers(&words, project.clone());
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].label, label);
+        assert_eq!(
+            offers[0].deed,
+            Deed::Find {
+                project: Some(project.clone()),
+                words: prefix.into(),
+            }
+        );
+    }
 }
 
 /// As much of a sentence as fits into a line.
