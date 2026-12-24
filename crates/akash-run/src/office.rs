@@ -355,6 +355,13 @@ impl Office {
         records.filter(|record| wanted(record)).cloned().collect()
     }
 
+    /// As the window sees them.
+    pub fn views(&self, wanted: impl Fn(&Record) -> bool) -> Vec<Run> {
+        let shown = self.shown();
+        let runs = shown.runs.values().filter(|live| wanted(&live.record));
+        runs.map(|live| self.view(live)).collect()
+    }
+
     pub fn record(&self, run: &RunId) -> Result<Record> {
         let shown = self.shown();
         let live = shown.runs.get(run).ok_or(GONE)?;

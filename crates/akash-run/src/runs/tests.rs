@@ -106,7 +106,7 @@ async fn sixteen_agents_work_at_once_and_no_more() {
     };
     assert!(matches!(runs.resume(again), Err(Error::Full(_))));
     let standing = runs.standing(&shop()).unwrap();
-    assert_eq!(standing.line, "16 practice runs are at work.");
+    assert_eq!(standing.line, "16 practice runs are working.");
     assert_eq!(standing.pace, Pace::Working);
 }
 
@@ -274,7 +274,7 @@ async fn after_a_restart_nobody_works_and_an_answer_sets_the_agent_to_work_again
     let standing = runs.standing(&shop()).unwrap();
     assert_eq!(
         standing.line,
-        "1 practice run waits for your answer, 1 stopped when AkashOS was restarted."
+        "2 practice runs: 1 asks you something, 1 stopped when AkashOS was restarted."
     );
 
     answer(&runs, &asking, RunReply::Choice { choice: 1 }).unwrap();

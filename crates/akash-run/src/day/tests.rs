@@ -119,7 +119,10 @@ fn a_sentence_names_the_minute_of_the_step_it_is_about() {
         let run = |who: &str| scene.run(&RunId(who.into())).unwrap();
         let alder = run("alder");
         let since = format!("since {}.", shown(alder.last.at_ms));
-        assert!(alder.summary.unwrap().0.ends_with(&since), "{moment} {since}");
+        assert!(
+            alder.summary.unwrap().0.ends_with(&since),
+            "{moment} {since}"
+        );
 
         let (Some(madder), true) = (run("madder").summary, moment != "14:45") else {
             continue;

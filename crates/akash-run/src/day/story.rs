@@ -46,7 +46,8 @@ impl Story {
 
     /// Everyone who is there sooner or later.
     pub fn agents(&self) -> impl Iterator<Item = &Agent> {
-        let there = |agent: &&Agent| agent.started_by != YOU || agent.started <= self.clock.moment.at;
+        let there =
+            |agent: &&Agent| agent.started_by != YOU || agent.started <= self.clock.moment.at;
         self.told.agents.iter().filter(there)
     }
 
