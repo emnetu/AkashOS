@@ -73,6 +73,140 @@ fn reader() -> Option<ProviderId> {
     Some(ProviderId::Copilot)
 }
 
+fn routes(agent: &Agent, here: Here, query: &str, names: crate::Files<'_>) -> Glance {
+    let request = GlanceRequest {
+        query: query.to_owned(),
+        utc_offset_min: TODAY.offset,
+        at: here.at.clone(),
+        ..Default::default()
+    };
+    agent.glance(&request, here, names, &|| None).unwrap()
+}
+
+#[test]
+fn a_description_must_fit_the_name_and_the_requested_kind() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let inventory = |project: &ProjectId| {
+        let paths = match project.0.as_str() {
+            "harbor" => {
+                "src/render/prism.rs tests/prism.rs src/prism.py docs/prism.md ui/prism.css images/prism.svg scripts/prism.sh src/reed.rs"
+            }
+            "akash-notes" => "src/reef.rs src/prism.py",
+            _ => return None,
+        };
+        Some(paths.split_whitespace().map(str::to_owned).collect())
+    };
+    for (asked, first) in [
+        ("The Rust file for prism", "open harbor src/render/prism.rs"),
+        (
+            "Where are the tests for prism?",
+            "open harbor tests/prism.rs",
+        ),
+        ("the Python module for prism", "open harbor src/prism.py"),
+        ("the documentation for prism", "open harbor docs/prism.md"),
+        ("show the stylesheet for prism", "open harbor ui/prism.css"),
+        ("the prism image", "open harbor images/prism.svg"),
+        (
+            "the script that handles prism",
+            "open harbor scripts/prism.sh",
+        ),
+        (
+            "the Python file for prism in akash-notes",
+            "open akash-notes src/prism.py",
+        ),
+        ("open reef.rs", "open akash-notes src/reef.rs"),
+        ("open the pri", "open harbor src/prism.py"),
+    ] {
+        let glance = routes(&agent, here("harbor"), asked, &inventory);
+        let offers: Vec<_> = glance.offers.iter().map(brief).collect();
+        assert_eq!(
+            offers.first().map(String::as_str),
+            Some(first),
+            "{asked}: {offers:?}"
+        );
+    }
+    for asked in [
+        "the Rust file for prism in akash-notes",
+        "the prism Java file",
+        "the script that handles prism receipts",
+        "open elsewhere/prism.rs",
+        "don't open prism.rs",
+        "the file that encrypts the journal",
+    ] {
+        let glance = routes(&agent, here("harbor"), asked, &inventory);
+        assert!(
+            !glance
+                .offers
+                .iter()
+                .any(|o| matches!(o.deed, Deed::OpenFile { .. })),
+            "{asked}: {:?}",
+            glance.offers
+        );
+    }
+    let local = routes(&agent, here("almanac"), "Where is the launch?", &files);
+    assert!(
+        !local
+            .offers
+            .iter()
+            .any(|o| matches!(o.deed, Deed::OpenFile { .. }))
+    );
+    assert_eq!(local.hits[0].item.id.as_str(), "event-moth-launch");
+}
+
+#[test]
+fn project_search_keeps_literal_text_and_project_scope() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    for (query, project, text) in [
+        ("Search files for \"Edge Weight\"", "harbor", "Edge Weight"),
+        ("Which files contain GlowTint?", "harbor", "GlowTint"),
+        (
+            "search Paper Boats for “MooringId”",
+            "paper boats",
+            "MooringId",
+        ),
+        (
+            "grep --edge-gap in akash-notes",
+            "akash-notes",
+            "--edge-gap",
+        ),
+        (
+            "Where is calcToll used in Paper Boats?",
+            "paper boats",
+            "calcToll",
+        ),
+    ] {
+        let offered = routes(&agent, here("harbor"), query, &files).offers;
+        assert_eq!(
+            offered.first().map(|offer| &offer.deed),
+            Some(&Deed::Find {
+                project: Some(ProjectId(project.into())),
+                words: format!("find {text}")
+            }),
+            "{query}"
+        );
+    }
+    for query in [
+        "search for my notes",
+        "search Paper Boats for `MooringId`",
+        "grep node in Elsewhere",
+        "do not search files for x",
+    ] {
+        let offered = routes(&agent, here("harbor"), query, &files).offers;
+        assert!(
+            !offered.iter().any(|o| matches!(o.deed, Deed::Find { .. })),
+            "{query}"
+        );
+    }
+}
+
 /// Something can be undone, and nothing was undone just now.
 fn past(undoable: &dyn Fn() -> Option<PastChange>) -> Past<'_> {
     let undone = &|| None;

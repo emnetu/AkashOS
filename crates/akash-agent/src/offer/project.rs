@@ -40,6 +40,9 @@ const FIRST: &str = "how what why where when which who whose is are was were doe
 /// Whether somebody wants to know something. "Can you order a pizza?" wants something done.
 fn asks(text: &str, words: &[String]) -> bool {
     let word = |at: usize| words.get(at).map_or("", String::as_str);
+    if word(0) == "do" && word(1) == "not" {
+        return false;
+    }
     if matches!(word(0), "can" | "could" | "would" | "will") && word(1) == "you" {
         let polite = if word(2) == "please" { 3 } else { 2 };
         return asks("", &words[polite.min(words.len())..]);
@@ -84,7 +87,11 @@ pub(crate) fn offers(
     told: &dyn Fn() -> Told,
     reader: Reader<'_>,
 ) -> Vec<Offer> {
-    asked(text, here, files, told, reader).unwrap_or_default()
+    let cached = std::cell::OnceCell::new();
+    let told = || cached.get_or_init(told).clone();
+    files::described(text, here, files, &told)
+        .or_else(|| asked(text, here, files, &told, reader))
+        .unwrap_or_default()
 }
 
 fn asked(

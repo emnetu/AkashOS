@@ -159,6 +159,7 @@ impl Answer {
         let counts = |i: usize| subjects().any(|part| world.counts(i, &part.echoes));
         Told {
             refused,
+            subject: first.is_some_and(|i| subjects().any(|p| world.heads(i, &p.echoes))),
             item: refused.is_some() && first.is_some() || matched && !topics.is_empty() && whole,
             time: clauses().any(|clause| clause.when().is_some()),
             explained,

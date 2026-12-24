@@ -20,6 +20,8 @@ pub(crate) struct Told {
     pub refused: Option<&'static str>,
     /// It is about something of theirs, like an appointment.
     pub item: bool,
+    /// The main item is itself called this, rather than just mentioning it.
+    pub subject: bool,
     /// A day or a time is said.
     pub time: bool,
     /// How much of what weighs something their things explain, from 0 to 1. `None` when nothing
@@ -86,7 +88,7 @@ const PARTS: &str = "code test typo bug function method class module package cra
     linter formatter warning error crash exception parser compiler server client frontend backend readme docs changelog
     comment branch version widget button header footer menu page form field input modal dialog sidebar navbar
     component toggle tooltip spinner animation scroll login logout signup dashboard settings layout
-    style css font theme icon state variable constant file folder syntax regex string loop leak async
+    style styling stylesheet css font theme icon state variable constant file folder syntax regex string loop leak async
     callback argument parameter interface feature app website site screen timeout token session selector
     struct enum trait macro handler middleware dependencies worker queue ci editor jquery rust";
 
