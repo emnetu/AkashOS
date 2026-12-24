@@ -101,9 +101,9 @@ fn at_the_end_each_agent_stands_as_it_is_written() {
     }
 }
 
-/// "It has read nothing since 13:51.", and the step that began then.
+/// "The long names were solved by somebody else at 22:14.", which Umber writes at 22:20.
 #[test]
-fn a_sentence_names_the_minute_of_the_step_it_is_about() {
+fn a_time_in_a_sentence_moves_with_the_steps() {
     let morning = 9 * 60 * MINUTE + 12 * MINUTE + 59_999;
     let after_midnight = 20 * DAY + 11 * MINUTE + 1;
     for (moment, now_ms, zone) in [
@@ -119,20 +119,11 @@ fn a_sentence_names_the_minute_of_the_step_it_is_about() {
             let local = (at_ms + i64::from(zone) * MINUTE).rem_euclid(DAY) / MINUTE;
             format!("{:02}:{:02}", local / 60, local % 60)
         };
-        let run = |who: &str| scene.run(&RunId(who.into())).unwrap();
-        let alder = run("alder");
-        let since = format!("since {}.", shown(alder.last.at_ms));
-        assert!(
-            alder.summary.unwrap().0.ends_with(&since),
-            "{moment} {since}"
-        );
-
-        let (Some(madder), true) = (run("madder").summary, moment != "14:45") else {
-            continue;
-        };
-        let mut asked = alder.messages.iter().filter(|it| it.message_id.0 == "m15");
-        let at = format!("help at {},", shown(asked.next().unwrap().at_ms));
-        assert!(madder.0.contains(&at), "{moment} {at}");
+        let umber = scene.run(&RunId("umber".into())).unwrap();
+        let at = shown(umber.last.at_ms - 6 * MINUTE);
+        let (wrote, summary) = (umber.last.said.unwrap().0, umber.summary.unwrap().0);
+        assert!(wrote.contains(&format!("went in at {at}, so")), "{at}");
+        assert!(summary.ends_with(&format!("else at {at}.")), "{at}");
     }
 }
 
