@@ -19,12 +19,12 @@ use leptos::{prelude::*, task::spawn_local};
 
 use super::{
     bin::Bin,
-    sentences,
+    connect, sentences,
     undo::{self, Ahead, Which},
 };
 use crate::{
     live,
-    world::{answers, deeds::Said, state::World},
+    world::{agents, answers, deeds::Said, state::World},
 };
 
 #[derive(Clone, Copy)]
@@ -32,6 +32,7 @@ pub struct Saving {
     world: World,
     waiting: StoredValue<VecDeque<Wish>, LocalStorage>,
     busy: StoredValue<bool>,
+    writing: StoredValue<bool>,
     visit: StoredValue<Option<Rc<Visit>>, LocalStorage>,
     /// What the disk still has, where something else shows.
     unsaved: RwSignal<Vec<Setting>>,
@@ -85,6 +86,7 @@ impl Saving {
                 world,
                 waiting: StoredValue::new_local(VecDeque::new()),
                 busy: StoredValue::new(false),
+                writing: StoredValue::new(false),
                 visit: StoredValue::new_local(None),
                 unsaved: RwSignal::new(Vec::new()),
                 last_number: StoredValue::new(None),
@@ -212,6 +214,15 @@ impl Saving {
         self.waiting.with_value(|waiting| !waiting.is_empty())
     }
 
+    pub fn is_writing(self) -> bool {
+        self.writing.get_value()
+            || self.waiting.with_value(|queue| {
+                queue
+                    .iter()
+                    .any(|wish| matches!(wish, Wish::Set { .. } | Wish::Delete(_)))
+            })
+    }
+
     /// Listens for the next change that was saved or taken back.
     pub fn follow(self) {
         self.changes.track();
@@ -234,6 +245,8 @@ impl Saving {
         self.busy.set_value(true);
         spawn_local(async move {
             while let Some(wish) = self.next() {
+                self.writing
+                    .set_value(matches!(wish, Wish::Set { .. } | Wish::Delete(_)));
                 match wish {
                     Wish::Set { to, visit } => self.save(to, &visit).await,
                     Wish::Undo(which) => {
@@ -257,6 +270,7 @@ impl Saving {
                 }
                 self.changes.update(|changes| *changes += 1);
             }
+            self.writing.set_value(false);
             self.busy.set_value(false);
         });
     }
@@ -314,7 +328,15 @@ impl Saving {
         let saved = live::post::<Option<PastChange>>("/api/setting", &change, None).await;
         if let Ok(change) = &saved {
             visit.change.set(change.as_ref().map(|change| change.seq));
-            visit.saved.replace(to.clone());
+            let was = visit.saved.replace(to.clone());
+            if let Setting::Provider(previous) = was
+                && was != to
+                && !connect::just_disconnected(self.world, previous)
+            {
+                // A setting already in the queue must get a newer History number.
+                agents::undo_elsewhere_first(self.world, "Open Settings and choose who answers.")
+                    .await;
+            }
         }
         if self.is_changed_again(name) {
             return;

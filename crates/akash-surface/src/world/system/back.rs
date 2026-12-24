@@ -14,7 +14,7 @@ use super::{effect, versions::Versions};
 use crate::{
     canvas::cards::format::Clock,
     live::Refused,
-    world::{deeds::Said, state::World},
+    world::{agents, deeds::Said, state::World},
 };
 
 const RESTORE: &str = "/api/live/checkpoints/restore";
@@ -77,6 +77,7 @@ impl Back {
             return;
         }
         self.to.set(Some(wish.to.clone()));
+        world.said.set(None);
         let versions = Versions::of(world);
         let same_day = versions.same_day();
         let name = called(world, &wish.project_id);
@@ -106,6 +107,14 @@ impl Back {
             }
             let said = match answer {
                 Ok(restored) => {
+                    let before = if restored.files > 0 {
+                        Some(versions.time_of(&wish.project_id, &restored.undo).await)
+                    } else {
+                        None
+                    };
+                    if !same_day() {
+                        return self.to.set(None);
+                    }
                     let kind = self.went.with_value(|went| kind(went, &wish));
                     let to_ms = match &kind {
                         Kind::Undo(went) => went.to_ms,
@@ -122,7 +131,16 @@ impl Back {
                         had_commits,
                     };
                     self.went.update_value(|went| did.remember(went));
-                    did.told(&name, &clock(world))
+                    let clock = clock(world);
+                    let said = did.told(&name, &clock);
+                    if let Some(before) = before {
+                        let how = way_back(&name, &clock, before);
+                        match said.undo.clone() {
+                            Some(undo) => agents::undo_on_the_line(world, undo, how),
+                            None => agents::undo_elsewhere(world, how),
+                        }
+                    }
+                    said
                 }
                 Err(refused) => failed(refused, wish),
             };
@@ -152,6 +170,11 @@ impl Back {
             if !same_day() {
                 return;
             }
+            if let Ok(saved) = &saved
+                && !was_there(saved, &before)
+            {
+                agents::undo_elsewhere(world, by_hand(&name, &clock(world), saved.at_ms, true));
+            }
             versions.forget();
             versions.look().await;
             if !same_day() {
@@ -180,6 +203,10 @@ impl Back {
             if let Err(refused) = answer {
                 return world.trouble(refused.message);
             }
+            agents::undo_elsewhere(
+                world,
+                "Open the earlier versions to choose another version.",
+            );
             versions.look().await;
         });
     }
@@ -287,9 +314,29 @@ impl Did {
     }
 }
 
+fn way_back(name: &str, clock: &Clock, before: i64) -> String {
+    if before == 0 {
+        return format!("Open the earlier versions of {name} to choose a version.");
+    }
+    let time = effect::time(clock, before);
+    format!("Open the earlier versions of {name} and press Put {name} back to {time}.")
+}
+
+pub fn by_hand(name: &str, clock: &Clock, at_ms: i64, keep: bool) -> String {
+    let time = effect::time(clock, at_ms);
+    match keep {
+        true => format!("Open the earlier versions of {name} and let the one from {time} go."),
+        false => format!("Open the earlier versions of {name} and keep the one from {time}."),
+    }
+}
+
+fn was_there(saved: &Checkpoint, before: &[Checkpoint]) -> bool {
+    before.iter().any(|version| version.id == saved.id)
+}
+
 /// `before` are the versions that someone could see until now.
 fn kept(name: &str, saved: &Checkpoint, before: &[Checkpoint], clock: &Clock) -> Said {
-    let text = match before.iter().any(|version| version.id == saved.id) {
+    let text = match was_there(saved, before) {
         true => {
             let time = effect::time(clock, saved.at_ms);
             format!("{name} hasn't changed since {time}.")

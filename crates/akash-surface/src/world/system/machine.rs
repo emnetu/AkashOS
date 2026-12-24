@@ -17,7 +17,10 @@ use super::{
 };
 use crate::{
     live::{self, Refused},
-    world::state::{Place, World},
+    world::{
+        agents,
+        state::{Place, World},
+    },
 };
 
 /// The page about it.
@@ -283,6 +286,11 @@ impl Machine {
             if let Err(refused) = answer {
                 return world.trouble(refused.message);
             }
+            let how = match closes {
+                true => "A closed terminal doesn't come back. Open a new one.",
+                false => "Ctrl C can't be taken back. Start it again in the terminal.",
+            };
+            agents::undo_elsewhere(world, how);
             let at_ms = self.at_ms.get_value();
             let (news, said) = match closes {
                 true => (News::Closed { at_ms }, format!("{who} is closed.")),

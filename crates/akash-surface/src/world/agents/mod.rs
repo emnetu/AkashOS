@@ -43,7 +43,7 @@ pub(crate) use messages::Interrupted;
 pub use messages::{Messages, address_key as address, take_back};
 use question::{Draft, Question};
 pub use record::open_agent;
-pub(crate) use sample_answer::{NextAnswer, next_answer};
+pub(crate) use sample_answer::NextAnswer;
 pub use start::StartWay;
 use together::Group;
 pub use tree::open_tree;
@@ -664,17 +664,42 @@ pub fn is_writing(world: World) -> bool {
 /// Call after a confirmed change outside History, such as saving a project file.
 /// `how` tells the person where that change can be taken back.
 pub fn undo_elsewhere(world: World, how: impl Into<String>) {
-    Crew::of(world)
-        .mail
-        .elsewhere(world.key(), how.into(), None);
+    spawn_local(undo_elsewhere_first(world, how.into()));
+}
+
+/// Register immediately, but let an automatic follow-up save wait until we know
+/// which History entries came before this action.
+pub fn undo_elsewhere_first(world: World, how: impl Into<String>) -> impl Future<Output = ()> {
+    elsewhere(world, how.into(), None)
 }
 
 /// While this change's own Undo is on the shared line, Ctrl Z runs it.
 /// Once the line is gone, say how to take the change back instead.
 pub fn undo_on_the_line(world: World, by: Deed, how: impl Into<String>) {
-    Crew::of(world)
-        .mail
-        .elsewhere(world.key(), how.into(), Some(by));
+    spawn_local(elsewhere(world, how.into(), Some(by)));
+}
+
+fn elsewhere(world: World, how: String, by: Option<Deed>) -> impl Future<Output = ()> {
+    // An older line would still promise Ctrl Z for the change before this one.
+    if world
+        .said
+        .with_untracked(|line| line.as_ref().is_some_and(|s| s.undo.is_some()))
+    {
+        world.said.set(None);
+    }
+    Crew::of(world).mail.elsewhere(world.key(), how, by)
+}
+
+/// Name the next Undo only after the line is ready to be shown.
+pub(crate) fn next_undo(world: World, history: Option<&akash_proto::PastChange>) -> NextAnswer {
+    match sample_answer::next_answer(world, history) {
+        NextAnswer::History
+            if history.is_some_and(|next| !Crew::of(world).mail.history_is_next(next.seq)) =>
+        {
+            NextAnswer::Expired
+        }
+        next => next,
+    }
 }
 
 pub fn say_to(world: World, run: RunId, pull: u64) -> ReadSignal<Option<akash_proto::RunSaid>> {

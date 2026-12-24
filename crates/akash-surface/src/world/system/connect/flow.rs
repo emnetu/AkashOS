@@ -5,8 +5,14 @@ use std::time::Duration;
 use akash_proto::{Connect, ProviderId, ProviderState, ProviderStatus, Setting};
 use leptos::{prelude::*, task::spawn_local};
 
-use super::super::{NO_CONNECTIONS, sample_or_loading, sample_or_loading_now, saving::Saving};
-use crate::{live, world::state::World};
+use super::{
+    super::{NO_CONNECTIONS, sample_or_loading, sample_or_loading_now, saving::Saving},
+    model, name,
+};
+use crate::{
+    live,
+    world::{agents, state::World},
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Flow {
@@ -137,6 +143,23 @@ impl Flow {
     fn accept(self, status: ProviderStatus) {
         let id = status.id;
         let chosen = self.choosing.get_value() == Some((id, self.active()));
+        let providers = self.world.shell.providers;
+        let connected = providers.with_untracked(|all| model(all, id).is_some());
+        if connected && status.state == ProviderState::Disconnected {
+            agents::undo_elsewhere(
+                self.world,
+                format!("Open Settings and connect {} again.", name(id)),
+            );
+            if self.active() != Some(id) {
+                self.world
+                    .say(format!("{} is disconnected.", name(id)), None);
+            }
+        } else if !connected && matches!(status.state, ProviderState::Connected { .. }) {
+            agents::undo_elsewhere(
+                self.world,
+                format!("Open Settings and disconnect {}.", name(id)),
+            );
+        }
         match status.state {
             ProviderState::AwaitingSignIn { .. } => {}
             ProviderState::Connected { .. } if chosen => self.select(id),
@@ -147,7 +170,7 @@ impl Flow {
             }
             _ => self.leave(id),
         }
-        self.world.shell.providers.update(|all| {
+        providers.update(|all| {
             if let Some(previous) = all.iter_mut().find(|p| p.id == id) {
                 *previous = status;
             } else {
