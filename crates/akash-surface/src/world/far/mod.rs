@@ -17,7 +17,7 @@ mod tile;
 use akash_space::{Camera, Direction, Point, Rect, toward};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::HtmlElement;
+use web_sys::{Element, HtmlElement};
 
 pub use rows::Rows;
 pub use sheet::Everything;
@@ -82,22 +82,42 @@ impl Sheet {
         let Ok(cards) = node.query_selector_all("[id^='card-']") else {
             return Vec::new();
         };
-        let sheet = node.get_bounding_client_rect();
-        let drawn = sheet.width() / f64::from(node.offset_width().max(1));
+        let lies = lies_on(&node);
         (0..cards.length())
             .filter_map(|at| {
-                let card: HtmlElement = cards.item(at)?.dyn_into().ok()?;
+                let card: Element = cards.item(at)?.dyn_into().ok()?;
                 let key = card.id().strip_prefix("card-")?.parse().ok()?;
-                let rect = card.get_bounding_client_rect();
-                let rect = Rect::new(
-                    (rect.x() - sheet.x()) / drawn,
-                    (rect.y() - sheet.y()) / drawn,
-                    rect.width() / drawn,
-                    rect.height() / drawn,
-                );
+                let rect = lies(&card);
                 (rect.w > 0.0).then_some((key, rect))
             })
             .collect()
+    }
+
+    /// Where the name on a card ends, with the line below it.
+    fn named(self, card: Key) -> Option<f64> {
+        let node = self.node.get_value()?;
+        let name = format!("#card-{card} .w-way-in");
+        let name = node.query_selector(&name).ok().flatten()?;
+        Some(lies_on(&node)(&name).bottom())
+    }
+
+    /// The sides of a card and those of what stands in its project, across and down. The
+    /// name on the card is the name there, and what is below it is what is below it there.
+    fn sides(self, world: World, place: Place, card: Rect) -> ((Side, Side), (Side, Side)) {
+        let (there, head) = (world.contents(place), world.heading(place));
+        let named = self.named(place.key).unwrap_or(card.bottom());
+        let across = |rect: Rect| [rect.x, rect.x, rect.right()];
+        // A card with only a name says nothing about what is below it.
+        let is_more = card.bottom() - named > GAP;
+        let down = |rect: Rect, named: f64| {
+            let end = if is_more { rect.bottom() } else { named };
+            [rect.y, named, end]
+        };
+        let on_card = if is_more { named } else { card.bottom() };
+        (
+            (across(card), down(card, on_card)),
+            (across(there), down(there, head.bottom())),
+        )
     }
 
     pub fn first(self) -> Option<Key> {
@@ -154,10 +174,10 @@ impl Sheet {
         let Some((place, card, at)) = self.pointed(world, pointer) else {
             return;
         };
-        let stands = world.contents(place);
+        let (on_card, there) = self.sides(world, place, card);
         let in_world = Point {
-            x: same_spot(at.x, (card.x, card.w), (stands.x, stands.w), 1.0 / FAR),
-            y: same_spot(at.y, (card.y, card.h), (stands.y, stands.h), 1.0 / FAR),
+            x: same_spot(at.x, on_card.0, there.0, 1.0 / FAR),
+            y: same_spot(at.y, on_card.1, there.1, 1.0 / FAR),
         };
         self.lay(world, place.key, at, in_world);
     }
@@ -188,11 +208,11 @@ impl Sheet {
         let Some((_, card)) = card else {
             return self.hold(world, place);
         };
-        let stands = world.contents(place);
+        let (on_card, there) = self.sides(world, place, card);
         let at = world.view.camera().to_world(pointer, world.view.screen());
         let on_sheet = Point {
-            x: same_spot(at.x, (stands.x, stands.w), (card.x, card.w), FAR),
-            y: same_spot(at.y, (stands.y, stands.h), (card.y, card.h), FAR),
+            x: same_spot(at.x, there.0, on_card.0, FAR),
+            y: same_spot(at.y, there.1, on_card.1, FAR),
         };
         self.lay(world, place.key, on_sheet, at);
     }
@@ -296,12 +316,33 @@ impl Sheet {
     }
 }
 
+/// Where one side begins, where the name on it ends, and where all of it ends.
+type Side = [f64; 3];
+
+/// Tells where a part of the sheet lies on it, in its own pixels.
+fn lies_on(sheet: &HtmlElement) -> impl Fn(&Element) -> Rect + use<> {
+    let all = sheet.get_bounding_client_rect();
+    let drawn = all.width() / f64::from(sheet.offset_width().max(1));
+    move |part| {
+        let part = part.get_bounding_client_rect();
+        Rect::new(
+            (part.x() - all.x()) / drawn,
+            (part.y() - all.y()) / drawn,
+            part.width() / drawn,
+            part.height() / drawn,
+        )
+    }
+}
+
 /// The spot on one side that is as far along another one. Beyond its ends the distance
 /// counts instead, which is `scale` times as much on the other.
-fn same_spot(at: f64, on: (f64, f64), other: (f64, f64), scale: f64) -> f64 {
-    let share = ((at - on.0) / on.1.max(1.0)).clamp(0.0, 1.0);
-    let beyond = at - (on.0 + share * on.1.max(1.0));
-    other.0 + share * other.1.max(1.0) + beyond * scale
+fn same_spot(at: f64, on: Side, other: Side, scale: f64) -> f64 {
+    let along = |from: usize| {
+        let share = (at - on[from]) / (on[from + 1] - on[from]).max(1.0);
+        share.clamp(0.0, 1.0) * (other[from + 1] - other[from])
+    };
+    let beyond = at - at.clamp(on[0], on[2].max(on[0]));
+    other[0] + along(0) + along(1) + beyond * scale
 }
 
 #[cfg(test)]
@@ -310,12 +351,15 @@ mod tests {
 
     #[test]
     fn a_spot_on_a_card_and_in_its_project_are_the_same_both_ways() {
-        let (card, project) = ((40.0, 300.0), (900.0, 1336.0));
-        for at in [-200.0, 40.0, 41.5, 190.0, 340.0, 700.0] {
+        let (card, project) = ([40.0, 120.0, 340.0], [900.0, 1060.0, 1900.0]);
+        for at in [-200.0, 40.0, 41.5, 119.0, 190.0, 340.0, 700.0] {
             let there = same_spot(at, card, project, 4.0);
             assert!((same_spot(there, project, card, 0.25) - at).abs() < 1e-9);
         }
-        assert_eq!(same_spot(190.0, card, project, 4.0), 900.0 + 668.0);
-        assert_eq!(same_spot(350.0, card, project, 4.0), 900.0 + 1336.0 + 40.0);
+        assert_eq!(same_spot(80.0, card, project, 4.0), 980.0, "on the name");
+        assert_eq!(same_spot(230.0, card, project, 4.0), 1480.0, "below it");
+        assert_eq!(same_spot(350.0, card, project, 4.0), 1940.0, "past it");
+        let (card, project) = ([40.0, 120.0, 120.0], [900.0, 1060.0, 1060.0]);
+        assert_eq!(same_spot(130.0, card, project, 4.0), 1100.0, "only a name");
     }
 }
