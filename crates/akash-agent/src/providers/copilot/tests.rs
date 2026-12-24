@@ -49,6 +49,7 @@ pub(super) fn use_installed() {
 enum Reply {
     Say(Value),
     Refuse,
+    RefuseBeforeWriting,
     NotFound,
     Silence,
     /// It answers as usual, but only after this time.
@@ -225,9 +226,15 @@ impl StandIn {
             let mut reply = json!({"jsonrpc": "2.0", "id": id});
             match self.handle(method, &message["params"]) {
                 Say(result) => reply["result"] = result,
-                Refuse => reply["error"] = json!({"code": -32000, "message": "no"}),
+                Refuse | Reply::RefuseBeforeWriting => {
+                    reply["error"] = json!({"code": -32000, "message": "no"});
+                }
                 Reply::NotFound => {
-                    reply["error"] = json!({"code": -32000, "message": "Session not found"});
+                    let id = message["params"]["sessionId"].as_str().unwrap();
+                    let reason = format!(
+                        "Request session.delete failed with message: Session file not found for {id}"
+                    );
+                    reply["error"] = json!({"code": -32603, "message": reason});
                 }
                 Silence | Late(_) => continue,
                 Play(mut acts) => {
@@ -331,7 +338,8 @@ impl StandIn {
         state.sent.push(params.clone());
         self.called.notify_waiters();
         match method {
-            "session.create" => {
+            // The CLI can refuse creation after it has already written to disk.
+            "session.create" if !matches!(scripted, Some(Reply::RefuseBeforeWriting)) => {
                 state.kept.insert(id.clone());
             }
             ASKING if matches!(scripted, Some(Silence | Play(_))) => {

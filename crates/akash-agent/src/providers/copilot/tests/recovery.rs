@@ -70,6 +70,45 @@ async fn empty_lists_damaged_names_and_uuid_prefixes_never_start_copilot() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_refused_creation_still_needs_a_confirmed_deletion() {
+    for (creation, deletion, left) in [
+        (Refuse, None, 0),
+        (Reply::RefuseBeforeWriting, None, 0),
+        (Refuse, Some(Refuse), 2),
+        (Refuse, Some(Say(json!({}))), 2),
+    ] {
+        let mut script = vec![("session.create", creation)];
+        if let Some(reply) = deletion {
+            script.push(("session.delete", reply));
+        }
+        let cli = StandIn::new(&script);
+        let agent = agent();
+        agent.warm(Some(ProviderId::Copilot));
+        let notice = agent
+            .notice(ProviderId::Copilot, &["I prefer short headings."])
+            .await;
+        assert_eq!(
+            notice.unwrap_err().to_string(),
+            Problem::Rejected.to_string()
+        );
+        cli.until(|s| s.all("session.create").count() == 2).await;
+        agent.close_questions().await;
+
+        let state = cli.state();
+        let ids = |method| {
+            state
+                .all(method)
+                .map(|p| p["sessionId"].as_str().unwrap().to_owned())
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(ids("session.create").len(), 2);
+        assert_eq!(ids("session.delete"), ids("session.create"));
+        assert_eq!(state.kept.len(), left);
+        assert_eq!(recorded(&agent), state.kept);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_refused_deletion_is_retried_until_confirmed() {
     let cli = StandIn::new(&[("session.delete", unsuccessful())]);
     let agent = agent();
