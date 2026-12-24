@@ -1,6 +1,8 @@
 //! The day as it goes on. All of it is in memory: there is no project folder, no copy and
 //! nothing to save.
 
+mod undo;
+
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
@@ -20,6 +22,7 @@ use super::{
     after::After,
     clock::Clock,
     events::{Event, What, events},
+    pulls::Plans,
     scene::Scene,
     story::Story,
     when::{MINUTE, Moment, Time},
@@ -49,6 +52,8 @@ pub(super) struct Now {
     pub done: HashSet<(RunId, String)>,
     /// How often the person has said something.
     pub said: u32,
+    pub plans: Plans,
+    before_answer: Option<Box<undo::BeforeAnswer>>,
     /// A window has seen it, so its times stay as they are.
     open: bool,
     spots: HashMap<PlaceId, Spot>,
@@ -56,6 +61,7 @@ pub(super) struct Now {
 }
 
 /// What an agent would have done if it hadn't been stopped.
+#[derive(Clone)]
 pub(super) struct Held {
     since: Time,
     /// It stopped because this one above it was.
@@ -199,6 +205,8 @@ impl Now {
             held: HashMap::new(),
             done: HashSet::new(),
             said: 0,
+            plans: Plans::default(),
+            before_answer: None,
             open: false,
             spots: HashMap::new(),
             view: None,
@@ -318,6 +326,7 @@ impl Now {
 
     /// These agents go, and nothing more comes from them.
     pub fn remove(&mut self, who: &[RunId]) {
+        self.forget_answer();
         let coming = std::mem::take(&mut self.coming);
         let stays = |event: &Event| self.doer(event).is_none_or(|doer| !who.contains(&doer));
         self.coming = coming.into_iter().filter(stays).collect();
