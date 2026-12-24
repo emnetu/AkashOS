@@ -1,8 +1,7 @@
 //! One agent, at the step that made a picture or asked for a decision.
 
 use akash_proto::{
-    Made, MadeList, MadeQuery, MessageState, Run, RunId, RunMessage, RunState,
-    RunStep, RunStepKind,
+    Made, MadeList, MadeQuery, MessageState, Run, RunId, RunMessage, RunState, RunStep, RunStepKind,
 };
 use leptos::{html, prelude::*};
 use wasm_bindgen_futures::spawn_local;
@@ -27,7 +26,11 @@ pub fn open_agent(world: World, id: RunId, step: Option<u32>) {
         id: format!("agents/record/{}", id.0),
         title: crew.label(&run),
         line: run.project.clone(),
-        body: areas::Body::Agents(Body::Record { width: world.widest().max(1100.0), id, step }),
+        body: areas::Body::Agents(Body::Record {
+            width: world.widest().max(1100.0),
+            id,
+            step,
+        }),
     };
     let thing = crew.open(crew.project(&run), new);
     if let Some(seq) = step {
@@ -47,7 +50,10 @@ fn words(step: &RunStep) -> Option<(&str, Option<&str>)> {
         (step.text.as_str(), said)
     };
     let more = more.trim();
-    Some((heading, (!more.is_empty() && more != heading).then_some(more)))
+    Some((
+        heading,
+        (!more.is_empty() && more != heading).then_some(more),
+    ))
 }
 
 fn reflection(step: &RunStep) -> bool {
@@ -55,7 +61,9 @@ fn reflection(step: &RunStep) -> bool {
 }
 
 pub(super) fn line(step: &RunStep) -> String {
-    if reflection(step) && let Some((heading, _)) = words(step) {
+    if reflection(step)
+        && let Some((heading, _)) = words(step)
+    {
         return format!("“{}”", typeset(heading));
     }
     match &step.path {
@@ -64,17 +72,27 @@ pub(super) fn line(step: &RunStep) -> String {
     }
 }
 
-fn asked_at(run: &Run, step: &RunStep) -> bool {
-    step.kind == RunStepKind::Asked && run.question.as_ref().is_some_and(|q| q.asked_ms == step.at_ms)
+// Recording the step and opening its question are separate events. Their clocks needn't agree.
+fn question_step(steps: &[RunStep]) -> Option<u32> {
+    steps
+        .iter()
+        .rev()
+        .find(|step| step.kind == RunStepKind::Asked)
+        .map(|step| step.seq)
 }
 
 fn start(run: &Run, steps: &[RunStep]) -> Option<u32> {
     if run.state == RunState::NeedsYou
-        && let Some(step) = steps.iter().rev().find(|s| asked_at(run, s))
+        && run.question.is_some()
+        && let Some(seq) = question_step(steps)
     {
-        return Some(step.seq);
+        return Some(seq);
     }
-    steps.iter().find(|s| s.seq == run.last.seq).or_else(|| steps.last()).map(|s| s.seq)
+    steps
+        .iter()
+        .find(|s| s.seq == run.last.seq)
+        .or_else(|| steps.last())
+        .map(|s| s.seq)
 }
 
 // The list for a run includes descendants. A step number only means something within its maker.
@@ -97,9 +115,14 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
     let count = Memo::new(move |_| current.with(|r| r.as_ref().map(|r| r.steps)));
     let again = RwSignal::new(0_u32);
     let detail = follow::details(crew, id, count, again);
-    let steps = Memo::new(move |_| detail.with(|d| {
-        d.as_ref().and_then(|d| d.as_ref().ok()).map(|d| d.steps.clone()).unwrap_or_default()
-    }));
+    let steps = Memo::new(move |_| {
+        detail.with(|d| {
+            d.as_ref()
+                .and_then(|d| d.as_ref().ok())
+                .map(|d| d.steps.clone())
+                .unwrap_or_default()
+        })
+    });
     let at = RwSignal::new(step);
     let near = RwSignal::new(false);
     let list = NodeRef::<html::Ol>::new();
@@ -118,8 +141,10 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
             world.trouble("That step isn’t here any more. Showing where the agent is now.");
         }
         at.set(Some(selected));
-        if world.at.get_untracked().thing == Some(thing.key) && !world.asking.is_open()
-            && !crew.mail.at_field() {
+        if world.at.get_untracked().thing == Some(thing.key)
+            && !world.asking.is_open()
+            && !crew.mail.at_field()
+        {
             focus::to_field(world, thing, format!("step-{selected}"));
         }
     });
@@ -137,6 +162,27 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
             return Some(step);
         }
         steps.with(|all| all.iter().find(|s| s.seq == seq).cloned())
+    });
+    let on_question = Memo::new(move |_| {
+        current.with(|run| {
+            let Some(run) = run else { return false };
+            let Some(seq) = at.get() else {
+                // The stream already has the choices, even before the steps arrive.
+                return run.state == RunState::NeedsYou;
+            };
+            detail.with(|result| {
+                let Some(Ok(detail)) = result else {
+                    return false;
+                };
+                let Some(q) = &detail.run.question else {
+                    return false;
+                };
+                run.question
+                    .as_ref()
+                    .is_some_and(|live| live.question_id == q.question_id)
+                    && question_step(&detail.steps) == Some(seq)
+            })
+        })
     });
     let key = move |e: KeyboardEvent| {
         if !question::trusted(&e) || e.default_prevented() {
@@ -166,20 +212,28 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
     let scope = follow::reach(&run);
     let sheet = thing.id.with_value(|id| id == super::ATTENTION);
     let behind = move || !sheet && reader::deciding(world);
-    let status = move || current.with(|run| {
-        let run = run.as_ref()?;
-        Some(tree::now(crew, run).unwrap_or_else(|| run.because.clone()))
-    });
-    let action = Memo::new(move |_| current.with(|r| {
-        let run = r.as_ref()?;
-        follow::can_toggle(run).then_some(match run.state {
-            RunState::Working | RunState::NeedsYou => "Stop",
-            _ => "Let it go on",
+    let status = move || {
+        current.with(|run| {
+            let run = run.as_ref()?;
+            Some(tree::now(crew, run).unwrap_or_else(|| run.because.clone()))
         })
-    }));
-    let pending = move || crew.pending.with(|busy| id.with_value(|id| busy.contains(id)));
+    };
+    let action = Memo::new(move |_| {
+        current.with(|r| {
+            let run = r.as_ref()?;
+            follow::can_toggle(run).then_some(match run.state {
+                RunState::Working | RunState::NeedsYou => "Stop",
+                _ => "Let it go on",
+            })
+        })
+    });
+    let pending = move || {
+        crew.pending
+            .with(|busy| id.with_value(|id| busy.contains(id)))
+    };
     let waiting = move || current.with(|run| run.as_ref().is_some_and(review::waiting));
-    let error = move || detail.with(|d| match d {
+    let error = move || {
+        detail.with(|d| match d {
         None => Some(view! { <p role="status">"Getting the steps…"</p> }.into_any()),
         Some(Err(why)) => Some(view! {
             <p role="alert">{why.clone()}</p>
@@ -187,8 +241,11 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
         }.into_any()),
         Some(Ok(detail)) if detail.steps.is_empty() => Some(view! { <p role="status">"No steps yet."</p> }.into_any()),
         Some(Ok(_)) => None,
+    })
+    };
+    let letters = Memo::new(move |_| {
+        current.with(|r| r.as_ref().map(|r| r.messages.clone()).unwrap_or_default())
     });
-    let letters = Memo::new(move |_| current.with(|r| r.as_ref().map(|r| r.messages.clone()).unwrap_or_default()));
     view! {
         <section class="w-agents-pair w-agents-record" data-testid="agent-record"
             data-message-run=id.get_value().0 inert=behind
@@ -227,7 +284,7 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
                 })}
             </div>
             <div class="w-agents-roll w-agents-stack w-agents-result" data-picture-keys>
-                <ResultOf crew id current selected />
+                <ResultOf crew id current selected on_question />
             </div>
             <footer class="w-agents-actions" hidden=behind>
                 <button class="link" on:click=move |_| near.update(|more| *more = !*more)>
@@ -256,7 +313,9 @@ pub(super) fn Record(crew: Crew, thing: Thing, id: RunId, step: Option<u32>) -> 
 fn letter(crew: Crew, message: RunMessage, clock: Clock) -> impl IntoView {
     let who = match message.from {
         None => "You".into(),
-        Some(id) => crew.find(&id).map_or_else(|| "Another agent".into(), |run| crew.name(&run)),
+        Some(id) => crew
+            .find(&id)
+            .map_or_else(|| "Another agent".into(), |run| crew.name(&run)),
     };
     let reply = match &message.state {
         MessageState::Answered { answer, .. } => Some(answer.0.clone()),
@@ -277,19 +336,28 @@ fn ResultOf(
     id: StoredValue<RunId>,
     current: Memo<Option<Run>>,
     selected: Memo<Option<RunStep>>,
+    on_question: Memo<bool>,
 ) -> impl IntoView {
-    let made = Memo::new(move |_| current.with(|r| {
-        let run = r.as_ref()?;
-        Some((run.made, run.newest.clone()))
-    }));
+    let made = Memo::new(move |_| {
+        current.with(|r| {
+            let run = r.as_ref()?;
+            Some((run.made, run.newest.clone()))
+        })
+    });
     let older = RwSignal::new(Ok::<Vec<Made>, String>(Vec::new()));
     Effect::new(move |_| {
-        let Some((count, latest)) = made.get() else { return };
+        let Some((count, latest)) = made.get() else {
+            return;
+        };
         if count <= 1 {
             older.set(Ok(Vec::new()));
             return;
         }
-        let request = MadeQuery { run_id: Some(id.get_value()), limit: Some(200), ..Default::default() };
+        let request = MadeQuery {
+            run_id: Some(id.get_value()),
+            limit: Some(200),
+            ..Default::default()
+        };
         spawn_local(async move {
             let result = live::post::<MadeList>("/api/run/made", &request, None).await;
             if made.try_get_untracked() == Some(Some((count, latest))) {
@@ -297,36 +365,55 @@ fn ResultOf(
             }
         });
     });
-    let question = Memo::new(move |_| current.with(|r| {
-        let run = r.as_ref()?;
-        let step = selected.get()?;
-        if !asked_at(run, &step) {
+    let question = Memo::new(move |_| {
+        if !on_question.get() {
             return None;
         }
-        let q = run.question.as_ref()?;
-        Some((q.sentence(), q.suggestion.clone(), q.waiting.clone(), Asked::of(run)?, pictures::choices(run)))
-    }));
-    let asking = move || current.with(|r| r.as_ref().is_some_and(|r| r.state == RunState::NeedsYou));
+        current.with(|r| {
+            let run = r.as_ref()?;
+            let q = run.question.as_ref()?;
+            Some((
+                q.sentence(),
+                q.suggestion.clone(),
+                q.waiting.clone(),
+                Asked::of(run)?,
+                pictures::choices(run),
+            ))
+        })
+    });
+    let asking =
+        move || current.with(|r| r.as_ref().is_some_and(|r| r.state == RunState::NeedsYou));
     let pictures = Memo::new(move |_| {
         let seq = selected.with(|s| Some(s.as_ref()?.seq))?;
         let id = id.get_value();
         let (_, latest) = made.get()?;
-        let mut matches = older.with(|older| older.as_ref().ok().map(|all| made_at(&id, seq, all))).unwrap_or_default();
+        let mut matches = older
+            .with(|older| older.as_ref().ok().map(|all| made_at(&id, seq, all)))
+            .unwrap_or_default();
         if let Some(made) = latest.filter(|m| own(m, &id, seq))
-            && !matches.iter().any(|m| m.made_id == made.made_id) {
+            && !matches.iter().any(|m| m.made_id == made.made_id)
+        {
             matches.insert(0, made);
         }
         Some(matches)
     });
-    let current_words = Memo::new(move |_| current.with(|r| {
-        let run = r.as_ref()?;
-        let step = selected.get();
-        if let Some(step) = &step && step.seq != run.last.seq {
-            return None;
-        }
-        let said = run.saying.as_ref().or(run.report.as_ref()).or(run.summary.as_ref())?;
-        (step.as_ref().and_then(|s| s.said.as_ref()) != Some(said)).then(|| said.clone())
-    }));
+    let current_words = Memo::new(move |_| {
+        current.with(|r| {
+            let run = r.as_ref()?;
+            let step = selected.get();
+            if let Some(step) = &step
+                && step.seq != run.last.seq
+            {
+                return None;
+            }
+            let said = run
+                .saying
+                .as_ref()
+                .or(run.report.as_ref())
+                .or(run.summary.as_ref())?;
+            (step.as_ref().and_then(|s| s.said.as_ref()) != Some(said)).then(|| said.clone())
+        })
+    });
     view! {
         {move || question.get().map(|(sentence, suggestion, waiting, asked, pair)| {
             view! {
@@ -391,7 +478,10 @@ mod tests {
         step.kind = RunStepKind::Thought;
         step.run = None;
         step.said = Some(Said("The tide\n\nIt comes in slowly.".into()));
-        assert_eq!(words(&step), Some(("The tide", Some("It comes in slowly."))));
+        assert_eq!(
+            words(&step),
+            Some(("The tide", Some("It comes in slowly.")))
+        );
         step.said = Some(Said("The tide\n\nThe tide".into()));
         assert_eq!(words(&step), Some(("The tide", None)));
     }
@@ -400,11 +490,19 @@ mod tests {
     fn opens_at_the_question_not_a_later_message_or_an_earlier_question() {
         let mut run = sample::kite();
         let mut asked = run.last.clone();
-        asked.at_ms = run.question.as_ref().unwrap().asked_ms;
+        asked.at_ms = run.question.as_ref().unwrap().asked_ms - 3;
         asked.kind = RunStepKind::Asked;
         asked.seq = 2;
-        let old = RunStep { seq: 1, at_ms: asked.at_ms - 1, ..asked.clone() };
-        run.last = RunStep { seq: 3, kind: RunStepKind::Told, ..asked.clone() };
+        let old = RunStep {
+            seq: 1,
+            at_ms: asked.at_ms - 1,
+            ..asked.clone()
+        };
+        run.last = RunStep {
+            seq: 3,
+            kind: RunStepKind::Told,
+            ..asked.clone()
+        };
         let steps = [old, asked, run.last.clone()];
         assert_eq!(start(&run, &steps), Some(2));
         run.state = RunState::Working;
