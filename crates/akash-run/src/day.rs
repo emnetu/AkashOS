@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+mod story;
 mod told;
 mod when;
 
