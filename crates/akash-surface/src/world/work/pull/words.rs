@@ -2,8 +2,8 @@
 //! name or a branch, stands beside such a sentence and never inside it.
 
 use akash_proto::{
-    DiffKind, DiffLineKind, FileDiff, MergeWay, PullCheck, PullCheckState as Check, PullForSame,
-    PullMerging, PullPlaces, PullRequest, PullRequests, PullReview, PullSize, PullVerdict,
+    DiffKind, DiffLineKind, FileDiff, PullCheck, PullCheckState as Check, PullForSame, PullMerging,
+    PullRequests, PullReview, PullSize, PullVerdict,
 };
 
 use super::super::{back, spot::quantity};
@@ -219,46 +219,6 @@ pub fn kind(file: &FileDiff) -> Option<&'static str> {
     }
 }
 
-/// What a merge does, or what is in its way.
-pub fn merge(pull: &PullRequest, ways: &[MergeWay]) -> Said {
-    let stops = match pull.merging {
-        _ if ways.is_empty() => Some("Somebody who looks after this repository does that."),
-        _ if pull.draft => Some("Not while it's a draft."),
-        PullMerging::Conflicts => Some("Not before its conflicts are solved."),
-        PullMerging::Behind => return ("Not before it caught up with".to_owned(), true),
-        PullMerging::Blocked => Some("Not before the repository's rules are met."),
-        PullMerging::Clean | PullMerging::Unknown => None,
-    };
-    if let Some(stops) = stops {
-        return (stops.to_owned(), false);
-    }
-    let count = pull.size.commits;
-    let does = match (ways[0], count) {
-        (MergeWay::Commit, 0 | 1) => "Adds its commit and one that joins it to".to_owned(),
-        (MergeWay::Commit, _) => format!("Adds its {count} commits and one that joins them to"),
-        (_, 0 | 1) => "Adds its commit to".to_owned(),
-        (MergeWay::Squash, _) => format!("Adds its {count} commits as one to"),
-        (MergeWay::Rebase, _) => format!("Adds its {count} commits one by one to"),
-    };
-    (does, true)
-}
-
-pub fn send_back(is_mine: bool) -> &'static str {
-    match is_mine {
-        true => "Adds your words as a comment. GitHub lets nobody review their own.",
-        false => "Asks its author for changes, in your words.",
-    }
-}
-
-/// Only one's own takes a place.
-pub fn close(is_mine: bool, places: &PullPlaces) -> String {
-    match places.most.filter(|_| is_mine) {
-        Some(1) => "Without merging. That frees your only place.".to_owned(),
-        Some(most) => format!("Without merging. That frees one of your {most} places."),
-        None => "Without merging.".to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use akash_proto::Foreign;
@@ -272,6 +232,7 @@ mod tests {
             state: *state,
             required: None,
             at_ms: None,
+            says: None,
             address: None,
         };
         states.iter().map(one).collect()
@@ -333,15 +294,6 @@ mod tests {
         assert_eq!(beginning(&lines(20)), lines(6));
         // One word without an end is cut, and never in the middle of a letter.
         assert_eq!(beginning(&"é".repeat(500)), "é".repeat(360));
-    }
-
-    #[test]
-    fn closing_frees_a_place_only_if_it_took_one() {
-        let places = |most| PullPlaces { taken: 1, most };
-        let freed = "Without merging. That frees one of your 3 places.";
-        assert_eq!(close(true, &places(Some(3))), freed);
-        assert_eq!(close(true, &places(None)), "Without merging.");
-        assert_eq!(close(false, &places(Some(3))), "Without merging.");
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub fn Acts(work: Work) -> impl IntoView {
     let leads = Memo::new(move |_| offers.with(|offers| pulls.leads(offers)));
     let many = Memo::new(move |_| offers.with(Vec::len));
     let back = Memo::new(move |_| {
-        let number = pulls.chosen.with(|row| Some(row.as_ref()?.pull.number))?;
+        let number = pulls.at_hand()?.pull.number;
         // "Undo" above the field is the same, and nothing stands there twice.
         pulls.way_back().filter(|_| !work.is_told_above(number))
     });
@@ -31,7 +31,7 @@ pub fn Acts(work: Work) -> impl IntoView {
             return vec![own(format!("{} Nobody on GitHub can see it yet.", next.line))];
         }
         let told = || {
-            let pull = pulls.chosen.get()?.pull;
+            let pull = pulls.at_hand()?.pull;
             let did = pulls.did(pull.number)?;
             (many.get() == 0).then(|| says::decided(&pull, &did))
         };

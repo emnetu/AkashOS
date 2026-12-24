@@ -8,7 +8,7 @@ use akash_proto::{PullRequest, PullRequests, WebAddress};
 use leptos::{html, prelude::*};
 use web_sys::KeyboardEvent;
 
-use super::{Changes, FIELD, Seen, by_file::ByFile, facts::Facts, words};
+use super::{Changes, FIELD, Seen, acts_view::Acts, by_file::ByFile, facts::Facts, words};
 use crate::world::work::{back, state::Work};
 
 /// What the parts of the page share.
@@ -107,7 +107,7 @@ pub fn Page(work: Work, number: u64) -> impl IntoView {
                     <ByFile view />
                 </div>
             </article>
-            <Acts view />
+            <Acts work />
         </div>
     }
 }
@@ -153,68 +153,5 @@ fn Head(view: View, number: u64) -> impl IntoView {
                 </button>
             </span>
         </header>
-    }
-}
-
-/// What one can do with it, and what that would do. AkashOS shows it and can't do it yet.
-#[component]
-fn Acts(view: View) -> impl IntoView {
-    let work = view.work;
-    let address = view.fact(|pull| pull.address.clone());
-    let into = view.fact(|pull| pull.into.clone());
-    let is_mine = Memo::new(move |_| {
-        let number = view.open.with(|open| open.as_ref().map(|open| open.number));
-        let is_it = |pull: &PullRequest| Some(pull.number) == number;
-        work.pulls
-            .now
-            .with(|now| now.as_ref().is_some_and(|now| now.mine.iter().any(is_it)))
-    });
-    let merge = Memo::new(move |_| {
-        let ways = work
-            .pulls
-            .now
-            .with(|now| Some(now.as_ref()?.merges.clone()));
-        view.pull
-            .with(|pull| Some(words::merge(pull.as_ref()?, &ways?)))
-    });
-    let merge = move || {
-        let (says, names) = merge.get()?;
-        let branch = into.get().filter(|_| names);
-        let branch = branch.map(|into| view! { " " <code><bdi>{into.0}</bdi></code> });
-        Some(view! { {says} {branch} })
-    };
-    let close = move || {
-        let places = work.pulls.now.with(|now| Some(now.as_ref()?.places))?;
-        Some(words::close(is_mine.get(), &places))
-    };
-    view! {
-        <footer class="w-work-acts">
-            <Show when=move || !work.pulls.is_gone()>
-                <Act work name="Merge" class="primary">{merge}</Act>
-                <Act work name="Send back" class="secondary">
-                    {move || words::send_back(is_mine.get())}
-                </Act>
-                <Act work name="Close" class="secondary">{close}</Act>
-            </Show>
-            <p class="tail">
-                {move || address.get().and_then(|address| {
-                    outside(&address, "Open on GitHub", "secondary")
-                })}
-                <small>
-                    {move || (!work.pulls.is_gone()).then_some("AkashOS can't do these three yet.")}
-                </small>
-            </p>
-        </footer>
-    }
-}
-
-#[component]
-fn Act(work: Work, name: &'static str, class: &'static str, children: Children) -> impl IntoView {
-    let id = format!("pull-{}-{}", name.replace(' ', "-"), work.place.key);
-    view! {
-        <p>
-            <button class=class disabled aria-describedby=id.clone()>{name}</button>
-            <small id=id>{children()}</small>
-        </p>
     }
 }

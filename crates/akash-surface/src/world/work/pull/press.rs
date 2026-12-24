@@ -60,7 +60,7 @@ impl Work {
     pub fn act(&self, does: Does) {
         let pulls = self.pulls;
         let is_new = js_sys::Date::now() - pulls.new_since.get_value() < NEW_MS;
-        let Some(Row { pull, .. }) = pulls.chosen.get_untracked().filter(|_| !is_new) else {
+        let Some(Row { pull, .. }) = untrack(|| pulls.at_hand()).filter(|_| !is_new) else {
             return;
         };
         let is_it = |offer: &Offer| offer.does == does && offer.can == Can::Now;

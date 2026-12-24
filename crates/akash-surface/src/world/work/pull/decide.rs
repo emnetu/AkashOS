@@ -32,9 +32,16 @@ fn action(does: Does) -> Option<PullAction> {
 }
 
 impl Pulls {
-    /// All there is to press for the chosen one.
+    /// What a decision is about: the chosen one, unless the lines of another are in front.
+    pub fn at_hand(&self) -> Option<Row> {
+        let open = self.open.with(|open| open.as_ref().map(|open| open.number));
+        let is_it = |row: &Row| open.is_none_or(|open| open == row.pull.number);
+        self.chosen.get().filter(is_it)
+    }
+
+    /// All there is to press for it.
     pub fn offers(&self) -> Vec<Offer> {
-        let Some(row) = self.chosen.get() else {
+        let Some(row) = self.at_hand() else {
             return Vec::new();
         };
         let acts = self.acts(&row).into_iter();
@@ -50,9 +57,9 @@ impl Pulls {
         offers
     }
 
-    /// What leads back from what was decided about the chosen one.
+    /// What leads back from what was decided about it.
     pub fn way_back(&self) -> Option<Offer> {
-        let pull = self.chosen.get()?.pull;
+        let pull = self.at_hand()?.pull;
         let act = way_back(&self.did(pull.number)?)?;
         Some(self.offer(&pull, act))
     }

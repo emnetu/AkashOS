@@ -7,6 +7,8 @@ use leptos::prelude::*;
 use super::{
     Files,
     page::{View, outside},
+    rows::Did,
+    says,
     talk::{Talk, Words},
     words,
 };
@@ -39,11 +41,21 @@ pub fn Facts(view: View) -> impl IntoView {
 fn Standing(view: View) -> impl IntoView {
     let pulls = view.work.pulls;
     let standing = view.fact(|pull| pull.standing.clone());
+    let did = Memo::new(move |_| pulls.did(pulls.at_hand()?.pull.number));
+    let is_settled = move || did.with(|did| did.as_ref().is_some_and(Did::is_settled));
     let is_yours = move || {
         let turn = standing.with(|standing| standing.as_ref().map(|standing| standing.turn));
-        turn == Some(PullTurn::Yours) && !pulls.is_gone()
+        turn == Some(PullTurn::Yours) && !pulls.is_gone() && !is_settled()
+    };
+    let decided = move || {
+        let (row, did) = (pulls.at_hand()?, did.get()?);
+        let clock = back::clock(view.work.area.world);
+        Some(says::line(&row, Some(&did), false, &clock))
     };
     let line = move || {
+        if let Some(decided) = decided() {
+            return Some(decided);
+        }
         if pulls.is_gone() {
             return Some("It isn't open any more.".to_owned());
         }
@@ -52,7 +64,8 @@ fn Standing(view: View) -> impl IntoView {
     let since = move || {
         let since_ms = standing.with(|standing| standing.as_ref()?.since_ms)?;
         let clock = back::clock(view.work.area.world);
-        (!pulls.is_gone()).then(|| format!("Since {}", words::when(since_ms, &clock)))
+        let is_told = pulls.is_gone() || did.with(Option::is_some);
+        (!is_told).then(|| format!("Since {}", words::when(since_ms, &clock)))
     };
     view! {
         <p class="w-work-standing">
