@@ -124,6 +124,7 @@ struct Shown {
     current: Option<(File, Span, Option<Top>)>,
     comparing: bool,
     pull: Option<Seen>,
+    picked: Option<u64>,
 }
 
 impl PartialEq for File {
@@ -335,7 +336,7 @@ impl Work {
             files: RwSignal::new(Vec::new()),
             current: RwSignal::new(None),
             reading: diff::Reading::new(),
-            pulls: Pulls::new(),
+            pulls: Pulls::new(area.world, place),
             page: Page::new(),
             start: Start::new(),
             all: StoredValue::new(Vec::new()),
@@ -510,6 +511,7 @@ impl Work {
             current: current.map(|file| (file, file.span.get_untracked(), file.top.get_value())),
             comparing: self.reading.open.get_untracked(),
             pull: self.pulls.open.get_untracked(),
+            picked: self.pulls.picked.get_untracked(),
         };
         focus::remember(world);
         world.trail.step(world, move || work.put_back(was));
@@ -518,6 +520,7 @@ impl Work {
     fn put_back(&self, was: Shown) {
         self.files.set(was.files);
         self.reading.open.set(was.comparing);
+        self.pulls.picked.set(was.picked);
         self.put_pull_back(was.pull);
         self.current.set(was.current.map(|(file, ..)| file));
         if let Some((file, span, top)) = was.current {
@@ -548,7 +551,10 @@ impl Work {
             Some(file) => file.field(),
             None if self.reading.open.get_untracked() => diff::FIELD.to_owned(),
             None if self.pulls.open.with_untracked(Option::is_some) => pull::FIELD.to_owned(),
-            None => return focus::to_part(world, thing, FIRST),
+            None if self.pulls.rows.with_untracked(Vec::is_empty) => {
+                return focus::to_part(world, thing, FIRST);
+            }
+            None => return focus::to_part(world, thing, pull::ROWS),
         };
         focus::to_field(world, thing, field);
     }

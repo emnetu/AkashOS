@@ -301,6 +301,7 @@ mod tests {
         let mut one = row(pull(31));
         let did = |what| Did {
             number: 31,
+            head: "a1".into(),
             what,
             at_ms: NOW,
         };

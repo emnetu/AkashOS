@@ -269,6 +269,7 @@ mod tests {
         let row = row(pull(31));
         let did = Did {
             number: 31,
+            head: "a1".into(),
             what: Done::Closed,
             at_ms: 0,
         };

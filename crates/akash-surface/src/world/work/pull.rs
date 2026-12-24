@@ -9,16 +9,27 @@ use std::sync::Arc;
 use akash_proto::{ProjectRef, PullFiles, PullRequest, PullRequests, PullTurn, ReadPullFiles};
 use leptos::{prelude::*, task::spawn_local};
 
+mod acts;
 mod by_file;
 mod facts;
 pub mod page;
+mod rows;
+#[cfg(test)]
+mod samples;
+mod says;
 mod talk;
 pub mod words;
 
-use super::{service, state::Work};
+use self::rows::{Did, Done, Row};
+use super::{
+    super::state::{Place, World},
+    service,
+    state::Work,
+};
 
-/// What the focus finds the page by.
+/// What the focus finds the page of one by, and the rows of all.
 pub const FIELD: &str = "pull";
+pub const ROWS: &str = "pulls";
 /// Answers at once, with what was kept.
 const LIST: &str = "/api/live/pulls";
 /// The same, and AkashOS asks GitHub in any case.
@@ -31,7 +42,14 @@ const LINES: u32 = 3_000;
 pub struct Pulls {
     /// As the service last told them. `None`: it hasn't yet.
     pub now: RwSignal<Option<PullRequests>>,
-    /// The one in the column. A file can be in front of it.
+    /// Every one of them, in the order someone sees them.
+    pub rows: Memo<Vec<Row>>,
+    /// The one beside the rows. As long as there is a row, one is chosen.
+    pub chosen: Memo<Option<Row>>,
+    pub picked: RwSignal<Option<u64>>,
+    /// What was decided here, until GitHub's list says the same.
+    pub did: RwSignal<Vec<Did>>,
+    /// The one whose lines are in the column. A file can be in front of it.
     pub open: RwSignal<Option<Seen>>,
     /// What is known about that one. It stays when it isn't in the list any more.
     pub shown: Memo<Option<PullRequest>>,
@@ -70,8 +88,20 @@ pub enum Files {
 }
 
 impl Pulls {
-    pub fn new() -> Self {
+    pub fn new(world: World, place: Place) -> Self {
         let now = RwSignal::new(None::<PullRequests>);
+        let picked = RwSignal::new(None);
+        let is_here = Memo::new(move |_| world.at.with(|at| at.place == Some(place.key)));
+        let rows = Memo::new(move |was: Option<&Vec<Row>>| {
+            let was = was.map(Vec::as_slice).unwrap_or_default();
+            let is_here = is_here.get();
+            let after = |now: &PullRequests| rows::after(was, now, is_here);
+            now.with(|now| now.as_ref().map(after).unwrap_or_default())
+        });
+        let chosen = Memo::new(move |_| {
+            let picked = picked.get();
+            rows.with(|rows| rows::chosen(rows, picked).cloned())
+        });
         let open = RwSignal::new(None::<Seen>);
         let shown = Memo::new(move |was: Option<&Option<PullRequest>>| {
             let number = open.with(|open| open.as_ref().map(|open| open.number))?;
@@ -80,6 +110,10 @@ impl Pulls {
         });
         Self {
             now,
+            rows,
+            chosen,
+            picked,
+            did: RwSignal::new(Vec::new()),
             open,
             shown,
             all: StoredValue::new(Vec::new()),
@@ -87,6 +121,11 @@ impl Pulls {
             asking: StoredValue::new(false),
             heard: StoredValue::new(None),
         }
+    }
+
+    pub fn did(&self, number: u64) -> Option<Did> {
+        let is_it = |did: &&Did| did.number == number;
+        self.did.with(|did| did.iter().find(is_it).cloned())
     }
 
     /// GitHub confirmed a list without the open one.
@@ -118,6 +157,10 @@ impl Pulls {
             let newest = seen(find(&list, open.number)?);
             (newest != *open && !self.has_lines(open)).then_some(newest)
         });
+        let is_news = self.did.with_untracked(|did| did.iter().any(|did| !did.stands(&list)));
+        if is_news {
+            self.did.update(|did| did.retain(|did| did.stands(&list)));
+        }
         self.now.set(Some(list));
         if newest.is_some() {
             self.open.set(newest);
@@ -136,9 +179,11 @@ impl Pulls {
             .is_some_and(|changes| matches!(changes.files.get_untracked(), Files::Here(_)))
     }
 
-    /// The open one, and those someone is likely to open next.
+    /// What shows, and what someone is likely to open next.
     fn ahead(&self) -> Vec<Seen> {
         let mut ahead: Vec<Seen> = self.open.get_untracked().into_iter().collect();
+        let chosen = self.chosen.with_untracked(|row| Some(seen(&row.as_ref()?.pull)));
+        ahead.extend(chosen.filter(|chosen| !ahead.contains(chosen)));
         let is_next = |pull: &&PullRequest| {
             pull.standing.turn == PullTurn::Yours && pull.size.added + pull.size.removed <= LINES
         };
@@ -207,7 +252,29 @@ fn seen(pull: &PullRequest) -> Seen {
 impl Work {
     // Steps. `Esc` leads back from each of them.
 
+    /// To one of the rows, with what it changes beside it. From wherever someone is.
     pub fn open_pull(&self, number: u64) {
+        self.area.world.draw_place(self.place);
+        let pulls = self.pulls;
+        let is_it = |row: &Option<Row>| row.as_ref().is_some_and(|row| row.pull.number == number);
+        if !untrack(|| self.is_empty()) || !pulls.chosen.with_untracked(is_it) {
+            self.step();
+            self.current.set(None);
+            self.reading.open.set(false);
+            pulls.open.set(None);
+            self.pick_pull(number);
+        }
+        self.go_in();
+    }
+
+    /// Another row. Nothing else changes, so `Esc` doesn't lead back through all of them.
+    pub fn pick_pull(&self, number: u64) {
+        self.pulls.picked.set(Some(number));
+        self.read_ahead();
+    }
+
+    /// One step closer: every line it changes.
+    pub fn open_lines(&self, number: u64) {
         self.area.world.draw_place(self.place);
         let pulls = self.pulls;
         let is_it = |open: &Option<Seen>| open.as_ref().is_some_and(|open| open.number == number);
@@ -228,12 +295,10 @@ impl Work {
         self.go_in();
     }
 
-    /// Takes the page away. The pull request itself stays as it is.
+    /// Back from its lines to the rows. The pull request itself stays as it is.
     pub fn put_pull_away(&self) {
         self.step();
         self.pulls.open.set(None);
-        self.current
-            .set(self.files.with_untracked(|files| files.last().copied()));
         self.go_in();
     }
 

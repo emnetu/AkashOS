@@ -13,9 +13,11 @@ pub struct Row {
 }
 
 /// What somebody did about one while they were here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Did {
     pub number: u64,
+    /// Its newest commit at that time.
+    pub head: String,
     pub what: Done,
     pub at_ms: i64,
 }
@@ -26,6 +28,21 @@ pub enum Done {
     Closed,
     SentBack,
     Answered,
+}
+
+impl Did {
+    /// Whether this list still knows less than whoever decided. What was sent back is open to
+    /// a decision again with its next commit, and what was closed when it is open once more.
+    pub fn stands(&self, list: &PullRequests) -> bool {
+        let mut all = list.mine.iter().chain(&list.to_review);
+        let Some(pull) = all.find(|pull| pull.number == self.number) else {
+            return true;
+        };
+        match self.what {
+            Done::SentBack | Done::Answered => pull.head == self.head,
+            Done::Merged | Done::Closed => list.as_of_ms.is_none_or(|ms| ms <= self.at_ms),
+        }
+    }
 }
 
 /// The rows after a newer list. What needs somebody most comes first, unless they are looking
@@ -107,6 +124,25 @@ mod tests {
         let back = after(&gone, &newer, true);
         assert_eq!(numbers(&back), [(31, false)]);
         assert_eq!(back[0].pull.head, "newer");
+    }
+
+    #[test]
+    fn a_decision_stands_until_the_list_knows_more() {
+        let did = |what| Did {
+            number: 31,
+            head: "a1".into(),
+            what,
+            at_ms: 5,
+        };
+        let mut list = list(&[31]);
+        assert!(did(Done::SentBack).stands(&list));
+        assert!(did(Done::Closed).stands(&list));
+        list.as_of_ms = Some(6);
+        assert!(!did(Done::Closed).stands(&list));
+        list.mine[0].head = "b2".into();
+        assert!(!did(Done::SentBack).stands(&list));
+        list.mine.clear();
+        assert!(did(Done::Merged).stands(&list));
     }
 
     #[test]
