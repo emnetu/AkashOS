@@ -5,9 +5,9 @@ use akash_proto::{
     Deed, Made, MadeId, MadeWhat, PictureOf, PictureSize, QuestionId, QuestionState, Run, RunId,
     RunQuestion, RunReply, RunState,
 };
-use leptos::prelude::*;
+use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
-use web_sys::{Element, KeyboardEvent};
+use web_sys::{HtmlElement, KeyboardEvent};
 
 use super::{Crew, Place, World, question};
 use crate::{
@@ -53,7 +53,10 @@ pub(super) fn title(made: &Made) -> String {
 
 /// Use the same small image as the wall, never a page or an agent's original bytes.
 #[component]
-pub(super) fn Thumbnail(made: Made) -> impl IntoView {
+pub(super) fn Thumbnail(
+    made: Made,
+    #[prop(optional)] loaded: Option<RwSignal<bool>>,
+) -> impl IntoView {
     let title = title(&made);
     let picture = matches!(made.what, MadeWhat::Picture { .. }).then(|| {
         live::made(PictureOf {
@@ -66,7 +69,10 @@ pub(super) fn Thumbnail(made: Made) -> impl IntoView {
             {move || {
                 let source = picture.as_ref().and_then(|p| p.with(live::Picture::source));
                 match source {
-                    Some(src) => view! { <img src=src alt=title.clone() draggable="false" /> }.into_any(),
+                    Some(src) => view! {
+                        <img src=src alt=title.clone() draggable="false"
+                            on:load=move |_| if let Some(loaded) = loaded { loaded.set(true); } />
+                    }.into_any(),
                     None => view! { <bdi>{title.clone()}</bdi> }.into_any(),
                 }
             }}
@@ -75,21 +81,112 @@ pub(super) fn Thumbnail(made: Made) -> impl IntoView {
 }
 
 #[component]
+fn Inspection(made: Made, inspected: RwSignal<Option<Made>>) -> impl IntoView {
+    let world = World::expect();
+    let dialog = NodeRef::<html::Dialog>::new();
+    let label = format!("inspect-{}", world.key());
+    let name = title(&made);
+    let picture = live::made(PictureOf {
+        made_id: made.made_id,
+        size: PictureSize::Whole,
+    });
+    Effect::new(move |_| {
+        if let Some(el) = dialog.get()
+            && !el.open()
+            && el.show_modal().is_err()
+        {
+            inspected.set(None);
+            world.trouble("The picture couldn’t open.");
+        }
+    });
+    view! {
+        <dialog class="w-agents-inspection" node_ref=dialog aria-labelledby=label
+            data-keys="own" on:close=move |_| inspected.set(None)
+            on:keydown=move |event: KeyboardEvent| {
+                event.stop_propagation();
+                if super::held_enter(&event) { event.prevent_default(); }
+            }>
+            <header>
+                <h2 id=label.clone()><bdi>{name.clone()}</bdi></h2>
+                <button class="secondary" on:click=move |_| {
+                    if let Some(el) = dialog.get_untracked() { el.close(); }
+                }>"Close"</button>
+            </header>
+            {move || picture.with(|state| match state {
+                live::Picture::Coming => view! { <p role="status">"Opening picture…"</p> }.into_any(),
+                live::Picture::Lost => view! { <p role="alert">"This picture isn’t available."</p> }.into_any(),
+                live::Picture::There(_) => view! {
+                    <img src=state.source() alt=name.clone() draggable="false" />
+                }.into_any(),
+            })}
+        </dialog>
+    }
+}
+
+fn recommendation(run: &Run) -> Option<String> {
+    let q = question::waiting(run)?;
+    let answer = &q.choices.first()?.answer.0;
+    let reason = &q.suggestion.as_ref()?.0;
+    Some(format!(
+        "{} recommends “{}”. “{}”",
+        run.name,
+        typeset(answer),
+        typeset(reason)
+    ))
+}
+
+#[component]
 pub(super) fn Pair(run: RunId, pictures: Vec<Made>) -> impl IntoView {
+    let crew = Crew::of(World::expect());
+    let inspected = RwSignal::new(None::<Made>);
+    let loaded = (0..pictures.len())
+        .map(|_| RwSignal::new(false))
+        .collect::<Vec<_>>();
+    let ready = Memo::new({
+        let loaded = loaded.clone();
+        move |_| loaded.iter().all(|one| one.get())
+    });
     let pairs = pictures
         .into_iter()
+        .zip(loaded)
         .zip(0..)
-        .map(|(made, choice)| {
+        .map(|((made, loaded), choice)| {
             let id = made.made_id.clone();
+            let name = format!("Inspect {}, {}", choice + 1, title(&made));
+            let preview = NodeRef::<html::Button>::new();
+            let inspect = made.clone();
             view! {
                 <div>
-                    <Thumbnail made />
-                    <PictureAnswer run=run.clone() choice made=id />
+                    <button class="link w-agents-inspect" node_ref=preview data-inspect=choice
+                        aria-label=name aria-haspopup="dialog" aria-keyshortcuts=(choice + 1).to_string()
+                        on:click=move |_| {
+                            if inspected.with_untracked(Option::is_none)
+                                && let Some(button) = preview.get_untracked()
+                            {
+                                // The digit shortcut must return to the same picture too.
+                                let _ = button.focus();
+                                inspected.set(Some(inspect.clone()));
+                            }
+                        }>
+                        <Thumbnail made loaded />
+                        <kbd aria-hidden="true">{choice + 1}</kbd>
+                    </button>
+                    <PictureAnswer run=run.clone() choice made=id ready />
                 </div>
             }
         })
         .collect_view();
-    view! { <div class="w-agents-pair-of-pictures">{pairs}</div> }
+    let advice = Memo::new(move |_| {
+        crew.runs
+            .with(|runs| recommendation(runs.iter().find(|r| r.run_id == run)?))
+    });
+    view! {
+        <div class="w-agents-pair-of-pictures">
+            {pairs}
+            {move || advice.get().map(|line| view! { <p class="w-agents-recommend" dir="auto">{line}</p> })}
+        </div>
+        {move || inspected.get().map(|made| view! { <Inspection made inspected /> })}
+    }
 }
 
 /// The pictures keep their places through the receipt. Only an open question takes an answer.
@@ -152,7 +249,7 @@ fn choose(crew: Crew, run: RunId, question: QuestionId, choice: u32, made: &Made
     });
 }
 
-/// Use the identity on the visible button, never the current occupant of that number.
+/// A digit only inspects the visible picture, even after an answer.
 pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
     if !question::plain(event)
         || event.shift_key()
@@ -171,11 +268,11 @@ pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
         _ => return false,
     };
     let choice = u32::from(*digit - b'1');
-    let selector = format!("{scope} .w-agents-picture-answer[data-choice='{choice}']");
+    let selector = format!("{scope} button.w-agents-inspect[data-inspect='{choice}']");
     let Ok(buttons) = document().query_selector_all(&selector) else {
         return false;
     };
-    let visible = |button: &Element| {
+    let visible = |button: &HtmlElement| {
         let rect = button.get_bounding_client_rect();
         let Some(frame) = document().document_element() else {
             return false;
@@ -194,7 +291,7 @@ pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
                 .is_some_and(|top| button.contains(Some(&top)))
     };
     let mut matches = (0..buttons.length())
-        .filter_map(|i| buttons.item(i)?.dyn_into::<Element>().ok())
+        .filter_map(|i| buttons.item(i)?.dyn_into::<HtmlElement>().ok())
         .filter(visible);
     let Some(button) = matches.next() else {
         return false;
@@ -202,27 +299,19 @@ pub fn picture_key(world: World, event: &KeyboardEvent) -> bool {
     if matches.next().is_some() {
         return false;
     }
-    if !event.repeat()
-        && !button.has_attribute("disabled")
-        && let (Some(run), Some(question), Some(made)) = (
-            button.get_attribute("data-run"),
-            button.get_attribute("data-question"),
-            button.get_attribute("data-made"),
-        )
-    {
-        choose(
-            Crew::of(world),
-            RunId(run),
-            QuestionId(question),
-            choice,
-            &MadeId(made),
-        );
+    if !event.repeat() {
+        button.click();
     }
     true
 }
 
 #[component]
-pub fn PictureAnswer(run: RunId, choice: u32, made: MadeId) -> impl IntoView {
+pub fn PictureAnswer(
+    run: RunId,
+    choice: u32,
+    made: MadeId,
+    #[prop(optional)] ready: Option<Memo<bool>>,
+) -> impl IntoView {
     let crew = Crew::of(World::expect());
     let id = StoredValue::new(run);
     let image = StoredValue::new(made);
@@ -238,7 +327,7 @@ pub fn PictureAnswer(run: RunId, choice: u32, made: MadeId) -> impl IntoView {
         let question = shown.get()?;
         let current = crew.find(&id.get_value())?;
         let q = current.question.filter(|q| q.question_id == question)?;
-        button(crew, id, q, choice, image)
+        button(crew, id, q, choice, image, ready)
     }
 }
 
@@ -248,6 +337,7 @@ fn button(
     q: RunQuestion,
     choice: u32,
     image: StoredValue<MadeId>,
+    ready: Option<Memo<bool>>,
 ) -> Option<impl IntoView> {
     let option = q.choices.get(choice as usize)?;
     let revision = q.question_id.clone();
@@ -273,13 +363,16 @@ fn button(
     };
     let open = move || state.get().0;
     let chosen = move || state.get().1;
-    let primary = choice == 0 && q.suggestion.is_some();
     let answer = typeset(&option.answer.0);
-    let effect = crew
-        .find(&id.get_value())
-        .map(|run| format!("{}: “{}”", run.name, typeset(&option.effect.0)));
+    let effect = typeset(&option.effect.0);
+    let description = format!("effect-{}", crew.world.key());
+    let described = description.clone();
     let press = move |event: web_sys::MouseEvent| {
-        if event.is_trusted() && event.detail() < 2 && state.get_untracked().0 {
+        if event.is_trusted()
+            && event.detail() < 2
+            && state.get_untracked().0
+            && ready.is_none_or(|r| r.get_untracked())
+        {
             choose(
                 crew,
                 id.get_value(),
@@ -291,8 +384,7 @@ fn button(
     };
     Some(view! {
         <button class="w-agents-picture-answer"
-            class:primary=move || open() && primary
-            class:secondary=move || open() && !primary
+            class:secondary=open
             class:w-made-picked=move || !open()
             data-run=id.get_value().0
             data-question=q.question_id.0
@@ -300,14 +392,16 @@ fn button(
             data-choice=move || open().then_some(choice)
             data-picked=chosen
             aria-pressed=move || chosen().to_string()
-            title=move || if open() { effect.clone() } else { None }
-            disabled=move || !open() || busy()
+            aria-describedby=move || open().then(|| described.clone())
+            disabled=move || !open() || busy() || ready.is_some_and(|r| !r.get())
             on:keydown=|event| if super::held_enter(&event) { event.prevent_default(); }
             on:click=press>
             {move || chosen().then(|| view! { <Sign icon=Icon::Check /> })}
-            <span dir="auto">{answer}</span>
-            {move || open().then(|| view! { <kbd aria-hidden="true">{choice + 1}</kbd> })}
+            <span>{move || if open() { "Choose " } else { "" }}{choice + 1}" · "<bdi>{answer}</bdi></span>
         </button>
+        {move || open().then(|| view! {
+            <p class="w-agents-effect" id=description.clone()><q dir="auto">{effect.clone()}</q></p>
+        })}
     })
 }
 
@@ -316,31 +410,64 @@ mod tests {
     use super::{super::sample, *};
     use akash_proto::{MadeFile, MadeWhat};
 
-    #[test]
-    fn an_old_picture_cannot_answer_a_revised_or_already_answered_question() {
+    fn pair() -> Run {
         let mut run = sample::kite();
         let q = run.question.as_mut().unwrap();
-        let revision = q.question_id.clone();
-        let id = MadeId("view".into());
-        q.choices.truncate(1);
-        q.choices[0].picture = Some(Made {
-            made_id: id.clone(),
-            file: MadeFile("view".into()),
-            at_ms: 1,
-            path: "view.png".into(),
-            what: MadeWhat::Picture {
-                width: 40,
-                height: 30,
-            },
-            title: None,
-            says: None,
-            project_id: None,
-            project: run.project.clone(),
-            by: vec![],
-            step: 1,
-            version: 1,
-            before: None,
-        });
+        q.choices.truncate(2);
+        for (choice, (id, at)) in q.choices.iter_mut().zip([("windows", 1), ("moon", 2)]) {
+            choice.picture = Some(Made {
+                made_id: MadeId(id.into()),
+                file: MadeFile(id.into()),
+                at_ms: at,
+                path: format!("{id}.png"),
+                what: MadeWhat::Picture {
+                    width: 40,
+                    height: 30,
+                },
+                title: None,
+                says: None,
+                project_id: None,
+                project: run.project.clone(),
+                by: vec![],
+                step: 1,
+                version: 1,
+                before: None,
+            });
+        }
+        run
+    }
+
+    #[test]
+    fn the_recommendation_names_the_first_choice_without_picking_either_picture() {
+        let mut run = pair();
+        let q = run.question.as_ref().unwrap();
+        let advice = recommendation(&run).unwrap();
+        assert!(advice.contains(&run.name));
+        assert!(advice.contains(&q.choices[0].answer.0));
+        assert!(!picked(q, 0) && !picked(q, 1));
+        let before = choices(&run).unwrap();
+        assert_eq!(before[0].made_id.0, "windows");
+        assert_eq!(before[1].made_id.0, "moon");
+        for choice in [0, 1] {
+            let q = run.question.as_mut().unwrap();
+            q.state = QuestionState::Answered {
+                at_ms: 10,
+                answer: RunReply::Choice { choice },
+                read_ms: None,
+                used: None,
+            };
+            assert!(picked(q, choice));
+            assert!(!picked(q, 1 - choice));
+            assert_eq!(choices(&run).unwrap(), before);
+            assert!(recommendation(&run).is_none());
+        }
+    }
+
+    #[test]
+    fn an_old_picture_cannot_answer_a_revised_or_already_answered_question() {
+        let mut run = pair();
+        let revision = run.question.as_ref().unwrap().question_id.clone();
+        let id = MadeId("windows".into());
         assert!(still(&run, &revision, 0, &id));
         assert!(!still(&run, &revision, 0, &MadeId("other".into())));
         assert!(!still(&run, &QuestionId("other".into()), 0, &id));

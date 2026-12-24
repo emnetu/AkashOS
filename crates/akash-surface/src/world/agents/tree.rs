@@ -41,9 +41,7 @@ pub fn open_tree(world: World, place: Place) -> bool {
 }
 
 pub(super) fn open(crew: Crew, place: Option<Place>) {
-    let day = crew
-        .runs
-        .with_untracked(|all| all.iter().any(|r| r.by == RunAgent::Sample));
+    let day = crew.world.sample_day.get_untracked().is_some();
     let title = place.map_or_else(|| "Agents".into(), |p| untrack(|| p.called()));
     let id = place.map_or_else(
         || "agents/team".into(),
