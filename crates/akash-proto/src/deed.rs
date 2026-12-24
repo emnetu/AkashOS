@@ -160,6 +160,12 @@ pub enum Deed {
         to: RunAudience,
         text: String,
     },
+    /// Opens a pull request once more that the person has just closed. The window has the way
+    /// back that came with closing it, and without that nothing happens.
+    ReopenPull {
+        project: ProjectId,
+        number: u64,
+    },
     /// The pictures and pages that agents made. Without `project`: in all of them.
     ShowMade {
         #[serde(default, skip_serializing_if = "Option::is_none")]
