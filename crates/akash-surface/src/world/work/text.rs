@@ -234,17 +234,9 @@ impl Text {
         self.lines.get(line).map_or("", |line| &line.text)
     }
 
-    /// How many lines a compiler would count. The caret can still stand behind the last
-    /// line break, which is not a line of its own.
-    pub fn count(&self) -> usize {
-        match self.lines.last() {
-            Some(last) if last.text.is_empty() => self.lines.len() - 1,
-            _ => self.lines.len(),
-        }
-    }
-
+    /// Not even a line break is in it.
     pub fn is_empty(&self) -> bool {
-        self.count() == 0
+        self.lines.len() < 2 && self.lines.iter().all(|line| line.text.is_empty())
     }
 
     pub fn whole(&self) -> String {
@@ -685,9 +677,8 @@ mod tests {
         ] {
             assert_eq!(Text::new(text).whole(), text, "{text:?}");
         }
-        assert_eq!(Text::new("").count(), 0);
-        assert_eq!(Text::new("one\ntwo").count(), 2);
-        assert_eq!(Text::new("one\ntwo\n").count(), 2);
+        assert!(Text::new("").is_empty());
+        assert!(!Text::new("\n").is_empty());
     }
 
     #[test]
