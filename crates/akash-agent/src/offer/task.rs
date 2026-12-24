@@ -111,7 +111,7 @@ fn is_kept(word: &str) -> bool {
 }
 
 /// The verb, and where its object begins. After "would you mind" it is "fixing".
-fn verb(words: &[String], polite: bool, places: &[String]) -> Option<(String, usize)> {
+pub(super) fn verb(words: &[String], polite: bool, places: &[String]) -> Option<(String, usize)> {
     let first = words.first()?;
     let next = words.get(1).map_or("", String::as_str);
     // "A fix for the checkout"

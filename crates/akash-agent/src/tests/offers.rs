@@ -118,6 +118,93 @@ fn a_missing_project_path_is_not_an_instruction() {
 }
 
 #[test]
+fn an_explicit_file_stays_in_its_project_when_missing_or_still_being_indexed() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    let inventory = |id: &ProjectId| {
+        let files = match id.0.as_str() {
+            "harbor" => vec!["src/shore light.rs", "vendor/src/missing.rs"],
+            "akash-notes" => vec!["src/missing.rs", "src/Missing Room.rs"],
+            "paper boats" => vec!["README.md"],
+            _ => return None,
+        };
+        Some(
+            files
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+                .into(),
+        )
+    };
+    for (at, text, path) in [
+        (
+            "harbor",
+            r#"open "src/Missing Room.rs""#,
+            "src/Missing Room.rs",
+        ),
+        ("harbor", "open src/missing room.rs", "src/missing room.rs"),
+        ("harbor", "open src/missing.rs", "src/missing.rs"),
+        ("harbor", "open missing.rs in Paper Boats", "missing.rs"),
+        (
+            "akash-notes",
+            "open src/missing.rs in Harbor",
+            "src/missing.rs",
+        ),
+        (
+            "akash-notes",
+            "Harbor “src/Missing Room.rs”:14",
+            "src/Missing Room.rs",
+        ),
+    ] {
+        let g = routes(&agent, here(at), text, &inventory);
+        let scope = if text.contains("Paper Boats") {
+            "Paper Boats"
+        } else {
+            "Harbor"
+        };
+        assert_eq!(g.offers.len(), 1, "{text}");
+        assert_eq!(
+            g.offers[0].deed,
+            Deed::NotPossible {
+                what: format!("Couldn't find “{path}” in {scope}."),
+                why: WhyNot::NoMatch,
+            },
+            "{text}"
+        );
+        assert!(g.hits.is_empty() && g.suggestions.is_empty(), "{text}");
+    }
+    let project = ProjectId("harbor".into());
+    let quoted = r#"open "src/shore light.rs""#;
+    let cold = routes(&agent, here("harbor"), quoted, &|_| None);
+    assert_eq!(
+        cold.offers[0].deed,
+        Deed::Find {
+            project: Some(project.clone()),
+            words: "file src/shore light.rs".into(),
+        }
+    );
+    for (text, line) in [
+        (quoted, None),
+        ("open src/shore light.rs", None),
+        ("open “src/shore light.rs”:8", Some(8)),
+    ] {
+        let g = routes(&agent, here("harbor"), text, &inventory);
+        assert_eq!(
+            g.offers[0].deed,
+            Deed::OpenFile {
+                project: project.clone(),
+                path: "src/shore light.rs".into(),
+                line,
+            },
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn project_paths_keep_real_files_and_explicit_instructions_in_scope() {
     let agent = Agent::new(
         planted(TODAY),
@@ -278,6 +365,21 @@ fn project_search_keeps_literal_text_and_project_scope() {
     .unwrap();
     for (query, project, text) in [
         ("Where is BranchPoint defined?", "harbor", "BranchPoint"),
+        (
+            "Where is shore_light defined in Harbor?",
+            "harbor",
+            "shore_light",
+        ),
+        (
+            "Where is shore_light defined in Paper Boats?",
+            "paper boats",
+            "shore_light",
+        ),
+        (
+            "Search files for \"where shore_light is defined\"",
+            "harbor",
+            "where shore_light is defined",
+        ),
         (
             "Where is nextDock declared in Paper Boats?",
             "paper boats",
