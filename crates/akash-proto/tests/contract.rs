@@ -254,6 +254,17 @@ fn items_and_events_survive_the_wire() {
 }
 
 #[test]
+fn only_an_explicit_empty_needs_check_marks_the_evidence() {
+    let old = from_value::<Evidence>(json!({})).unwrap();
+    assert!(!old.no_needs);
+    assert_eq!(to_value(old).unwrap(), json!({}));
+    let wire = json!({"no_needs": true});
+    let empty = from_value::<Evidence>(wire.clone()).unwrap();
+    assert!(empty.no_needs);
+    assert_eq!(to_value(empty).unwrap(), wire);
+}
+
+#[test]
 fn a_notice_without_a_next_step_keeps_its_wire_format() {
     let mut wire = json!({
         "reason": "nothing_found", "title": "Nothing found in your mail",

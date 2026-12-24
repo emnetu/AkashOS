@@ -2,7 +2,7 @@
 // src/board.rs, a long file whose line 27 is "let crossing_number = 27;".
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
-import { browser, clean, first, leave, open, ready, still } from "./window.mjs";
+import { browser, clean, first, leave, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => { chrome = await browser(); });
@@ -79,11 +79,11 @@ async function unchanged(page, before, back = false) {
   }
 }
 
-async function draft(page, value) {
+async function draft(page, value, caret = value.length) {
   const actual = await field(page).evaluate(el => [
     document.activeElement === el, el.value, el.selectionStart, el.selectionEnd,
   ]);
-  assert.deepEqual(actual, [true, value, value.length, value.length]);
+  assert.deepEqual(actual, [true, value, caret, caret]);
 }
 
 // Keep the real local response until released. Hold just the two submission timers so that
@@ -165,6 +165,32 @@ for (const order of ["reply before SOON", "draft before SOON", "draft after SOON
     await page.context().close();
   });
 }
+
+test("An empty needs answer behind a new draft cannot move the camera or add a Back step", async () => {
+  const { page, before } = await working();
+  const camera = (await where(page)).view;
+  const pending = await hold(page, "What needs me?");
+  assert.match(pending.body, /Nothing in your projects needs you right now/);
+  await page.keyboard.type("the next question");
+  await field(page).evaluate(el => el.setSelectionRange(4, 8, "backward"));
+  await pending.soon();
+  await pending.deliver();
+  const current = await where(page);
+  assert.deepEqual([current.focus, current.caret, current.end], ["ask", 4, 8]);
+  assert.equal(await field(page).evaluate(el => el.selectionDirection), "backward");
+  assert.equal(current.view, camera);
+  assert.equal(await answers(page).count(), 0);
+  assert.equal(await said(page).textContent(), "");
+  await unchanged(page, before);
+  await page.keyboard.type("last");
+  await draft(page, "the last question", 8);
+  await page.keyboard.press("Escape");
+  await still(page);
+  await unchanged(page, before, true);
+  assert.equal((await where(page)).view, camera);
+  clean(page);
+  await page.context().close();
+});
 
 test("A miss for the current question still returns directly to the selected file line", async () => {
   const { page, before } = await working();

@@ -30,6 +30,10 @@ pub const MAX_TEXT: usize = 256 * 1024;
 /// The proof of a view's title, which is the sentence that answers the question.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Evidence {
+    /// Only a local needs check that found nothing. The live flag can retire this
+    /// status when a need arrives. Other empty answers never set it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_needs: bool,
     /// The main part first, then at most two that support it. None when the sentence is
     /// enough.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
