@@ -35,7 +35,7 @@ the first request and the first pin can make the picture hesitate for a moment.
 3. **Windows:** double-click `akash.cmd`. **Mac or Linux:** open a terminal in the
    folder and type `./akash`.
 
-The first start builds AkashOS on your computer. That took seven and a half minutes when we
+The first start builds AkashOS on your computer. That took six minutes when we
 tried it on a fast one. Later starts take less than five seconds. AkashOS opens in its own
 window. Just start typing, or press **Ctrl+Space**, and ask *What needs a reply?* On a Mac,
 typing is the sure way: macOS keeps Cmd+Space for its own search.
