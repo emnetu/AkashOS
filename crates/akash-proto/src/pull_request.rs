@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FileDiff, ProjectId};
+use crate::{Deed, FileDiff, MadeId, NamedRun, Need, NeedFrom, Offer, ProjectId, RunId, Said};
 
 /// Somebody else's words from GitHub: a title, a comment, a branch, the name of a check.
 ///
@@ -52,6 +52,33 @@ pub struct PullRequests {
     pub to_review: Vec<PullRequest>,
     /// How many more there are of both. AkashOS doesn't read any number of them.
     pub left_out: u32,
+    /// What agents have for this repository that isn't open there yet, in the order in which it
+    /// goes in. When a place gets free, the first one takes it, but not before the closing that
+    /// freed it can't be taken back any more ([`PullBack::until_ms`]).
+    #[serde(default)]
+    pub next: Vec<PullWaiting>,
+}
+
+/// An agent's work that is going to be a pull request. Nobody on GitHub can see it yet, and it may
+/// open by itself only if the person agreed to that for this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullWaiting {
+    pub run: NamedRun,
+    /// What it will be called there.
+    pub title: Said,
+    /// What changes for whoever uses the project, in one sentence of that agent.
+    #[serde(default)]
+    pub what: Option<Said>,
+    /// As [`PullRequest::pictures`].
+    #[serde(default)]
+    pub pictures: Vec<PullPicture>,
+    /// "All 61 checks passed. It takes the next free place." AkashOS's own words. The time isn't
+    /// in them, because everybody reads that their own way: it is in `since_ms`.
+    pub line: String,
+    /// It is finished, and only a place is missing.
+    pub ready: bool,
+    /// Since when it has been like that.
+    pub since_ms: Option<i64>,
 }
 
 /// Both names are checked: letters, digits, `-`, `_` and `.`.
@@ -166,6 +193,19 @@ pub struct PullRequest {
     pub number: u64,
     pub title: Foreign,
     pub by: GitHubUser,
+    /// The agent on this computer that made it, if one did.
+    #[serde(default)]
+    pub agent: Option<NamedRun>,
+    /// What changes for whoever uses the project, in one sentence of that agent.
+    #[serde(default)]
+    pub what: Option<Said>,
+    /// What that agent says about how it stands now: how it differs from what was merged in
+    /// the meantime, or what doesn't go together.
+    #[serde(default)]
+    pub says: Option<Said>,
+    /// What it looks like, before and after. The one that shows most comes first.
+    #[serde(default)]
+    pub pictures: Vec<PullPicture>,
     /// What its author wrote about it.
     pub about: Foreign,
     pub branch: Foreign,
@@ -177,10 +217,16 @@ pub struct PullRequest {
     pub changed_ms: i64,
     /// Its author says it isn't finished.
     pub draft: bool,
-    /// Its page on GitHub, put together by AkashOS.
+    /// Its page on GitHub, put together by AkashOS. Empty on the
+    /// [sample day](crate::SampleDay), like every other address in here: what is invented has no
+    /// page, and somebody real could have one under that name. Then there is no link.
     pub address: String,
     pub standing: PullStanding,
     pub merging: PullMerging,
+    /// What it doesn't go together with, the newest first. GitHub only says that there is a
+    /// conflict, so this is empty for one that no agent on this computer made.
+    #[serde(default)]
+    pub conflicts: Vec<PullConflict>,
     /// Those that failed first.
     pub checks: Vec<PullCheck>,
     /// The last word of everybody who reviewed it, the newest first.
@@ -200,6 +246,50 @@ pub struct PullRequest {
     pub shortened: bool,
 }
 
+/// The same view before and after. Something new has no `before`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullPicture {
+    pub before: Option<PullShot>,
+    pub after: Option<PullShot>,
+}
+
+/// `POST /api/run/picture` draws it, as every other picture that an agent made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullShot {
+    pub made_id: MadeId,
+    /// In pixels, so that its place is kept before it is there.
+    pub width: u32,
+    pub height: u32,
+    pub at_ms: i64,
+}
+
+/// One change that went in meanwhile and touches the same places. What the agent says about both
+/// is in [`PullRequest::says`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullConflict {
+    /// `None`: nobody knows which one it was.
+    pub with: Option<PullMerged>,
+    pub files: Vec<PullClash>,
+}
+
+/// Another pull request that is in already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullMerged {
+    pub number: u64,
+    pub title: Foreign,
+    pub by: GitHubUser,
+    pub at_ms: i64,
+    pub address: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullClash {
+    pub path: Foreign,
+    /// How many places of it both changed. `None`: the whole file, because one of them deleted
+    /// it, or because it isn't text.
+    pub places: Option<u32>,
+}
+
 /// Whose turn it is. Worked out from the facts beside it, without a model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullStanding {
@@ -216,6 +306,8 @@ pub struct PullStanding {
 pub enum PullTurn {
     /// There is something only the person can do now.
     Yours,
+    /// The agent that made it is at it again: it repairs a check, or the person sent it back.
+    Agent,
     /// It waits for somebody else: a review, an approval, the merge itself.
     Others,
     /// Checks are running. Nobody has to do anything yet.
@@ -247,6 +339,9 @@ pub struct PullCheck {
     pub required: Option<bool>,
     /// When it began, or when it ended, if it has.
     pub at_ms: Option<i64>,
+    /// What it says about its result, in one line: "houses/house-09.png has 3.4 MB".
+    #[serde(default)]
+    pub says: Option<Foreign>,
     /// Its own page. Only an `https` address, and it opens like every other link.
     pub address: Option<String>,
 }
@@ -362,8 +457,11 @@ pub struct PullFiles {
     pub left_out: u32,
 }
 
-// The three actions. Agreed on, but not built: no route takes any of this yet.
+// What can be done about one. Nothing of it reaches GitHub yet: only the sample day has these two
+// routes, and it answers them out of its own memory.
 
+/// Words that only its agent should read aren't in here. They go out with
+/// [`RunSay::pull`](crate::RunSay::pull) and never appear on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PullAction {
@@ -376,12 +474,16 @@ pub enum PullAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         says: Option<String>,
     },
-    /// Back to its author, with what is missing in the person's own words. On somebody else's
-    /// it is a review that asks for changes. On their own it is a comment, because GitHub lets
-    /// nobody review their own.
-    SendBack {
+    /// A comment below it, in the person's own words and under their name. Everybody there can
+    /// read it.
+    Answer {
         says: String,
     },
+    /// Opens it again after it was closed. It takes a place like before.
+    Reopen,
+    /// Opens a second pull request that undoes this one after it was merged. Everybody there can
+    /// read that one too.
+    Revert,
 }
 
 /// `POST /api/live/pulls/plan`: what would happen. Nothing does yet.
@@ -418,7 +520,8 @@ pub struct PullEffect {
     pub about: Option<Foreign>,
 }
 
-/// `POST /api/live/pulls/do`: the person's yes to one plan. It works once.
+/// `POST /api/live/pulls/do`: the person's yes to one plan, or to one [`PullBack`]. It works once.
+/// The answer is [`PullDone`].
 ///
 /// Only the window sends it, after a press on that one plan. No agent and no view plan can, and
 /// there is no yes for several at once. `409` when something changed since the plan was shown: a
@@ -427,7 +530,7 @@ pub struct PullEffect {
 #[serde(deny_unknown_fields)]
 pub struct DoPull {
     pub project_id: ProjectId,
-    /// [`PullPlan::seen`]
+    /// [`PullPlan::seen`] or [`PullBack::seen`]
     pub seen: String,
 }
 
@@ -437,4 +540,391 @@ pub struct PullDone {
     pub number: u64,
     pub did: PullAction,
     pub at_ms: i64,
+    /// `None`: nobody can take it back, like an answer that others may have read.
+    #[serde(default)]
+    pub back: Option<PullBack>,
+}
+
+/// The way back, where the person just did something. One press is enough, because `says` is all
+/// there is to read before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullBack {
+    /// What a yes to it names.
+    pub seen: String,
+    /// [`PullAction::Reopen`] after closing, [`PullAction::Revert`] after merging. Only the first
+    /// one is an undo: the second makes something new that everybody can see.
+    pub does: PullAction,
+    /// "It can be opened again until Woad takes its place." AkashOS's own words.
+    pub says: String,
+    /// It works until then, and before that nobody takes the place it freed. `None`: nobody
+    /// waits for the place, so it stays possible.
+    pub until_ms: Option<i64>,
+}
+
+/// What is asked, as the [id](Need::id) of a need names it.
+const SOLVED: &str = "solved";
+const READY: &str = "merge";
+
+impl PullRequests {
+    /// What waits for the person, each as one [`Need`] of the project. Made from what was read
+    /// last, so it never asks GitHub. The sentences leave out the titles, because somebody else
+    /// wrote those.
+    pub fn needs(&self) -> Vec<Need> {
+        let mine = yours(&self.mine).map(|pull| {
+            let (what, says) = pull.waits_for_you(!self.merges.is_empty());
+            self.need(pull, what, &says)
+        });
+        let to_review =
+            yours(&self.to_review).map(|pull| self.need(pull, "review", "waits for your review."));
+        mine.chain(to_review).collect()
+    }
+
+    /// Puts [these](Self::needs) among the other needs of the project.
+    ///
+    /// One piece of work is one need: while a pull request waits for the person, the agent that
+    /// made it doesn't also ask them to look at its result. A question of its own stays.
+    ///
+    /// Whoever has done its part and waits for a place isn't a need either: nothing can be done
+    /// about it there. The pull request that would free the place names it in `holds_up`.
+    pub fn add_needs(&self, needs: &mut Vec<Need>) {
+        let agents: Vec<&RunId> = yours(&self.mine)
+            .filter_map(|pull| Some(&pull.agent.as_ref()?.run_id))
+            .collect();
+        let next = self.next.iter().filter(|next| next.ready);
+        let next: Vec<&RunId> = next.map(|next| &next.run.run_id).collect();
+        needs.retain(|need| match &need.from {
+            NeedFrom::Run { run } => {
+                let result = need.is_finished_work() && agents.contains(&run);
+                let place = need.offers.is_empty() && next.contains(&run);
+                !(result || place)
+            }
+            _ => true,
+        });
+        needs.extend(self.needs());
+        needs.sort_by_key(Need::urgency);
+    }
+
+    fn need(&self, pull: &PullRequest, what: &str, says: &str) -> Need {
+        let number = pull.number;
+        let place = match &self.repository {
+            Some(at) => format!("{}/{}", at.owner, at.name),
+            None => self.project_id.0.clone(),
+        };
+        let full = self
+            .places
+            .most
+            .is_some_and(|most| self.places.taken >= most);
+        let next = self.next.iter().find(|next| next.ready);
+        let holds_up = next.filter(|_| full && what == SOLVED);
+        Need {
+            id: format!("pull:{place}:{number}:{what}"),
+            asks: format!("{number} {says}"),
+            since_ms: pull.standing.since_ms.unwrap_or(pull.changed_ms),
+            by_ms: None,
+            holds_up: holds_up
+                .map(|next| next.run.name.clone())
+                .into_iter()
+                .collect(),
+            from: NeedFrom::PullRequest {
+                project: self.project_id.clone(),
+                number,
+                title: pull.title.clone(),
+                ready: what == READY,
+            },
+            offers: vec![Offer {
+                label: "Look at it".into(),
+                effect: "Shows what it changes, and what you can do about it.".into(),
+                way_back: true,
+                deed: Deed::ShowPulls {
+                    project: Some(self.project_id.clone()),
+                    number: Some(number),
+                },
+            }],
+        }
+    }
+}
+
+fn yours(pulls: &[PullRequest]) -> impl Iterator<Item = &PullRequest> {
+    let waits = |pull: &&PullRequest| pull.standing.turn == PullTurn::Yours;
+    pulls.iter().filter(waits)
+}
+
+impl PullRequest {
+    /// Why it is the person's turn: a word for the id, and what follows after the number.
+    fn waits_for_you(&self, may_merge: bool) -> (&'static str, String) {
+        let failed = |check: &&PullCheck| check.state == PullCheckState::Failed;
+        let failed = self.checks.iter().filter(failed).count();
+        let asks_for_changes = |review: &PullReview| {
+            review.verdict == PullVerdict::ChangesRequested && !review.earlier
+        };
+
+        if self.same_work.iter().any(|other| other.merged) {
+            let says = "can be closed. Another fix for the same issue went in.";
+            return (SOLVED, says.into());
+        }
+        if self.merging == PullMerging::Conflicts {
+            let other = self.conflicts.iter().find_map(|it| it.with.as_ref());
+            let with = other.map(|other| format!(" with {}", other.number));
+            let says = format!("has a conflict{}.", with.unwrap_or_default());
+            return ("conflict", says);
+        }
+        if failed > 0 {
+            let says = match failed {
+                1 => "failed one check.".into(),
+                many => format!("failed {many} checks."),
+            };
+            return ("checks", says);
+        }
+        if !self.unanswered.is_empty() {
+            let says = match self.unanswered.len() {
+                1 => "has a comment without an answer.".into(),
+                many => format!("has {many} comments without an answer."),
+            };
+            return ("answer", says);
+        }
+        if self.reviews.iter().any(asks_for_changes) {
+            return ("changes", "has a review that asks for changes.".into());
+        }
+        if may_merge && !self.draft && self.merging == PullMerging::Clean {
+            let fine = |check: &PullCheck| {
+                matches!(
+                    check.state,
+                    PullCheckState::Passed | PullCheckState::Skipped
+                )
+            };
+            let says = match self.checks.is_empty() || !self.checks.iter().all(fine) {
+                true => "is ready.",
+                false => "is ready. Every check passed.",
+            };
+            return (READY, says.into());
+        }
+        ("you", "needs you.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn pull(number: u64, turn: PullTurn, merging: PullMerging) -> PullRequest {
+        let passed = json!({
+            "name": "test",
+            "group": null,
+            "state": "passed",
+            "required": null,
+            "at_ms": null,
+            "address": null,
+        });
+        let pull = json!({
+            "number": number,
+            "title": "Paint the pier",
+            "by": { "name": "mara", "program": false },
+            "about": "",
+            "branch": "pier",
+            "into": "main",
+            "head": "a1",
+            "opened_ms": 10,
+            "changed_ms": 20,
+            "draft": false,
+            "address": "",
+            "standing": { "line": "", "turn": turn, "since_ms": 30 },
+            "merging": merging,
+            "checks": [passed],
+            "reviews": [],
+            "waits_for": [],
+            "unanswered": [],
+            "size": { "commits": 1, "files": 1, "added": 1, "removed": 1 },
+            "issues": [],
+            "same_work": [],
+            "shortened": false,
+        });
+        serde_json::from_value(pull).unwrap()
+    }
+
+    fn list(mine: Vec<PullRequest>) -> PullRequests {
+        PullRequests {
+            project_id: ProjectId("harbour".into()),
+            version: 1,
+            line: String::new(),
+            repository: None,
+            account: None,
+            as_of_ms: None,
+            looking: false,
+            trouble: None,
+            places: PullPlaces::default(),
+            merges: vec![MergeWay::Squash],
+            mine,
+            to_review: vec![],
+            left_out: 0,
+            next: vec![],
+        }
+    }
+
+    fn agent(name: &str) -> NamedRun {
+        NamedRun {
+            run_id: RunId(name.to_lowercase()),
+            name: name.into(),
+            task: "Paint it".into(),
+        }
+    }
+
+    #[test]
+    fn each_one_that_waits_for_the_person_is_a_need_in_our_own_words() {
+        use PullMerging::{Clean, Conflicts};
+        let yours = |number, merging| pull(number, PullTurn::Yours, merging);
+        let mut failed = yours(12, Clean);
+        failed.checks[0].state = PullCheckState::Failed;
+        let mut crossed = yours(13, Conflicts);
+        crossed.conflicts = vec![PullConflict {
+            with: Some(PullMerged {
+                number: 9,
+                title: Foreign("Paint the wall".into()),
+                by: crossed.by.clone(),
+                at_ms: 5,
+                address: String::new(),
+            }),
+            files: vec![],
+        }];
+        let mut solved = yours(14, Clean);
+        solved.same_work = vec![PullForSame {
+            issue: 3,
+            number: 10,
+            title: Foreign("Paint the pier too".into()),
+            by: solved.by.clone(),
+            merged: true,
+            at_ms: 5,
+            address: String::new(),
+        }];
+        let checked = pull(15, PullTurn::Checks, Clean);
+
+        let mut pulls = list(vec![yours(11, Clean), failed, crossed, solved, checked]);
+        pulls.to_review = vec![yours(16, Clean)];
+        pulls.places = PullPlaces {
+            taken: 5,
+            most: Some(5),
+        };
+        let waiting = |name: &str, ready| PullWaiting {
+            run: agent(name),
+            title: Said("Paint the boat".into()),
+            what: None,
+            pictures: vec![],
+            line: String::new(),
+            ready,
+            since_ms: None,
+        };
+        pulls.next = vec![waiting("Teal", false), waiting("Finch", true)];
+
+        let needs = pulls.needs();
+        let said = needs.iter().map(|need| (&*need.id, &*need.asks));
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [
+                ("pull:harbour:11:merge", "11 is ready. Every check passed."),
+                ("pull:harbour:12:checks", "12 failed one check."),
+                ("pull:harbour:13:conflict", "13 has a conflict with 9."),
+                (
+                    "pull:harbour:14:solved",
+                    "14 can be closed. Another fix for the same issue went in."
+                ),
+                ("pull:harbour:16:review", "16 waits for your review."),
+            ]
+        );
+        let finished = needs.iter().filter(|need| need.is_finished_work());
+        assert_eq!(finished.collect::<Vec<_>>(), [&needs[0]]);
+        // The one that can be closed frees the place that Finch's finished work waits for.
+        let holds_up = needs.iter().map(|need| need.holds_up.len());
+        assert_eq!(holds_up.collect::<Vec<_>>(), [0, 0, 0, 1, 0]);
+        assert_eq!(needs[3].holds_up, ["Finch"]);
+
+        // Where somebody else decides about it, a yes of the person isn't what is missing.
+        pulls.merges.clear();
+        assert!(!pulls.needs()[0].is_finished_work());
+    }
+
+    #[test]
+    fn a_result_and_the_pull_request_it_became_are_one_need() {
+        let question = |name: &str| Need {
+            id: format!("{name} asks"),
+            asks: "Which blue?".into(),
+            since_ms: 1,
+            by_ms: None,
+            holds_up: vec![],
+            from: NeedFrom::Run {
+                run: agent(name).run_id,
+            },
+            offers: vec![],
+        };
+        let result = |name: &str| Need {
+            id: format!("{name} is finished"),
+            offers: vec![Offer {
+                label: "Look at it".into(),
+                effect: "Shows every change.".into(),
+                way_back: true,
+                deed: Deed::ReviewRun {
+                    run: agent(name).run_id,
+                },
+            }],
+            ..question(name)
+        };
+        let of_the_agents = [result("Finch"), result("Kite"), question("Kite")];
+        let with = |turn| {
+            let mut by_kite = pull(11, turn, PullMerging::Clean);
+            by_kite.agent = Some(agent("Kite"));
+            let mut needs = of_the_agents.to_vec();
+            list(vec![by_kite]).add_needs(&mut needs);
+            needs.into_iter().map(|need| need.id).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            with(PullTurn::Yours),
+            ["pull:harbour:11:merge", "Finch is finished", "Kite asks"]
+        );
+        assert_eq!(
+            with(PullTurn::Checks),
+            ["Finch is finished", "Kite is finished", "Kite asks"]
+        );
+    }
+
+    #[test]
+    fn whoever_only_waits_for_a_place_is_no_need_of_its_own() {
+        let need = |offers| Need {
+            id: "Finch".into(),
+            asks: "Finch is stuck.".into(),
+            since_ms: 1,
+            by_ms: None,
+            holds_up: vec!["Finch".into()],
+            from: NeedFrom::Run {
+                run: agent("Finch").run_id,
+            },
+            offers,
+        };
+        let left = |ready, offers| {
+            let mut pulls = list(vec![]);
+            pulls.next = vec![PullWaiting {
+                run: agent("Finch"),
+                title: Said("Paint the boat".into()),
+                what: None,
+                pictures: vec![],
+                line: String::new(),
+                ready,
+                since_ms: None,
+            }];
+            let mut needs = vec![need(offers)];
+            pulls.add_needs(&mut needs);
+            needs.len()
+        };
+        let stop = Offer {
+            label: "Stop it".into(),
+            effect: "It ends at once.".into(),
+            way_back: true,
+            deed: Deed::StopRun {
+                run: agent("Finch").run_id,
+            },
+        };
+        assert_eq!(left(true, vec![]), 0);
+        // It isn't done yet, or there is something to do about it.
+        assert_eq!(left(false, vec![]), 1);
+        assert_eq!(left(true, vec![stop]), 1);
+    }
 }

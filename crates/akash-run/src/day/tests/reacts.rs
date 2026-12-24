@@ -63,7 +63,8 @@ impl Open {
 
     fn says(&self, to: RunAudience, text: &str) -> RunSaid {
         let text = text.into();
-        self.day.say(RunSay { to, text }).unwrap()
+        let pull = None;
+        self.day.say(RunSay { to, text, pull }).unwrap()
     }
 
     fn says_to(&self, who: &str, text: &str) -> String {
