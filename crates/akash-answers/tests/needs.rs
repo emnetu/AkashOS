@@ -117,9 +117,32 @@ fn event(id: &str, start_ms: i64) -> Item {
     item(id, "Call the pier", ItemBody::Event(body))
 }
 
+/// What a place says about an agent that waits for somebody.
+fn asked(known: &[Worked]) -> Vec<Need> {
+    let waits = known.iter().filter(|worked| {
+        matches!(worked.run.state, RunState::NeedsYou) || worked.run.state == RunState::Ready
+    });
+    let need = |worked: &Worked| Need {
+        id: format!("run:{}", worked.run.run_id.0),
+        asks: "It needs you.".into(),
+        since_ms: worked.run.since_ms,
+        by_ms: None,
+        holds_up: vec![worked.run.name.clone()],
+        from: NeedFrom::Run {
+            run: worked.run.run_id.clone(),
+        },
+        offers: vec![],
+    };
+    waits.map(need).collect()
+}
+
 /// The sentence, and each row as "who: how it stands".
 fn told(known: &[Worked], items: &[Item]) -> (String, Vec<String>) {
-    let view = needs(known, items, false, CLOCK).view("a-1".into(), "What needs me?".into(), CLOCK);
+    let view = needs(&asked(known), known, items, false, CLOCK).view(
+        "a-1".into(),
+        "What needs me?".into(),
+        CLOCK,
+    );
     assert_eq!(akash_cards::check_view(&view), Ok(()));
     let evidence = view.evidence.unwrap();
     let rows = evidence.records.iter().map(|record| {
@@ -200,22 +223,59 @@ fn the_sentence_names_the_first_and_counts_the_rest() {
 }
 
 #[test]
-fn an_agent_that_a_restart_stopped_needs_somebody_and_one_they_stopped_does_not() {
-    let stopped = run("Bo", RunState::Stopped, 0, TODAY);
-    let mut cut_off = stopped.clone();
-    cut_off.run.cut_off = true;
-    assert_eq!(told(&[stopped], &[]).0, "Nothing needs you right now.");
+fn only_what_cannot_wait_stands_out() {
+    let items = [
+        task("late", "Get a photo", TODAY - DAY),
+        task("today", "Send the pictures", TODAY + 17 * HOUR),
+        mail("mail", "Ines", Importance::High),
+    ];
+    let answer = needs(&[], &[], &items, false, CLOCK);
+    let marks = answer.evidence.records.iter().map(|record| {
+        let Some(Value::State(mark)) = record.known(FieldName::State) else {
+            panic!("{record:?}");
+        };
+        *mark
+    });
     assert_eq!(
-        told(&[cut_off], &[]).0,
-        "Bo stopped when AkashOS restarted."
+        marks.collect::<Vec<_>>(),
+        [Mark::You, Mark::Next, Mark::Next]
     );
+}
+
+#[test]
+fn one_question_of_several_agents_is_one_need() {
+    let known = [
+        run("Bo", RunState::NeedsYou, 0, TODAY),
+        run("Ada", RunState::NeedsYou, 0, TODAY),
+        run("Cleo", RunState::NeedsYou, 0, TODAY),
+    ];
+    let mut need = asked(&known[..1]);
+    for (names, title) in [
+        (&["Bo", "Ada"][..], "Bo and Ada wait for your answer."),
+        (
+            &["Bo", "Ada", "Cleo"],
+            "Bo and two others wait for your answer.",
+        ),
+    ] {
+        need[0].holds_up = names.iter().map(|&name| name.into()).collect();
+        assert_eq!(needs(&need, &known, &[], false, CLOCK).says, title);
+    }
+}
+
+/// Such as an agent of the sample day, which nobody runs.
+#[test]
+fn a_need_that_no_known_agent_has_is_still_there() {
+    let need = asked(&[run("Bo", RunState::NeedsYou, 0, TODAY)]);
+    let view = needs(&need, &[], &[], false, CLOCK).view("a-1".into(), "?".into(), CLOCK);
+    assert_eq!(akash_cards::check_view(&view), Ok(()));
+    assert_eq!(view.title, "An agent needs you.");
 }
 
 #[test]
 fn invented_data_is_called_that() {
     let mut mail = mail("mail-1", "Ines", Importance::Normal);
     mail.sample = true;
-    let answer = needs(&[], &[mail], false, CLOCK);
+    let answer = needs(&[], &[], &[mail], false, CLOCK);
     assert_eq!(answer.evidence.from[0].says, "sample mail, tasks and plans");
 }
 
@@ -226,7 +286,8 @@ fn who_waits_is_somebody_and_never_a_task() {
         task("task-1", "Send the pictures", TODAY + 17 * HOUR),
         mail("mail-1", "Ines", Importance::Normal),
     ];
-    let who = |known: &[Worked], items: &[Item]| needs(known, items, true, CLOCK).says;
+    let who =
+        |known: &[Worked], items: &[Item]| needs(&asked(known), known, items, true, CLOCK).says;
     assert_eq!(
         who(&[bo], &items),
         "Bo waits for your answer, and one more needs you."

@@ -144,6 +144,20 @@ test("What the computer is doing has a page, and is never looked for in files or
   }
 });
 
+test("What needs me is one list of everything that can need somebody, and each row leads there", async () => {
+  assert.equal((await say("what needs me?")).taken, "Show what needs you");
+  await enter();
+  const answer = page.locator(".w-answer-body").last();
+  await answer.locator("h1").filter({ hasText: /need you|needs you|waits for|is due|late/ }).waitFor({ timeout: 5000 });
+  const mail = answer.getByRole("row").filter({ hasText: "Waits for your reply" });
+  assert.ok(await mail.count() > 0, await answer.innerText());
+  assert.match(await answer.innerText(), /sample mail, tasks and plans/);
+  await mail.first().getByRole("button").first().click();
+  await window.still(page);
+  assert.ok((await things()).some(name => /headcount/i.test(name)), (await things()).join(" | "));
+  await page.keyboard.press("Escape");
+});
+
 test("What somebody has stands after the question, with who it is from and when", async () => {
   assert.equal((await say("Kenji")).taken, "Ask");
   const rows = await page.locator(".w-entry").allInnerTexts();

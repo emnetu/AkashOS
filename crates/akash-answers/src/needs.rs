@@ -2,8 +2,8 @@
 //! and what can wait the least comes first.
 
 use akash_proto::{
-    Deed, FieldName, Importance, Item, ItemBody, ItemKind, MAX_ROWS, Mark, Mention, Part, Record,
-    RecordKind, RunState, Shows, Value,
+    self as proto, Deed, FieldName, Importance, Item, ItemBody, ItemKind, MAX_ROWS, Mark, Mention,
+    NeedFrom, Part, Record, RecordKind, Shows, Value,
 };
 
 use crate::{
@@ -22,7 +22,7 @@ enum Waits {
     Soon,
     /// An agent can't go on.
     Asks,
-    /// An agent has ended, one way or another.
+    /// An agent has finished.
     Ended,
     Late,
     Today,
@@ -39,13 +39,21 @@ struct Need {
     record: Record,
 }
 
-/// `known` are all agents, `items` what the person has that could need them today: mail that
-/// waits for a reply, tasks and appointments. With `who` it is only about somebody who waits.
-pub fn needs(known: &[Worked], items: &[Item], who: bool, clock: Clock) -> Answer {
+/// `asked` is what the places say they need, `known` are all agents, and `items` what the person
+/// has that could need them today: mail that waits for a reply, tasks and appointments. With
+/// `who` it is only about somebody who waits.
+pub fn needs(
+    asked: &[proto::Need],
+    known: &[Worked],
+    items: &[Item],
+    who: bool,
+    clock: Clock,
+) -> Answer {
     let own = items.iter().enumerate();
     let own = own.filter(|(_, item)| !who || item.kind() == ItemKind::Email);
     let own = own.filter_map(|(at, item)| own_need(at, item, clock));
-    let mut all: Vec<Need> = known.iter().filter_map(agent).chain(own).collect();
+    let agents = asked.iter().map(|need| agent(need, known, clock));
+    let mut all: Vec<Need> = agents.chain(own).collect();
     all.sort_by_key(|need| (need.waits, need.order));
 
     let from = from(known, items, who);
@@ -103,25 +111,44 @@ fn from(known: &[Worked], items: &[Item], who: bool) -> String {
     }
 }
 
-fn agent(worked: &Worked) -> Option<Need> {
-    let run = &worked.run;
-    let mut record = worked.record();
-    let who = record.name.clone();
-    let (waits, does) = match worked.stands() {
-        Stands::Asks => (Waits::Asks, "waits for your answer"),
-        Stands::Changed => (Waits::Ended, "is ready for your review"),
-        Stands::Answered if !run.seen => (Waits::Ended, "has answered you"),
-        Stands::Failed if !run.seen => (Waits::Ended, "failed"),
-        Stands::Stopped if run.cut_off && !run.seen => {
-            let did = Value::Words("Stopped when AkashOS restarted".into());
-            record = record.with(FieldName::Did, did);
-            (Waits::Ended, "stopped when AkashOS restarted")
-        }
-        _ => return None,
+/// One question can hold up several agents, and then it is still one.
+fn agent(need: &proto::Need, known: &[Worked], clock: Clock) -> Need {
+    let worked = match &need.from {
+        NeedFrom::Run { run } => known.iter().find(|worked| worked.run.run_id == *run),
+        _ => None,
     };
-    if run.state == RunState::NeedsYou
-        && let Some(question) = &run.question
+    let mut record = match worked {
+        Some(worked) => worked.record(),
+        // Its own sentence says it all.
+        None => {
+            let who = match need.from {
+                NeedFrom::Run { .. } => "An agent",
+                NeedFrom::Terminal { .. } => "A terminal",
+                NeedFrom::AkashOs => "AkashOS",
+            };
+            let record = Record::new(format!("need-{}", need.since_ms), RecordKind::Run, who)
+                .with(FieldName::State, Value::State(Mark::You))
+                .with(FieldName::Did, Value::Words(cut(&need.asks)));
+            match &need.from {
+                NeedFrom::Run { run } => record.opens(Deed::ReviewRun { run: run.clone() }),
+                NeedFrom::Terminal { session } => record.opens(Deed::ShowTerminal {
+                    session: session.clone(),
+                }),
+                NeedFrom::AkashOs => record,
+            }
+        }
+    };
+    if let [_, others @ ..] = &need.holds_up[..]
+        && !others.is_empty()
     {
+        record.name = match others {
+            [other] => format!("{} and {}", record.name, name(other, "another")),
+            _ => format!("{} and {} others", record.name, number(others.len())),
+        };
+    }
+    let question = worked.and_then(|worked| worked.run.question.as_ref());
+    let asks = worked.is_none_or(|worked| worked.stands() == Stands::Asks);
+    if let Some(question) = question.filter(|_| asks) {
         // What it wants to know says more than what it was told to do.
         let asks = format!("{}…{}", question.before.0, question.after.0);
         let asks = Value::Said {
@@ -130,13 +157,27 @@ fn agent(worked: &Worked) -> Option<Need> {
         };
         record = record.with(FieldName::Task, asks);
     }
-    Some(Need {
+    let does = match worked.map(Worked::stands) {
+        Some(Stands::Asks) if need.holds_up.len() > 1 => "wait for your answer",
+        Some(Stands::Asks) => "waits for your answer",
+        Some(Stands::Changed) => "is ready for your review",
+        Some(Stands::Answered) => "has answered you",
+        _ => "needs you",
+    };
+    let waits = match need.by_ms {
+        Some(by) if by - clock.now_ms <= HOUR => Waits::Soon,
+        _ if asks => Waits::Asks,
+        _ => Waits::Ended,
+    };
+    let practice = worked.is_some_and(Worked::is_practice);
+    let who = record.name.clone();
+    Need {
         waits,
-        order: (worked.is_practice(), run.since_ms),
+        order: (practice, need.by_ms.unwrap_or(need.since_ms)),
         says: format!("{who} {does}"),
         leads: who,
         record,
-    })
+    }
 }
 
 /// `at` is where it stands among the others, and they come with the most important first.
@@ -197,9 +238,14 @@ fn own_need(at: usize, item: &Item, clock: Clock) -> Option<Need> {
         text: cut(&item.title),
         by: None,
     };
+    // If everything stood out, nothing would.
+    let mark = match waits {
+        Waits::Soon | Waits::Late => Mark::You,
+        _ => Mark::Next,
+    };
     let record = Record::new(format!("item-{}", item.id.0), RecordKind::Item, who)
         .with(FieldName::Task, title)
-        .with(FieldName::State, Value::State(Mark::You))
+        .with(FieldName::State, Value::State(mark))
         .with(FieldName::Did, Value::Words(does))
         .opens(Deed::ShowItem {
             id: item.id.clone(),
