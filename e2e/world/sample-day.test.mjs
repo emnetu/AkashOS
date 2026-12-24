@@ -435,4 +435,52 @@ if (process.env.AKASH_SAMPLE_DAY === "15:20") {
       await done(page);
     });
   }
+
+  test("Undo takes the later text change, then Larch’s answer, then the earlier text change", async () => {
+    const page = await open(chrome, { hash: "#next", width: 1280, height: 720, before: first });
+    await ready(page);
+    const flag = page.getByTestId("flag");
+    const count = n => page.locator(`[data-testid="flag"][data-count="${n}"]`).waitFor();
+    const undo = page.getByTestId("said").getByRole("button", { name: /Undo/ });
+    const font = size => page.waitForFunction(n =>
+      document.querySelector(".w").style.getPropertyValue("--w-size") === String(n), size);
+    const size = async n => {
+      const saved = page.waitForResponse("**/api/setting");
+      await page.getByTestId("ask").fill(`text size ${n}`);
+      await page.keyboard.press("Enter");
+      const change = await (await saved).json();
+      await font(n);
+      await undo.waitFor();
+      await page.keyboard.press("Escape");
+      await still(page);
+      return change.seq;
+    };
+    const taken = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith("/undo") && request.method() === "POST") taken.push(path);
+    });
+    await count(5);
+    await font(15);
+    const firstChange = await size(22);
+    await page.keyboard.press("F8");
+    await page.getByTestId("agent-record").locator('[data-run="larch"][data-choice="1"]').click();
+    await count(4);
+    await undo.waitFor();
+    const secondChange = await size(21);
+    assert.notEqual(firstChange, secondChange);
+    await page.keyboard.press("Control+z");
+    await font(22);
+    await undo.waitFor();
+    assert.equal(await flag.getAttribute("data-count"), "4");
+    assert.deepEqual(taken, [`/api/history/${secondChange}/undo`]);
+    await page.keyboard.press("Control+z");
+    await count(5);
+    await font(22);
+    assert.deepEqual(taken, [`/api/history/${secondChange}/undo`, "/api/run/answer/undo"]);
+    await page.keyboard.press("Control+z");
+    await font(15);
+    assert.equal(taken[2], `/api/history/${firstChange}/undo`);
+    await done(page);
+  });
 }
