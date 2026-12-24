@@ -140,6 +140,53 @@ test("A streamed agent belongs to its project by ID and does not decide the day"
   await done(page);
 });
 
+for (const key of ["Ctrl Z", "Alt Z", "Ctrl Z in History"]) {
+  test(`${key} checks the agent order once after a sample message receipt closes`, async () => {
+    const run = agent(place, "Seed", "working", "Checking the order.");
+    run.by = { agent: "sample" };
+    const { page } = await windowFor({ runs: [run] });
+    const text = "Keep the old order.";
+    const message = { message_id: "order", from: null, at_ms: Date.now(), text, state: { is: "queued" } };
+    const to = { are: "runs", runs: [run.run_id] };
+    const withdrawn = [];
+    let checks = 0;
+    await page.route("**/api/history/next", route => {
+      checks++;
+      return route.fulfill({ contentType: "application/json", body: "null" });
+    });
+    await page.route("**/api/glance", route => route.fulfill({ json: {
+      seq: route.request().postDataJSON().seq, hits: [], suggestions: [], took_us: 0,
+      offers: [offer("Tell Seed", { do: "say_to_runs", to, text })],
+    } }));
+    await page.route("**/api/run/say", route => route.fulfill({ json: {
+      message_id: message.message_id, runs: [{ ...run, messages: [message] }], missed: [],
+    } }));
+    await page.route("**/api/run/unsay", route => {
+      withdrawn.push(route.request().postDataJSON().message_id);
+      return route.fulfill({ json: { message_id: message.message_id, runs: [run], missed: [] } });
+    });
+    await page.keyboard.press("Control+k");
+    await page.getByTestId("ask").fill("Tell Seed to keep the old order");
+    await entries(page).filter({ hasText: "Tell Seed" }).waitFor();
+    await page.keyboard.press("Enter");
+    await page.getByTestId("agent-message").locator("button.primary").click();
+    const receipt = page.getByTestId("agent-receipt");
+    await receipt.getByRole("button", { name: "Close" }).click();
+    await receipt.waitFor({ state: "hidden" });
+    if (key === "Ctrl Z in History") {
+      await page.keyboard.press("Control+h");
+      await page.locator("#changes-lines:focus").waitFor();
+    }
+    await still(page);
+    checks = 0;
+    await page.keyboard.press(key === "Alt Z" ? "Alt+z" : "Control+z");
+    await receipt.waitFor();
+    assert.deepEqual(withdrawn, [message.message_id]);
+    assert.equal(checks, 1);
+    await done(page);
+  });
+}
+
 test("Refresh filters the open field and late replies without losing the selection", async () => {
   const { page, refresh } = await windowFor({ sample: false });
   await firstFrame(page, false);
