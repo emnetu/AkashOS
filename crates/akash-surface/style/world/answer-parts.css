@@ -384,6 +384,13 @@
     .pictures:not([data-open]) .shot { flex-basis:calc(var(--ratio) * 130px); max-width:calc(var(--ratio) * 320px); }
     .large[data-beside] { grid-template-columns:minmax(0,1fr); }
   }
+  /* The dates and their scrub target share the full plot width. */
+  @container (max-width:max(42em, 660px)) {
+    .several .numbers { grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--space-4); }
+    .several li { row-gap:var(--space-2); }
+    .several li > .plot { grid-column:1/-1; order:1; }
+    .several .axis-of { grid-column:1/-1; }
+  }
   @container (max-width:29em) {
     .compare li { grid-template-columns:minmax(0,1fr) auto; row-gap:var(--space-1); }
     .compare ul { display:block; }
@@ -405,10 +412,6 @@
     .daily { --row:var(--narrow); }
     .daily .value { --over:var(--narrow); }
     .daily .roomy, .by-day .near { display:none; }
-    .several .numbers { grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--space-4); }
-    .several li { row-gap:var(--space-2); }
-    .several li > .plot { grid-column:1/-1; order:1; }
-    .axis-of { grid-column:1/-1; }
     .stands ul { display:block; }
     .stands li { grid-template-columns:minmax(0,1fr) auto; row-gap:var(--space-2); }
     .stands ul svg { grid-column:1/-1; }
