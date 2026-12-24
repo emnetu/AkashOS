@@ -12,21 +12,24 @@
 
 use std::time::Duration;
 
-use leptos::{ev, prelude::*};
-use wasm_bindgen::JsCast;
+use leptos::prelude::*;
+use wasm_bindgen::{JsCast, prelude::Closure};
 use web_sys::HtmlElement;
 
 use super::state::World;
 
-/// Pieces in the order in which someone is likely to need them. What stands together is
-/// prepared at the same time, so a piece takes about as long as its slowest kind.
+/// One piece on every line, in the order in which someone is likely to need them. Whoever does
+/// something meanwhile waits for one of them at most.
 const PIECES: &str = include_str!("paints.html");
 
 /// Someone who did nothing for this long isn't in the middle of something.
 const QUIET: Duration = Duration::from_millis(400);
 
 /// How many frames a piece stays, so that it's really drawn.
-const FRAMES: u8 = 3;
+const FRAMES: u8 = 2;
+
+/// What somebody does. The preparation hears it first, whoever else takes it.
+const HANDS: [&str; 3] = ["keydown", "pointerdown", "wheel"];
 
 /// Begins once the world has been drawn for the first time.
 pub fn prepare(world: World) {
@@ -51,14 +54,19 @@ fn begin() {
     let _ = stage.set_attribute("aria-hidden", "true");
     let _ = document().body().map(|body| body.append_child(&stage));
     let touched = StoredValue::new(f64::NEG_INFINITY);
-    let hands = [
-        window_event_listener(ev::keydown, move |_| touched.set_value(now())),
-        window_event_listener(ev::pointerdown, move |_| touched.set_value(now())),
-        window_event_listener(ev::wheel, move |_| touched.set_value(now())),
-    ];
-    next(PIECES.split("<hr>"), stage, touched, move || {
-        for hand in hands {
-            hand.remove();
+    let touch = Closure::<dyn Fn()>::new(move || touched.set_value(now()));
+    let hear = |name| {
+        let call = touch.as_ref().unchecked_ref();
+        let _ = window().add_event_listener_with_callback_and_bool(name, call, true);
+    };
+    HANDS.into_iter().for_each(hear);
+    let pieces = PIECES
+        .lines()
+        .filter(|line| line.starts_with("<i") || line.starts_with("<svg"));
+    next(pieces, stage, touched, move || {
+        for name in HANDS {
+            let call = touch.as_ref().unchecked_ref();
+            let _ = window().remove_event_listener_with_callback_and_bool(name, call, true);
         }
     });
 }

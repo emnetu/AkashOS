@@ -103,6 +103,10 @@
   opacity: 0.9;
 }
 
+.w-paints .faint {
+  opacity: 0.5;
+}
+
 .w-paints .less {
   transform: scale(0.83);
 }
@@ -125,7 +129,20 @@
   font-size: 170px;
 }
 
-.w-paints img {
-  width: 8px;
-  height: 8px;
+/* A photo of eight by eight dots, and a picture of four by four that can be seen through. The
+   browser reads them in different ways. */
+.w-paints .photo {
+  background: url("data:image/jpeg;base64,/9j/4AAQSkZJRgABAgAAAQABAAD/2wBDAAg+Pkk+SVVVVVVVVWRdZGhoaGRkZGRoaGhwcHCDg4NwcHBoaHBwfHyDg4+Tj4eHg4eTk5ubm7q6srLZ2eD/////xABKAAEAAAAAAAAAAAAAAAAAAAAAAQEAAAAAAAAAAAAAAAAAAAAAEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAEAAQAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AAA//2Q==") 0 0 / 100% 100%;
+}
+
+.w-paints .picture {
+  background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR42mNkYPhfz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC") 0 0 / 100% 100%;
+}
+
+.w-paints .dots {
+  background: radial-gradient(circle closest-side, var(--half) 3px, transparent 3.6px) 0 0 / 9px 9px;
+}
+
+.w-paints .wavy {
+  text-decoration: underline wavy;
 }
