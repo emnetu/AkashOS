@@ -172,7 +172,7 @@ mod tests {
         ] {
             assert_eq!(offered(now, &all), choices, "{now:?}");
         }
-        assert_eq!(offered(&nobody, &[]), [nobody.clone()]);
+        assert_eq!(offered(&nobody, &[]), std::slice::from_ref(&nobody));
         let light = Setting::Appearance(Appearance::Light);
         assert_eq!(offered(&light, &[]), choices(SettingName::Appearance));
     }
