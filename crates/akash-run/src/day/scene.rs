@@ -102,6 +102,7 @@ impl Scene {
             by: RunAgent::Sample,
             state: RunState::Working,
             cut_off: false,
+            refused: false,
             stuck: None,
             since_ms: at_ms,
             because: BEGINS.into(),

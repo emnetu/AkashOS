@@ -164,6 +164,7 @@ impl Runs {
             since_ms: now_ms,
             because: because.into(),
             cut_off: false,
+            refused: false,
             started_ms: now_ms,
             question: None,
             earlier: Vec::new(),

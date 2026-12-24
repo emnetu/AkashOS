@@ -182,6 +182,9 @@ pub(crate) struct Record {
     /// A restart stopped it, not the person.
     #[serde(default)]
     pub cut_off: bool,
+    /// The person wanted nothing of what it had.
+    #[serde(default)]
+    pub refused: bool,
     pub started_ms: i64,
     pub question: Option<RunQuestion>,
     /// Those before it that found their own answer, the oldest first.
@@ -215,9 +218,10 @@ pub(crate) struct Record {
 }
 
 impl Record {
-    /// The person wanted nothing of its result.
+    /// The person wanted nothing of its result. Only then does whoever handed something over
+    /// count as stopped.
     pub fn closed(&self) -> bool {
-        self.state == RunState::Stopped && self.report.is_some()
+        self.state == RunState::Stopped && (self.refused || self.report.is_some())
     }
 }
 

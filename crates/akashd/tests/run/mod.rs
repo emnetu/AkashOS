@@ -1,3 +1,5 @@
+mod day;
+
 use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 use akash_proto::{

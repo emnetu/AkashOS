@@ -117,7 +117,7 @@ impl Draft {
         }
         self.record.state = state;
         self.record.because = because.into();
-        self.record.cut_off = false;
+        (self.record.cut_off, self.record.refused) = (false, false);
     }
 
     /// A new question, or the same one again after the agent had another look.
@@ -411,6 +411,7 @@ impl Office {
             by: record.by.clone(),
             state: record.state,
             cut_off: record.cut_off,
+            refused: record.closed(),
             stuck: None,
             since_ms: record.since_ms,
             because: record.because.clone(),

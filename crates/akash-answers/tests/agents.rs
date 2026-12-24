@@ -51,6 +51,7 @@ fn run(name: &str, state: RunState, changed: u32, steps: &[(i64, RunStepKind)]) 
         },
         state,
         cut_off: false,
+        refused: false,
         stuck: None,
         since_ms: last.at_ms,
         because: "It is so.".into(),

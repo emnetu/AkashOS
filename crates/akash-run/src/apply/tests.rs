@@ -531,6 +531,7 @@ async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
         (closed.run.state, closed.run.can_undo),
         (RunState::Stopped, false)
     );
+    assert!(closed.run.refused);
     let left_out = ("page.md".to_owned(), FileOutcome::LeftOut);
     assert_eq!(outcomes(closed), [left_out]);
     assert_eq!(all(&lab), before);
@@ -553,6 +554,21 @@ async fn choosing_nothing_closes_a_result_and_keeps_its_copy() {
     let undone = runs.undo(&run.run_id).unwrap();
     assert_eq!(undone.run.state, RunState::Stopped);
     assert_eq!(all(&lab), before);
-    resume(Some("Leave line 2 alone.")).unwrap();
+    let on = resume(Some("Leave line 2 alone.")).unwrap();
+    assert!(!on.refused);
     until_it(&runs, &run, RunState::Ready).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_unfinished_agent_has_can_be_refused_too() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let script = vec![write("new.md", "half\n"), wait(60_000)];
+    let run = start(&runs, script);
+    until(&runs, &run.run_id, |run| run.changed == 1).await;
+    assert!(!runs.stop(&run.run_id).unwrap().refused);
+    let closed = runs.apply(&accept(&runs, &run, &[], &[])).unwrap().run;
+    assert!(closed.refused && closed.report.is_none());
+    drop(runs);
+    assert!(now(&lab.open().await, &run.run_id).refused);
 }
