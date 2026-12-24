@@ -19,8 +19,9 @@ use super::{
 
 #[component]
 pub fn Code(work: Work) -> impl IntoView {
-    let has_file = Memo::new(move |_| work.current.with(Option::is_some));
-    let is_empty = Memo::new(move |_| work.is_empty());
+    let day = move || work.area.world.sample_day.get().is_some();
+    let has_file = Memo::new(move |_| !day() && work.current.with(Option::is_some));
+    let is_empty = Memo::new(move |_| day() || work.is_empty());
     let has_pulls = move || is_empty.get() && work.pulls.which.with(Option::is_some);
     let node = NodeRef::<html::Div>::new();
     // The frame around the files looks different then. `:has()` could say so too, but it
@@ -61,17 +62,19 @@ pub fn Code(work: Work) -> impl IntoView {
                     <Ways work />
                 </footer>
             </Show>
-            <Show when=move || work.reading.open.get()>
+            <Show when=move || !day() && work.reading.open.get()>
                 {work.thing().map(|thing| work.reading.draw(work.area.world, thing))}
             </Show>
             <For
-                each=move || work.pulls.open.get().map(|open| open.number)
+                each=move || work.pulls.open.get().filter(|_| !day()).map(|open| open.number)
                 key=|number| *number
                 let:number
             >
                 <Page work number />
             </For>
-            <super::page::Address work />
+            <Show when=move || !day()>
+                <super::page::Address work />
+            </Show>
         </div>
     }
 }

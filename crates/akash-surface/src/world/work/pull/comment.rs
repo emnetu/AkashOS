@@ -122,7 +122,7 @@ impl Work {
         );
         let row = untrack(|| pulls.at_hand()).filter(|row| row.pull.number == number);
         let is_ready = is_idle && !says.trim().is_empty();
-        let Some((row, project_id)) = row.zip(self.project()).filter(|_| is_ready) else {
+        let Some((row, project_id)) = row.zip(self.pull_project()).filter(|_| is_ready) else {
             return;
         };
         let head = row.pull.head;
@@ -181,7 +181,7 @@ fn Write(work: Work, number: u64) -> impl IntoView {
         }
         None => format!("On GitHub, about {number}").into_any(),
     };
-    let readers = match world.sample {
+    let readers = move || match world.sample_day.get().is_some() {
         true => "Only in the sample. Nobody else can read it.",
         false => "Everybody there can read it.",
     };

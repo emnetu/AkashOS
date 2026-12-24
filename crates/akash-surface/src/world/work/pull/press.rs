@@ -58,6 +58,9 @@ impl Pulls {
 
 impl Work {
     pub fn act(&self, does: Does) {
+        if self.pull_project().is_none() {
+            return;
+        }
         let pulls = self.pulls;
         let is_new = js_sys::Date::now() - pulls.new_since.get_value() < NEW_MS;
         let Some(Row { pull, .. }) = untrack(|| pulls.at_hand()).filter(|_| !is_new) else {
@@ -148,7 +151,7 @@ impl Work {
             untrack(|| pulls.went(number, does)),
             Some(Went::Sent | Went::Slowly)
         );
-        let Some(project_id) = self.project().filter(|_| !is_on_its_way) else {
+        let Some(project_id) = self.pull_project().filter(|_| !is_on_its_way) else {
             return;
         };
         pulls.tell(number, does, Some(Went::Sent));
@@ -156,6 +159,10 @@ impl Work {
             let question = DoPull { project_id, seen };
             let answer = service::ask::<PullDone>(DO, &question, None).await;
             pulls.use_up(number, does);
+            if work.pull_project().as_ref() != Some(&question.project_id) {
+                pulls.tell(number, does, None);
+                return;
+            }
             match answer {
                 Ok(PullDone {
                     did, at_ms, back, ..

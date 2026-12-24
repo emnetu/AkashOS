@@ -73,6 +73,15 @@ fn One(work: Work, offer: Memo<Option<Offer>>, leads: Memo<bool>, at: usize) -> 
     let label =
         move |at: usize| move || offer.with(|offer| Some(offer.as_ref()?.labels()[at].to_owned()));
     let what: Memo<Vec<Part>> = Memo::new(move |_| {
+        if work.area.world.sample_day.get().is_some()
+            && offer.with(|item| {
+                item.as_ref().is_some_and(|item| {
+                    item.does == super::acts::Does::Answer && item.can == Can::Now
+                })
+            })
+        {
+            return vec![own("Only in the sample. Nobody else can read it.")];
+        }
         offer.with(|offer| {
             offer
                 .as_ref()

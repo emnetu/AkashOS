@@ -92,6 +92,9 @@ fn For(work: Work) -> impl IntoView {
     let address = fact(work, |row| row.pull.address.clone());
     // A size alone opens nothing.
     let has_lines = Memo::new(move |_| {
+        if work.area.world.sample_day.get().is_some() {
+            return false;
+        }
         let changes = of.with(|of| of.as_ref().map(|of| work.changes(of)));
         let is_missing = |files: &Files| matches!(files, Files::Missing);
         changes.is_some_and(|changes| !changes.files.with(is_missing))
@@ -120,6 +123,9 @@ fn For(work: Work) -> impl IntoView {
         Some(view! { <li><Sign icon=Icon::File /> {says}</li> })
     };
     let outside = move || {
+        if work.area.world.sample_day.get().is_some() {
+            return None;
+        }
         let there = outside(&address.get()?, "Open on GitHub", "link")?;
         Some(view! { <li>{there}</li> })
     };

@@ -52,6 +52,25 @@ pub fn is_place(asked: &str) -> bool {
     }
 }
 
+/// A name on its own might be a project or mail. Only explicit file
+/// instructions should stop the asking field when there are no folders.
+pub fn asks_for_files(asked: &str) -> bool {
+    let asked = asked.trim();
+    if kind(asked).0.is_some() || is_place(asked) {
+        return true;
+    }
+    let target = meant(asked);
+    let path = target
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(target);
+    let opens_path = target != asked && (path.contains(['/', '\\']) || looks_like_path(path));
+    opens_path
+        || asked.eq_ignore_ascii_case("compare changes")
+        || asked.eq_ignore_ascii_case("show diff")
+        || after(asked, "compare changes in").is_some()
+}
+
 /// Without the words that only say to go there.
 fn meant(asked: &str) -> &str {
     let asked = asked.trim();
@@ -322,6 +341,36 @@ fn tidy(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_instructions_are_distinct_from_ordinary_questions() {
+        for asked in [
+            "file harbour",
+            "find quay",
+            "find: parcel",
+            "word title",
+            "text hello",
+            "Find where shore_light is defined in foldmouth",
+            "line 4",
+            "board.rs:9",
+            "open \"src/shore light.rs\"",
+            "Compare changes in card.rs",
+            "Show diff",
+        ] {
+            assert!(asks_for_files(asked), "{asked}");
+        }
+        for asked in [
+            "",
+            "Foldmouth",
+            "quay",
+            "What needs me?",
+            "open my notes",
+            "Show pull requests",
+            "What is Sorrel doing?",
+        ] {
+            assert!(!asks_for_files(asked), "{asked}");
+        }
+    }
 
     fn words(text: &str, names: bool, lines: bool, whole: bool) -> Query {
         Query::Words(Words {

@@ -67,6 +67,17 @@ enum End {
 /// Resolve the project and the text together for both the service and the list.
 /// A named project never falls back to the one under the caret.
 fn request(area: Area, asked: &str) -> Result<Option<(Work, Query)>, String> {
+    if area.world.sample_day.get().is_some() {
+        if query::asks_for_files(asked) {
+            return Err(super::NO_FILES.into());
+        }
+        if asked.trim().eq_ignore_ascii_case("show a page")
+            || super::page::offer(&super::areas::Words::new(asked)).is_some()
+        {
+            return Err(super::NO_SERVER.into());
+        }
+        return Ok(None);
+    }
     let query = query::read(asked);
     if query == Query::Nothing {
         return Ok(None);
