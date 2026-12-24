@@ -8,10 +8,12 @@ use akash_proto::{
     OpenFile, PartialInput, ProjectEntry, ProjectFile, ProjectPath, ProjectRef, Repository,
     TerminalClose, TerminalInput, TerminalOpen, TerminalResize, TerminalSession,
 };
+use akash_run::Day;
 use axum::{
     Json,
-    extract::State,
+    extract::{Request, State},
     http::StatusCode,
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -28,6 +30,15 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/live/list", post(list).layer(SMALL))
         .route("/api/live/read", post(read).layer(SMALL))
         .route("/api/live/repository", post(repository).layer(SMALL))
+}
+
+/// Stands before everything here while the sample day plays. It has no projects, and "has
+/// ended" would be the wrong reason.
+pub(super) async fn no_files(request: Request, next: Next) -> Response {
+    if !request.uri().path().starts_with("/api/live/") {
+        return next.run(request).await;
+    }
+    Fault::new(StatusCode::UNPROCESSABLE_ENTITY, Day::NO_FILES).into_response()
 }
 
 impl From<Error> for Fault {

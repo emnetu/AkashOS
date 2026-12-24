@@ -81,9 +81,11 @@ fn routes() -> Routes {
 pub fn router(services: Arc<Services>, surface: Surface) -> Router {
     let window = services.window.clone();
     let files = surface::router(surface, services.kernel.clone());
-    routes()
-        .router
-        .with_state(services)
+    let mut api = routes().router;
+    if services.runs.day().is_some() {
+        api = api.layer(middleware::from_fn(live::no_files));
+    }
+    api.with_state(services)
         .fallback_service(files)
         .layer(middleware::from_fn_with_state(window, guard))
 }
