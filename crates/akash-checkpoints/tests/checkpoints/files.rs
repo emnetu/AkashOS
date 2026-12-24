@@ -314,7 +314,7 @@ fn a_power_cut_leaves_a_checkpoint_whole_or_missing() {
 }
 
 #[test]
-fn a_disk_error_keeps_nothing_new_and_loses_nothing_old() {
+fn a_disk_error_preserves_the_old_file_and_allows_a_retry() {
     let folder = Folder::new();
     let kernel = Machine::new();
     let checkpoints = Checkpoints::new(kernel.clone());

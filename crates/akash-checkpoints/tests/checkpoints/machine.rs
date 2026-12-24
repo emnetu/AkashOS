@@ -5,7 +5,10 @@ use std::{
     collections::{BTreeMap, HashSet},
     fmt, io,
     net::TcpListener,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
 };
 
 use akash_kernel::{
@@ -24,6 +27,11 @@ struct Inner {
     state: Mutex<State>,
 }
 
+enum Fault {
+    After(usize),
+    CommitSync,
+}
+
 #[derive(Default)]
 struct State {
     /// Each with the blocks that were ever written.
@@ -33,8 +41,8 @@ struct State {
     /// What it becomes when our volumes take so much of it.
     later: Option<(u64, (u64, u64))>,
     key: Option<[u8; 32]>,
-    /// How many more steps the disk takes before it says that it is full.
-    fails_after: Option<usize>,
+    full: Option<Fault>,
+    failed_commit_sync: bool,
     most_bytes: Option<u64>,
     /// Whether the power fails now.
     power_fails: Option<Box<dyn FnMut() -> bool + Send>>,
@@ -63,7 +71,20 @@ impl Machine {
     }
 
     pub fn fail_from(&self, step: Option<usize>) {
-        self.0.state.lock().unwrap().fails_after = step;
+        let mut state = self.0.state.lock().unwrap();
+        state.full = step.map(Fault::After);
+        state.failed_commit_sync = false;
+    }
+
+    /// Fail the flush of the header, skipping syncs that only make room for more pages.
+    pub fn fail_commit_sync(&self) {
+        let mut state = self.0.state.lock().unwrap();
+        state.full = Some(Fault::CommitSync);
+        state.failed_commit_sync = false;
+    }
+
+    pub fn failed_commit_sync(&self) -> bool {
+        self.0.state.lock().unwrap().failed_commit_sync
     }
 
     /// Like on Linux, what was never written takes no room.
@@ -147,21 +168,23 @@ impl Inner {
     }
 
     /// Asked before every step that changes the disk. `end` is how far it reaches.
-    fn step(&self, end: u64) -> Result<()> {
+    fn step(&self, end: u64, commit_sync: bool) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         if state.power_fails.as_mut().is_some_and(|now| now()) {
             state.power_fails = None;
             state.survivors = self.without_power();
         }
-        let broken = match &mut state.fails_after {
-            Some(0) => true,
-            Some(left) => {
+        let broken = match &mut state.full {
+            Some(Fault::CommitSync) => commit_sync,
+            Some(Fault::After(0)) => true,
+            Some(Fault::After(left)) => {
                 *left -= 1;
                 false
             }
             None => false,
         };
         if broken || state.most_bytes.is_some_and(|most| end > most) {
+            state.failed_commit_sync = commit_sync;
             return Err(io::Error::from(io::ErrorKind::StorageFull).into());
         }
         Ok(())
@@ -189,6 +212,7 @@ impl Kernel for Machine {
             name: name.into(),
             volume,
             machine: self.0.clone(),
+            header_pending: AtomicBool::new(false),
         }))
     }
     fn sealing_key(&self) -> Result<[u8; 32]> {
@@ -211,6 +235,8 @@ struct Disk {
     name: String,
     volume: Box<dyn Volume>,
     machine: Arc<Inner>,
+    /// redb writes its commit header at offset zero before the final sync.
+    header_pending: AtomicBool,
 }
 
 impl fmt::Debug for Disk {
@@ -224,7 +250,7 @@ impl Volume for Disk {
         self.volume.len()
     }
     fn set_len(&self, len: u64) -> Result<()> {
-        self.machine.step(len)?;
+        self.machine.step(len, false)?;
         let mut state = self.machine.state.lock().unwrap();
         let written = state.volumes.entry(self.name.clone()).or_default();
         written.retain(|block| block * BLOCK < len);
@@ -235,7 +261,7 @@ impl Volume for Disk {
     }
     fn write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
         let end = offset + data.len() as u64;
-        self.machine.step(end)?;
+        self.machine.step(end, false)?;
         let mut state = self.machine.state.lock().unwrap();
         let free = state.free();
         let written = state.volumes.entry(self.name.clone()).or_default();
@@ -249,10 +275,15 @@ impl Volume for Disk {
         if let Some((_, disk)) = state.later.take_if(|(from, _)| ours >= *from) {
             state.disk = Some(disk);
         }
-        self.volume.write_at(offset, data)
+        self.volume.write_at(offset, data)?;
+        if offset == 0 {
+            self.header_pending.store(true, SeqCst);
+        }
+        Ok(())
     }
     fn sync(&self) -> Result<()> {
-        self.machine.step(0)?;
+        self.machine
+            .step(0, self.header_pending.swap(false, SeqCst))?;
         self.volume.sync()
     }
     fn room(&self) -> Result<Room> {
