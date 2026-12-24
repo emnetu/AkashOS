@@ -62,6 +62,85 @@ fn zooming_keeps_what_is_under_the_pointer() {
 }
 
 #[test]
+fn zooming_in_stops_before_the_last_thing_leaves_the_screen() {
+    let stays = Size { w: 120.0, h: 40.0 };
+    let things = [
+        Rect::new(400.0, 300.0, 300.0, 200.0),
+        Rect::new(900.0, 300.0, 300.0, 700.0),
+    ];
+    let left = |view: Camera| {
+        let part = |thing: &Rect| {
+            let from = view.to_screen(
+                Point {
+                    x: thing.x,
+                    y: thing.y,
+                },
+                SCREEN,
+            );
+            let to = view.to_screen(
+                Point {
+                    x: thing.right(),
+                    y: thing.bottom(),
+                },
+                SCREEN,
+            );
+            from.x <= SCREEN.w - stays.w + 1e-6
+                && to.x >= stays.w - 1e-6
+                && from.y <= SCREEN.h - stays.h + 1e-6
+                && to.y >= stays.h - 1e-6
+        };
+        things.iter().any(part)
+    };
+    let mut stopped = 0;
+    for across in 0..12 {
+        for down in 0..12 {
+            let pointer = Point {
+                x: f64::from(across) * 120.0 + 30.0,
+                y: f64::from(down) * 75.0 + 30.0,
+            };
+            let most = DAY.closest_about(pointer, things, SCREEN, stays);
+            assert!(most >= DAY.zoom);
+            let limits = 0.2..=most.min(8.0);
+            let near = DAY.zoomed_about(pointer, 1e6, &limits, SCREEN);
+            assert!(left(near) || most == DAY.zoom, "{pointer:?}");
+            let at = DAY.to_world(pointer, SCREEN);
+            let on = things
+                .iter()
+                .any(|thing| thing.holds(&Rect::new(at.x, at.y, 0.0, 0.0)));
+            assert!(!on || most.is_infinite(), "{pointer:?}");
+            stopped += u32::from(most < 8.0);
+        }
+    }
+    assert!(stopped > 40, "{stopped}");
+    assert_eq!(
+        DAY.closest_about(Point::default(), [], SCREEN, stays),
+        DAY.zoom
+    );
+}
+
+#[test]
+fn moving_away_from_everything_stops_at_the_last_thing() {
+    let stays = Size { w: 120.0, h: 72.0 };
+    let things = [
+        Rect::new(400.0, 300.0, 300.0, 200.0),
+        Rect::new(6000.0, 300.0, 300.0, 700.0),
+    ];
+    assert_eq!(DAY.with_one_in_sight(things, SCREEN, stays), DAY);
+    let away = DAY
+        .dragged(0.0, 4000.0)
+        .with_one_in_sight(things, SCREEN, stays);
+    assert_eq!(away.x, DAY.x, "It moves only where it has to");
+    let top = away.to_screen(Point { x: 400.0, y: 300.0 }, SCREEN).y;
+    assert!(close(top, SCREEN.h - stays.h), "{top}");
+    // Between the two, whichever is nearer.
+    for (x, near) in [(3000.0, things[0]), (4000.0, things[1])] {
+        let seen = Camera { x, ..DAY }.with_one_in_sight(things, SCREEN, stays);
+        assert!(seen.eye(SCREEN).touches(&near), "{seen:?}");
+    }
+    assert_eq!(DAY.with_one_in_sight([], SCREEN, stays), DAY);
+}
+
+#[test]
 fn framing_shows_all_of_a_thing_even_in_a_window_without_a_size() {
     let film = Rect::new(-300.0, 40.0, 1600.0, 500.0);
     let margin = Size { w: 60.0, h: 80.0 };
