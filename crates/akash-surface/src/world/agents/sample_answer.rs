@@ -1,13 +1,14 @@
 //! Only a successful answer from this window can create an Undo. The shared stream
 //! can retire that receipt or show a restore performed in another window.
 use akash_proto::{
-    Deed, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunAnswerUndo, RunId, RunUpdates,
+    Deed, PastChange, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunAnswerUndo, RunId,
+    RunUpdates,
 };
 use futures_util::future::join;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::{Crew, live, messages, question};
+use super::{Crew, World, live, messages, question};
 
 const STALE: &str = "This answer can’t be taken back any more.";
 
@@ -47,6 +48,38 @@ fn deed(receipt: &RunAnswerUndo) -> Deed {
         run: receipt.run_id.clone(),
         question: receipt.question_id.clone(),
     }
+}
+
+pub(crate) enum NextAnswer {
+    History,
+    /// The last local action still blocks an older Undo, but is no longer reversible.
+    Expired,
+    Available {
+        name: String,
+        deed: Deed,
+    },
+}
+
+/// A streamed answer from another window has no place in this window's Undo order.
+pub(crate) fn next_answer(world: World, history: Option<&PastChange>) -> NextAnswer {
+    if world.sample_day.get_untracked().is_none() {
+        return NextAnswer::History;
+    }
+    let crew = Crew::of(world);
+    if !crew.mail.answer_is_next(history) {
+        return NextAnswer::History;
+    }
+    if let Some(local) = crew.answer_undo.get_untracked()
+        && crew.mail.last_answer(&local).is_some()
+        && let Some(run) = crew.find(&local.run_id)
+        && matches(&local, &run)
+    {
+        return NextAnswer::Available {
+            name: run.name,
+            deed: deed(&local),
+        };
+    }
+    NextAnswer::Expired
 }
 
 pub(super) fn full_day(updates: &RunUpdates) -> bool {
@@ -89,11 +122,19 @@ pub(super) fn watch(crew: Crew) {
 
 fn clear_line(crew: Crew, local: &RunAnswerUndo) {
     crew.world.said.maybe_update(|line| {
-        if line.as_ref().and_then(|s| s.undo.as_ref()) == Some(&deed(local)) {
+        let Some(said) = line
+            .as_mut()
+            .filter(|s| s.undo.as_ref() == Some(&deed(local)))
+        else {
+            return false;
+        };
+        if said.before.take().is_some() {
+            // History owns the rest of this receipt, including "Bring it back".
+            said.undo = None;
+        } else {
             *line = None;
-            return true;
         }
-        false
+        true
     });
 }
 

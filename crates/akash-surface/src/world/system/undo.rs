@@ -9,7 +9,7 @@ use akash_proto::{Deed, HistoryTarget, ItemId, PastChange, UndoOutcome};
 use super::{bin::Bin, past, recall::SEE, saving::Saving};
 use crate::{
     live::{self, Refused},
-    world::deeds::Said,
+    world::{agents, deeds::Said, state::World},
 };
 
 const NEWEST: &str = "/api/history/next";
@@ -65,7 +65,7 @@ impl Which {
 }
 
 /// Does it, and says what is so now.
-pub async fn take_back(saving: Saving, which: Which) -> Said {
+pub async fn take_back(world: World, saving: Saving, which: Which) -> Said {
     if live::preview() {
         return nothing(which);
     }
@@ -83,21 +83,51 @@ pub async fn take_back(saving: Saving, which: Which) -> Said {
         }) => {
             saving.take_over(&change, now);
             // Whoever presses the key several times quickly only reads the last line.
-            let next = match saving.is_waiting() || undone.undoes.is_some() {
-                true => None,
-                false => live::get(NEWEST).await.ok().flatten(),
+            let history = if !saving.is_waiting() && undone.undoes.is_none() {
+                live::get::<Option<PastChange>>(NEWEST).await.ok()
+            } else {
+                None
             };
-            let said = told(&change, &undone, next.as_ref());
-            match &change.target {
-                HistoryTarget::Item { id, .. } if change.removed || undone.removed => {
-                    saving.after_deletion(id, said).await
+            let said = told(&change, &undone, history.as_ref().and_then(Option::as_ref));
+            let refresh = async {
+                match &change.target {
+                    HistoryTarget::Item { id, .. } if change.removed || undone.removed => {
+                        saving.after_deletion(id, said).await
+                    }
+                    _ => said,
                 }
-                _ => said,
-            }
+            };
+            after_refresh(refresh, || match history {
+                Some(next) if !saving.is_waiting() => agents::next_answer(world, next.as_ref()),
+                // An unavailable history cannot establish whether an answer comes next.
+                _ => agents::NextAnswer::History,
+            })
+            .await
         }
         Ok(UndoOutcome::ChangedSince { now, before }) => too_late(now == before),
         Err(refused) => failed(refused, Which::Change(number)),
     }
+}
+
+/// Refreshing a kept answer can take long enough for a different window to retire
+/// the local receipt. Decide what the key will do only when the line is ready.
+async fn after_refresh(
+    refresh: impl Future<Output = Said>,
+    next: impl FnOnce() -> agents::NextAnswer,
+) -> Said {
+    let mut said = refresh.await;
+    match next() {
+        agents::NextAnswer::History => {}
+        agents::NextAnswer::Expired => {
+            said.before = None;
+            said.undo = None;
+        }
+        agents::NextAnswer::Available { name, deed } => {
+            said.before = Some(format!("Before that, you answered {name}."));
+            said.undo = Some(deed);
+        }
+    }
+    said
 }
 
 fn undo(change: u64) -> Deed {
@@ -250,6 +280,57 @@ mod tests {
 
         let last = told(&change, &undone, None);
         assert_eq!((last.before, last.undo), (None, None));
+    }
+
+    #[test]
+    fn a_kept_mail_refresh_finishes_before_checking_the_local_answer() {
+        use std::{
+            cell::Cell,
+            pin::pin,
+            task::{Context, Poll, Waker},
+        };
+
+        for expires in [false, true] {
+            let (change, undone) = brought_back();
+            let older = self::change(3, "Text size is now 18. It was 15");
+            let available = Cell::new(true);
+            let release = Cell::new(false);
+            let refresh = std::future::poll_fn(|_| {
+                if release.get() {
+                    Poll::Ready(told(&change, &undone, Some(&older)))
+                } else {
+                    Poll::Pending
+                }
+            });
+            let deed = Deed::UndoSampleAnswer {
+                run: akash_proto::RunId("larch".into()),
+                question: akash_proto::QuestionId("1".into()),
+            };
+            let mut result = pin!(after_refresh(refresh, || {
+                if available.get() {
+                    agents::NextAnswer::Available {
+                        name: "Larch".into(),
+                        deed: deed.clone(),
+                    }
+                } else {
+                    agents::NextAnswer::Expired
+                }
+            }));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(result.as_mut().poll(&mut cx).is_pending());
+            available.set(!expires);
+            release.set(true);
+            let Poll::Ready(said) = result.poll(&mut cx) else {
+                panic!("still waiting")
+            };
+            assert_eq!(said.text, "Brought back Lease draft.");
+            assert_eq!(said.more, [("Delete it again".into(), undo(7))]);
+            assert_eq!(said.undo, (!expires).then_some(deed.clone()));
+            assert_eq!(
+                said.before.as_deref(),
+                (!expires).then_some("Before that, you answered Larch.")
+            );
+        }
     }
 
     #[test]
