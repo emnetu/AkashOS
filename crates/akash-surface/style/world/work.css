@@ -902,11 +902,12 @@
 
 .w-work-acts {
   --row: calc(var(--size-control) * var(--leading-rail));
+  --high: calc(var(--space-3) + var(--height-control) + var(--space-2) + 3 * var(--row));
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 22em));
   align-items: start;
   gap: var(--space-6);
-  min-height: calc(var(--space-3) + var(--height-control) + var(--space-2) + 3 * var(--row));
+  min-height: var(--high);
   padding-top: var(--space-3);
   border-top: var(--hairline) solid var(--rule);
 }
@@ -1065,9 +1066,9 @@
 }
 
 .w-work > .w-work-acts {
-  flex: none;
+  min-height: calc(var(--high) + var(--space-4));
   margin: 0 var(--inset);
-  padding-bottom: var(--space-4);
+  padding: var(--space-3) 0 var(--space-4);
 }
 
 /* Beside something else there is only room for the rows. */
