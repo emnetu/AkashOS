@@ -3,7 +3,7 @@
 
 use akash_proto::{ChangeRules, ProjectId, RunAgent, RunRules};
 
-use crate::{Error, Result, Runs, office::Draft, store::Record, unseen::readable};
+use crate::{Error, Result, office::Draft, runs::Runs, store::Record, unseen::readable};
 
 const RULES: usize = 50;
 const CHARS: usize = 500;

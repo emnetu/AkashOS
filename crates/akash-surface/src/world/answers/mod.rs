@@ -22,6 +22,7 @@
 
 mod along;
 mod attend;
+mod events;
 mod frame;
 mod kept;
 mod mail;
@@ -81,8 +82,9 @@ const WHOLE: &str = "answer";
 /// What all answers in the window share.
 #[derive(Clone, Copy)]
 pub struct Answers {
-    /// Items changed since the answers with them were made, so that all of them agree.
-    latest: RwSignal<HashMap<ItemId, Item>>,
+    /// Items changed since the answers with them were made, so that all of them agree. Each
+    /// with the moment since when it has been like that.
+    latest: RwSignal<HashMap<ItemId, (Item, i64)>>,
     /// What was asked and doesn't stand in the world yet.
     coming: StoredValue<Vec<String>>,
     asked: StoredValue<u32>,
@@ -101,6 +103,32 @@ impl Answers {
             attended: RwSignal::new(Vec::new()),
             out: RwSignal::new(0),
         }
+    }
+
+    /// It has been like this since then. Something that was put back to how it was carries
+    /// its old date again, so that alone doesn't tell.
+    pub fn is_now(self, item: Item, since_ms: i64) {
+        self.latest.update(|latest| {
+            latest.insert(item.id.clone(), (item, since_ms));
+        });
+    }
+
+    /// What `item` has become since it was read for an answer.
+    fn now(self, item: &Item) -> Option<Item> {
+        self.latest.with(|latest| {
+            let (now, since_ms) = latest.get(&item.id)?;
+            (*since_ms >= item.updated_ms).then(|| now.clone())
+        })
+    }
+}
+
+/// The question that a thing answers, letter by letter. The field shows it while somebody is
+/// at the answer.
+pub fn asks(world: World, thing: Key) -> Option<String> {
+    let find = |loose: &Vec<Thing>| loose.iter().find(|it| it.key == thing).copied();
+    match world.loose.with(find)?.body.get_value() {
+        areas::Body::Answer(body) => body.question(),
+        _ => None,
     }
 }
 
@@ -236,8 +264,13 @@ impl Body {
         body
     }
 
-    /// The question, letter by letter as it was typed or offered.
+    /// The question, letter by letter as it was typed or offered. Something that was opened
+    /// once and kept has none.
     fn question(&self) -> Option<String> {
+        let opened = |state: &State| matches!(state, State::There(view) if said::is_opened(view));
+        if !self.asked && self.state.with_untracked(opened) {
+            return None;
+        }
         self.asks.with_value(|asks| match asks {
             Asks::Service(
                 Ask::Request { request }

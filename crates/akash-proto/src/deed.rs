@@ -83,6 +83,10 @@ pub enum Deed {
     ShowMemories {
         words: String,
     },
+    /// Focus the download button. Opening the page never saves a file.
+    ShowMemoryExport,
+    /// Focus the import button. Only a separate press can choose a file.
+    ShowMemoryImport,
     /// The exact words after the instruction in the person's typed submission.
     Remember {
         sentence: String,
@@ -170,6 +174,16 @@ pub enum Deed {
     ShowMade {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<ProjectId>,
+    },
+    /// Pull requests on GitHub: the person's own, and those that wait for their review. It only
+    /// shows them. Merging, sending back and closing have a way of their own.
+    ShowPulls {
+        /// Without it: those of all projects.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
+        /// The one to look at first. It says nothing without a project.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u64>,
     },
 
     /// Answers in the window, beside what the person is at.

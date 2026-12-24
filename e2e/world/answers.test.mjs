@@ -4,7 +4,7 @@
 //   node --test e2e/world/answers.test.mjs
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
-import { browser, clean, first, leave, open, ready, still, where } from "./window.mjs";
+import { browser, clean, first, leave, noted, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
@@ -30,10 +30,6 @@ async function desk(options) {
         }
       });
       await first(page);
-      page.on("response", async response => {
-        if (response.request().method() !== "PUT" || !response.url().endsWith("/api/world/view")) return;
-        page.noted = (await where(page).catch(() => null))?.view;
-      });
     },
     ...options,
   });
@@ -55,15 +51,6 @@ function told(page, address) {
     const headers = { "x-akash-window": sessionStorage.getItem("akash.window") };
     return (await fetch(address, { headers })).json();
   }, address);
-}
-
-/// Waits until the service has noted where someone is now, so a reload leads back here.
-async function noted(page) {
-  for (let tries = 0; tries < 40; tries++) {
-    if (page.noted === (await where(page)).view) return;
-    await page.waitForTimeout(100);
-  }
-  assert.fail("The service never heard where someone is");
 }
 
 /// Presses the pin, and waits until the service has heard of it.
@@ -140,7 +127,7 @@ for (const [width, height] of [[1440, 900], [1280, 800]]) {
     assert.ok(seen.headed, "The sentence that answers the question is in sight");
     const rows = page.locator(`${answer} tbody tr`);
     assert.ok((await rows.count()) >= 5);
-    assert.match(await page.locator(answer).innerText(), /Read (at|yesterday)/);
+    assert.match(await page.locator(answer).innerText(), /Sample mail/);
     // The caret stands in a word when the next question comes to mind.
     await page.locator(`${answer} input`).fill("the");
     await page.keyboard.press("ArrowLeft");
@@ -172,7 +159,7 @@ test("An answer that takes its time is waited for beside where someone is", asyn
   await page.keyboard.press("Enter");
   const cancel = page.locator(answer).getByRole("button", { name: "Cancel" });
   await cancel.waitFor();
-  assert.match(await page.locator(answer).innerText(), /Show my mail/);
+  await page.locator(answer).getByText("show my mail", { exact: true }).waitFor();
   await page.locator(`${answer} [data-testid=view]`).waitFor({ timeout: 5000 });
   await still(page);
   assert.equal(await cancel.count(), 0);
@@ -227,16 +214,19 @@ async function providers(t, { chosen = null, connected = null } = {}) {
         await route.fulfill({ response, json: boot });
       });
       await page.route("**/api/setting", route => route.fulfill({ contentType: "application/json", body: "null" }));
-      await page.route("**/api/ask", route => {
+      await page.route("**/api/ask", async route => {
         const { compose_locally } = route.request().postDataJSON();
         sent.push(compose_locally);
         if (compose_locally) return route.continue();
+        const found = await route.fetch({ postData: { ...route.request().postDataJSON(), compose_locally: true } });
+        const told = (await found.text()).trim().split("\n").map(line => JSON.parse(line));
         const notice = {
           reason: "provider_rejected", title: "The provider declined the request",
           detail: "The test provider refused.", can_compose_locally: true,
         };
-        const timing = { gather_ms: 1, compose_ms: 1, check_ms: 0, total_ms: 2 };
-        const events = [{ type: "notice", notice }, { type: "done", timing }];
+        const events = told.flatMap(event => event.type !== "view" ? [event] : [
+          { ...event, coming: { provider: connected, room: "short" } }, { type: "notice", notice },
+        ]);
         return route.fulfill({ contentType: "application/x-ndjson", body: events.map(e => JSON.stringify(e)).join("\n") + "\n" });
       });
     },
@@ -261,17 +251,19 @@ async function localAnswer({ page, sent }, missing) {
   assert.deepEqual(sent, [true]);
   const view = page.locator(`${answer} [data-testid=view]`);
   assert.equal(await view.getAttribute("data-provenance"), "local");
-  const foot = view.locator("footer");
-  assert.match(await foot.innerText(), /On this computer, without a model/);
-  if (missing) assert.match(await foot.innerText(), new RegExp(`${missing} wasn't connected`));
-  const name = missing ?? "Copilot";
-  await foot.getByRole("button", { name: `Connect ${name}`, exact: true }).click();
-  await page.locator(`[data-id="connect/${name}"] .w-system-connect`).waitFor();
-  assert.ok(await view.isVisible());
+  const connect = view.locator("footer").getByRole("button", { name: /^Connect / });
+  if (missing) {
+    assert.equal(await connect.innerText(), `Connect ${missing}`);
+    await connect.click();
+    await page.locator(`[data-id="connect/${missing}"] .w-system-connect`).waitFor();
+    assert.ok(await view.isVisible());
+  } else {
+    assert.equal(await connect.count(), 0);
+  }
   fine(page);
 }
 
-test("With nobody connected, Ask stays local and offers Copilot", async t => {
+test("With nobody connected, Ask stays local", async t => {
   await localAnswer(await providers(t));
 });
 
@@ -301,17 +293,19 @@ test("Signing out keeps the way back to the provider that was chosen", async t =
   await localAnswer(desk, "GPT");
 });
 
-test("A connected provider's refusal stands until the person asks without a model", async t => {
+test("A connected provider's refusal is said in the answer, and takes nothing away", async t => {
   const { page, sent } = await providers(t, { chosen: "claude", connected: "claude" });
   await submit(page, /Claude gets the question and short extracts/);
   assert.deepEqual(sent, [false]);
-  assert.equal(await page.getByTestId("notice").getAttribute("data-reason"), "provider_rejected");
-  assert.equal(await page.locator(`${answer} [data-testid=view]`).count(), 0);
-  await page.getByRole("button", { name: "Ask without a model" }).click();
   const local = page.locator(`${answer} [data-provenance=local]`);
-  await local.waitFor();
-  assert.deepEqual(sent, [false, true]);
-  assert.doesNotMatch(await local.locator("footer").innerText(), /Connect |wasn't connected|Composed by/);
+  const words = local.getByTestId("words");
+  assert.match(await words.innerText(), /The test provider refused\./);
+  assert.equal(await local.locator("[data-testid=item]").count(), 3);
+  assert.equal(await local.locator("footer").getByRole("button", { name: /^Connect / }).count(), 0);
+  await words.getByRole("button", { name: "Try again" }).click();
+  await page.waitForFunction(words => /refused/.test(document.querySelector(words)?.innerText), "[data-testid=words]");
+  assert.deepEqual(sent, [false, false]);
+  assert.equal(await local.count(), 1);
   fine(page);
 });
 
@@ -357,9 +351,9 @@ test("A question about the work is never answered from the mail", async () => {
   const page = await desk();
   for (const words of ["What did the agents do last night?", "Where did I stop yesterday?"]) {
     await ask(page, words);
-    const said = await page.locator(answer).last().innerText();
-    assert.doesNotMatch(said, /@|mail/i, words);
-    assert.match(said, /without a model/, words);
+    const last = page.locator(answer).last();
+    assert.doesNotMatch(await last.innerText(), /@|mail/i, words);
+    assert.equal(await last.getByTestId("view").getAttribute("data-provenance"), "local", words);
   }
   fine(page);
   await page.context().close();
@@ -367,7 +361,7 @@ test("A question about the work is never answered from the mail", async () => {
 
 test("The desk gets its name once something is kept there, and nothing moves for it", async () => {
   const page = await desk();
-  const name = page.locator(".w-head", { hasText: "One answer you kept" });
+  const name = page.locator(".w-head[data-desk] .w-name");
   await ask(page, "what needs a reply?");
   const before = await page.locator(`${answer} h1`).boundingBox();
   assert.ok(!(await name.isVisible()));
@@ -379,6 +373,13 @@ test("The desk gets its name once something is kept there, and nothing moves for
   assert.ok(Math.abs(x - before.x) < 2, `The answer begins where its place does: ${before.x} and ${x}`);
   await pin(page);
   await name.waitFor({ state: "hidden" });
+
+  // What somebody has in front of them isn't counted among what lies there.
+  await pin(page);
+  const lies = page.locator(".w-head[data-desk]", { hasText: "One answer you kept" });
+  assert.equal(await lies.count(), 0);
+  await ask(page, "tasks");
+  await lies.waitFor();
   fine(page);
   await page.context().close();
 });
@@ -429,7 +430,8 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
     return `${Math.round(x)} ${Math.round(y)}`;
   }));
   const [said, stood] = [await words(), await places()];
-  assert.match(said[1], /^Six tasks with one overdue, /);
+  // One more is due at five in the afternoon, and another at six.
+  assert.match(said[1], /^Six tasks with (one|two|three) overdue, /);
 
   const boxes = page.locator(`${answer} [role=checkbox]`);
   const now = checked => page.waitForFunction(([boxes, checked]) => {
@@ -439,15 +441,19 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
   await page.keyboard.press("ArrowDown");
   await now("false");
   const name = await boxes.first().getAttribute("aria-label");
+  const id = await boxes.first().evaluate(box => box.closest("[data-item-id]").dataset.itemId);
+  const kept = async () => (await told(page, `/api/item/${encodeURIComponent(id)}`)).item;
   for (const back of ["Space", "Control+z"]) {
+    const before = await kept();
     await page.keyboard.press("Space");
     await now("true");
     const after = await words();
     assert.equal(after[0], `\u201c${name}\u201d is done.`);
-    assert.match(after[1], /^Five tasks, /);
+    assert.match(after[1], /^Five tasks(,| with (one|two) overdue,) /);
     assert.deepEqual(await places(), stood);
     await page.keyboard.press(back);
     await now("false");
+    if (back === "Control+z") assert.deepEqual(await kept(), before, "with its old date");
     assert.deepEqual(await words(), said);
     assert.deepEqual(await places(), stood);
   }
@@ -466,6 +472,85 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
   fine(page);
   await page.context().close();
 });
+
+test("An opened appointment shows everything written in it, and its date in full", async () => {
+  const page = await desk({ width: 1280, height: 800 });
+  await ask(page, "Open Moth launch at Kura Hall");
+  const body = page.locator(answer).last();
+  const id = await body.locator("[data-testid=item]").first().getAttribute("data-item-id");
+  const { title, body: event } = (await told(page, `/api/item/${encodeURIComponent(id)}`)).item;
+  assert.equal(await body.locator("h1").innerText(), title);
+  const plain = words => words.replaceAll("\u2019", "'").replaceAll("\u00a0", " ");
+  const shown = plain(await body.innerText());
+  assert.match(shown, /(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d+ [A-Z][a-z]+, \d\d:\d\d to \d\d:\d\d/);
+  assert.ok(event.people.length > 1);
+  const written = [event.place, event.detail, ...event.people.flatMap(({ name, role, address }) => [name, role, address])];
+  for (const words of written.filter(Boolean)) assert.ok(shown.includes(plain(words)), words);
+  assert.ok(await body.evaluate(body => {
+    const sky = document.querySelector(".w-sky").getBoundingClientRect();
+    return body.getBoundingClientRect().bottom <= sky.bottom;
+  }), "All of it is in sight");
+  fine(page);
+  await page.context().close();
+});
+
+test("A week stands in the order of its hours, and the keys go along it", async () => {
+  const page = await desk({ width: 1280, height: 800 });
+  await ask(page, "What is on this week?");
+  const rows = page.locator(`${answer} .day-of [data-testid=item]`);
+  const events = [];
+  for (const id of await rows.evaluateAll(all => all.map(one => one.dataset.itemId))) {
+    events.push((await told(page, `/api/item/${encodeURIComponent(id)}`)).item);
+  }
+  assert.ok(events.length > 3);
+  const starts = events.map(one => one.body.start_ms);
+  assert.deepEqual(starts, [...starts].sort((a, b) => a - b));
+
+  // Each stroke begins where the hour of its day is, and no words lie outside the lines.
+  const drawn = await rows.evaluateAll(all => all.map(one => {
+    const box = one.getBoundingClientRect();
+    const words = one.querySelector(".words").getBoundingClientRect();
+    const from = one.querySelector(".stretch").getBoundingClientRect().left - box.left;
+    return { from: from / box.width, inside: words.left >= box.left - 1 && words.right <= box.right + 1 };
+  }));
+  assert.ok(drawn.every(one => one.inside), JSON.stringify(drawn));
+  const hour = ms => ms / 3_600_000 % 24;
+  const [early, late] = [0, events.length - 1].map(at => [hour(starts[at]), drawn[at].from]);
+  assert.equal(Math.sign(early[0] - late[0]), Math.sign(early[1] - late[1]));
+
+  await page.keyboard.press("ArrowDown");
+  const first = await page.evaluate(() => document.activeElement.innerText);
+  await page.keyboard.press("ArrowDown");
+  const second = page.locator(`${answer} .day-of button:focus`);
+  const name = await second.innerText();
+  assert.notEqual(name, first);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(([title, name]) => {
+    return [...document.querySelectorAll(title)].at(-1)?.innerText === name;
+  }, [`${answer} h1`, name]);
+  await still(page);
+  await page.keyboard.press("Escape");
+  await still(page);
+  assert.equal(await second.innerText(), name, "Esc leads back to where one was");
+  fine(page);
+  await page.context().close();
+});
+
+for (const width of [480, 1280, 1440]) {
+  test(`No part of an answer is wider than its place at ${width}`, async () => {
+    const page = await desk({ width, height: 900 });
+    for (const words of ["What needs me today?", "What do I need for Tokyo?", "What is on this week?"]) {
+      await ask(page, words);
+      const wide = await page.locator(answer).last().evaluate(body => {
+        const parts = [...body.querySelectorAll(".part")];
+        return parts.filter(one => one.scrollWidth > one.clientWidth + 1).map(one => one.innerText.slice(0, 80));
+      });
+      assert.deepEqual(wide, [], words);
+    }
+    fine(page);
+    await page.context().close();
+  });
+}
 
 test("A question without an answer says so and suggests others", async () => {
   const page = await desk();

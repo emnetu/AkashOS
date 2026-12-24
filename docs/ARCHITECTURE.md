@@ -49,9 +49,6 @@ person's things and runs the agent. The surface draws whatever the agent compose
 If the model fails or stops, the view and the sentences that came stay, and the place for
 the words says why. If nothing was found, the person sees a designed notice.
 
-The grains beside the question move with typing and with work that is really going on.
-Nothing waits for them, and they are never drawn over the interface.
-
 ## Decisions
 
 **The surface runs in a browser engine.** Docker has no screen, and streaming one

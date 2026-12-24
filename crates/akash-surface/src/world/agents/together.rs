@@ -151,8 +151,7 @@ pub(super) fn others(crew: Crew, group: &Group) -> AnyView {
                     };
                     Some((
                         crew.name(run),
-                        run.task.clone(),
-                        clock.stamp(run.started_ms),
+                        run.run_id.clone(),
                         q.doing.0.clone(),
                         q.waiting.0.clone(),
                         when,
@@ -161,11 +160,11 @@ pub(super) fn others(crew: Crew, group: &Group) -> AnyView {
             });
             view! {
                 <li>{move || match now.get() {
-                    Some((name, task, began, doing, waiting, when)) => view! {
+                    Some((name, id, doing, waiting, when)) => view! {
                         <strong>{name}</strong> " " <small>{when}</small>
                         <q dir="auto">{doing}</q>
                         {crew.sample.is_none().then(|| view! {
-                            <p>"At " {began} " you said: " <bdi>{task}</bdi></p>
+                            {crew.find(&id).map(|run| crew.task(&run))}
                             <q dir="auto">{waiting}</q>
                         })}
                     }.into_any(),

@@ -308,7 +308,7 @@ test("Copilot by name: the confirmed plan starts once and the answer leads to it
   const run = await (await reply).json();
   assert.equal(run.by.provider, "copilot");
   assert.equal(run.by.agent, "model");
-  assert.deepEqual(starts, [{ project_id: first.plan.project_id, task, with: first.plan.with, may_change: chosen.plan.may_change }]);
+  assert.deepEqual(starts, [{ project_id: first.plan.project_id, task, with: first.plan.with, may_change: chosen.plan.may_change, others: 0 }]);
   await form.waitFor({ state: "hidden" });
   await page.getByTestId("flag").waitFor();
   const follow = await followRun(page, run);

@@ -203,6 +203,7 @@ pub fn knows(deed: &Deed) -> bool {
 pub fn missing(deed: &Deed) -> Option<&'static str> {
     Some(match deed {
         Deed::OpenTerminal { .. } | Deed::ShowTerminal { .. } => "open a terminal",
+        Deed::ShowPulls { .. } => "show pull requests",
         Deed::ShowMachine {
             about: MachineQuestion::Storage | MachineQuestion::Network,
         } => "show what the computer is doing",

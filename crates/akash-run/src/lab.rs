@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 
-use crate::{Agent, Agents, Brief, Desk, Error, Place, Runs};
+use crate::{Agent, Agents, Brief, Desk, Error, Place, runs::Runs};
 
 pub(crate) const HOURS: &str = "monday = 7\ntuesday = 7\nsaturday = 7\nsunday = 0\n";
 

@@ -111,15 +111,15 @@ pub fn Said(body: Body, provider: ProviderId, room: Room, reads: String) -> impl
         now
     });
     let model = move || of(|spoken| Some(spoken.words.model.clone()));
+    let why = move || of(|spoken| spoken.words.stopped.as_deref().map(typeset));
     let says = move || match now.get() {
         Now::Reading if late.get() => " hasn\u{2019}t answered yet".to_owned(),
         Now::Reading => format!(" is reading {reads}"),
         Now::Silent => " had nothing to add".into(),
         Now::Failed => " couldn\u{2019}t say anything about it".into(),
-        Now::Speaking | Now::BrokenOff => {
-            let why = of(|spoken| spoken.words.stopped.clone());
-            why.map(|why| format!(" \u{b7} {why}")).unwrap_or_default()
-        }
+        Now::Speaking | Now::BrokenOff => why()
+            .map(|why| format!(" \u{b7} {why}"))
+            .unwrap_or_default(),
     };
     let shared = move || body.over.get().then(|| memory::cited(world, body.asking));
     let again = move || {
@@ -180,10 +180,7 @@ pub fn Said(body: Body, provider: ProviderId, room: Room, reads: String) -> impl
                     </For>
                     {move || {
                         (now.get() == Now::Failed)
-                            .then(|| {
-                                let why = of(|spoken| spoken.words.stopped.clone());
-                                view! { <small>{why} " " {again()}</small> }
-                            })
+                            .then(|| view! { <small>{why} " " {again()}</small> })
                     }}
                 </p>
             </div>

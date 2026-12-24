@@ -3,18 +3,19 @@
 mod preview;
 
 use akash_proto::{
-    Deed, MayChange, Offer, ProjectId, ProviderId, ProviderState, Run, RunAbout, RunAgent, RunPlan,
-    RunStart, RunState, RunWith,
+    Deed, MayChange, Offer, ProjectId, ProviderId, Run, RunAbout, RunAgent, RunPlan, RunStart,
+    RunState, RunWith,
 };
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::KeyboardEvent;
 
-use super::{Body, Crew, Key, New, Place, Thing, Words, World, areas, question};
+use super::{Body, Crew, Key, New, Place, Thing, Words, World, areas, follow, question};
 use crate::{
     live,
     world::{
         keys::{self, Keys},
+        system::connect::connected,
         work::diff::source_text,
     },
 };
@@ -129,17 +130,14 @@ pub(super) fn offer(crew: Crew, words: &Words) -> Option<Offer> {
     })
 }
 
-fn connected(world: World, provider: ProviderId) -> Option<String> {
-    if world.sample {
-        return None;
-    }
-    world.shell.providers.with(|all| {
-        let status = all.iter().find(|p| p.id == provider)?;
-        match &status.state {
-            ProviderState::Connected { model, .. } => Some(model.clone()),
-            _ => None,
-        }
-    })
+fn copilot_model(world: World) -> Option<String> {
+    connected(world, ProviderId::Copilot).filter(|_| ProviderId::Copilot.works_on_projects())
+}
+
+const STAND_IN: &str = "Local test stand-in (no model)";
+
+pub(super) fn stand_in(agent: &RunAgent) -> bool {
+    matches!(agent, RunAgent::Model { provider: ProviderId::Copilot, model } if model == STAND_IN)
 }
 
 pub(super) fn prepare(crew: Crew, project: Option<ProjectId>, task: String, practice: bool) {
@@ -172,7 +170,7 @@ pub(super) fn prepare(crew: Crew, project: Option<ProjectId>, task: String, prac
         },
         None => None,
     };
-    let copilot = !practice && untrack(|| connected(world, ProviderId::Copilot)).is_some();
+    let copilot = !practice && untrack(|| copilot_model(world)).is_some();
     let form = Form {
         project: place.map(|place| place.key),
         task: RwSignal::new(task),
@@ -202,17 +200,13 @@ pub struct Form {
 impl Form {
     fn open(self, crew: Crew, place: Option<Place>) {
         let world = crew.world;
+        let title = place.map_or_else(|| "New agent".into(), |p| format!("New agent in {}", untrack(|| p.called())));
         crew.open(
             place,
             New {
                 id: format!("agents/prepare/{}", world.key()),
-                title: if world.sample {
-                    "Practice agent · Sample data"
-                } else {
-                    WAY
-                }
-                .into(),
-                line: "Before it starts".into(),
+                title,
+                line: if world.sample { "Sample data".into() } else { String::new() },
                 body: areas::Body::Agents(Body::Prepare(self)),
             },
         );
@@ -297,7 +291,8 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
         projects.with(|all| all.iter().find(|(id, ..)| *id == key).cloned())
     });
     let single = move || projects.with(Vec::len) == 1 && target.with(Option::is_some);
-    let model = Memo::new(move |_| connected(world, ProviderId::Copilot));
+    let model = Memo::new(move |_| copilot_model(world));
+    let test = move || model.with(|name| name.as_deref() == Some(STAND_IN));
     let plan = Memo::new(move |_| {
         if copilot.get() && model.with(Option::is_none) {
             return None;
@@ -378,12 +373,17 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             let text = match run.by {
                 RunAgent::Practice => format!("Started a practice agent in {}.", run.project),
                 RunAgent::Sample => format!("Started {} in {}.", run.name, run.project),
+                RunAgent::Model { .. } if stand_in(&run.by) => format!("Started a local test in {}.", run.project),
                 RunAgent::Model { .. } => format!("Started Copilot in {}.", run.project),
             };
             super::reader::heard(world, &run);
             // If they have already left, completion mustn't move them again.
+            let here = world.at.get_untracked().thing == Some(thing.key);
             if world.thing(thing.key).is_some() {
                 world.close(thing);
+            }
+            if here && let Some(place) = crew.project(&run) {
+                follow::started(crew, place, &run);
             }
             crew.started
                 .set(Some((run.run_id, world.at.get_untracked(), text.clone())));
@@ -398,63 +398,61 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
             }
         }
     };
+    let task_id = format!("agent-task-{}", thing.key);
     view! {
-        <section class="w-agents-follow" aria-label="Before the agent starts">
+        <section class="w-agents-follow w-agents-prepare" aria-label="Before the agent starts">
             <div class="w-agents-roll w-agents-stack">
-                <p class="w-agents-project">
-                    "In "
-                    <Show when=single fallback=move || view! {
-                        <select class="link" aria-label="Project" disabled=pending on:change=choose>
-                            <option value="">"Choose a project"</option>
-                            {move || projects.get().into_iter().map(|(key, name, _)| view! {
-                                <option value=key selected=project == Some(key)>{name}</option>
-                            }).collect_view()}
-                        </select>
-                    }>
-                        <strong><bdi>{move || target.get().map(|(_, name, _)| name)}</bdi></strong>
-                    </Show>
-                </p>
-                <label class="w-agents-field">
-                    "What should the agent do?"
-                    <input class="field" type="text" data-first data-field="task" aria-label="What should the agent do?"
-                        autocomplete="off" maxlength="8000" readonly=pending prop:value=task
-                        on:input=move |e| task.set(event_target_value(&e)) on:keydown=key />
-                </label>
-                {selection(form)}
-                <Show when=move || !world.sample>
-                    <div class="line w-agents-options" role="radiogroup" aria-label="Agent" on:keydown=key>
-                        <Show when=move || model.with(Option::is_some) || copilot.get()>
-                            <label>
-                                <input type="radio" name=format!("agent-{}", thing.key) prop:checked=copilot
-                                    disabled=move || pending.get() || model.with(Option::is_none)
-                                    on:change=move |_| copilot.set(true) />
-                                "Copilot"
-                            </label>
-                        </Show>
-                        <label>
-                            <input type="radio" name=format!("agent-{}", thing.key) prop:checked=move || !copilot.get()
-                                disabled=pending on:change=move |_| copilot.set(false) />
-                            "Practice agent"
-                        </label>
-                        <Show when=move || copilot.get()>
-                            <small>{move || model.get()}</small>
+                <div class="w-agents-field">
+                    <div class="w-agents-project">
+                        <label for=task_id.clone()>"Task"</label>
+                        <Show when=move || !single()>
+                            <select class="link" aria-label="Project" disabled=pending on:change=choose>
+                                <option value="">"Choose a project"</option>
+                                {move || projects.get().into_iter().map(|(key, name, _)| view! {
+                                    <option value=key selected=project == Some(key)>{name}</option>
+                                }).collect_view()}
+                            </select>
                         </Show>
                     </div>
-                    <Show when=move || model.with(Option::is_none) || (copilot.get() && reconnect.get())>
-                        <p>
+                    <input id=task_id class="field" type="text" data-first data-field="task"
+                        aria-label="What should the agent do?" autocomplete="off" maxlength="8000" readonly=pending prop:value=task
+                        on:input=move |e| task.set(event_target_value(&e)) on:keydown=key />
+                </div>
+                {selection(form)}
+                <Show when=move || !world.sample>
+                    <div class="line w-agents-options">
+                        <div class="line w-agents-options" role="radiogroup" aria-label="Agent" on:keydown=key>
+                            <Show when=move || model.with(Option::is_some) || copilot.get()>
+                                <label>
+                                    <input type="radio" name=format!("agent-{}", thing.key) prop:checked=copilot
+                                        disabled=move || pending.get() || model.with(Option::is_none)
+                                        on:change=move |_| copilot.set(true) />
+                                    {move || if test() { STAND_IN } else { "Copilot" }}
+                                </label>
+                            </Show>
+                            <label>
+                                <input type="radio" name=format!("agent-{}", thing.key) prop:checked=move || !copilot.get()
+                                    disabled=pending on:change=move |_| copilot.set(false) />
+                                "Practice agent"
+                            </label>
+                        </div>
+                        <Show when=move || copilot.get() && !test()>
+                            <small>{move || model.get()}</small>
+                        </Show>
+                        <Show when=move || model.with(Option::is_none) || (copilot.get() && reconnect.get())>
                             <button class="link word" disabled=pending on:click=move |_| world.run(Deed::Connect { provider: ProviderId::Copilot })>
                                 "Connect Copilot"
                             </button>
-                            " to have it work on your task."
-                        </p>
-                    </Show>
-                    {move || answers_only(world).map(|note| view! { <p>{note}</p> })}
+                        </Show>
+                    </div>
+                    {move || answers_only(world).map(|note| view! { <small>{note}</small> })}
                 </Show>
-                <p>{move || match target.get() {
-                    Some((_, name, _)) if copilot.get() => format!("It can read text in a copy of {name}. What it reads in the copy goes to GitHub Copilot."),
-                    Some((_, name, _)) => format!("It can read text in a copy of {name}. Practice only. No model takes part. It follows a script instead of doing your task."),
-                    None if projects.with(Vec::is_empty) => "Share a project first.".into(),
-                    None => "Choose the project the agent may read.".into(),
+                <p>{move || match target.with(Option::is_some) {
+                    true if copilot.get() && test() => "Nothing goes to GitHub.",
+                    true if copilot.get() => "Your task and what it reads in the copy go to GitHub Copilot.",
+                    true => "Runs a script, not your task. No model.",
+                    false if projects.with(Vec::is_empty) => "Share a project first.",
+                    false => "Choose the project the agent may read.",
                 }}</p>
                 <Show when=move || !world.sample fallback=|| view! {
                     <p>"It asks one question and can add practice files to the copy."</p>
@@ -474,21 +472,26 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
                     </div>
                     <Show when=move || only.get()>
                         <label class="w-agents-field">
-                            "One path per line. A folder includes everything in it."
+                            "One path per line. End folders with / to include everything inside."
                             <textarea class="field" rows="2" data-field="paths" aria-label="Files the agent may change"
                                 readonly=pending spellcheck="false" prop:value=paths
                                 on:input=move |e| paths.set(event_target_value(&e)) />
                         </label>
                     </Show>
                 </Show>
-                <p>"It can’t run commands. Your project changes only when you review the result and put it in."</p>
+                <p>"May read text throughout the copy. No commands. You decide what goes in."</p>
                 {details}
             </div>
             <footer class="w-agents-actions">
                 <button class="primary" disabled=move || pending.get() || missing() on:keydown=key
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { press(); }>
                     <Keys of="Enter" attr:class="w-agents-enter" attr:aria-hidden="true" />
-                    {move || if pending.get() { "Starting…" } else if copilot.get() { "Start Copilot" } else { "Start practice agent" }}
+                    {move || match (pending.get(), copilot.get(), test()) {
+                        (true, ..) => "Starting…",
+                        (_, false, _) => "Start practice agent",
+                        (_, true, true) => "Start local test",
+                        _ => "Start Copilot",
+                    }}
                 </button>
                 <button class="secondary w-agents-back" on:click=move |_| world.close(thing)>
                     {move || if pending.get() { "Back to your line" } else { "Cancel" }}
@@ -512,20 +515,21 @@ fn answers_only(world: World) -> Option<&'static str> {
 fn selection(form: Form) -> Option<impl IntoView> {
     let about = form.about.get_value()?;
     let first = about.line;
-    let last = first as usize + about.lines.len() - 1;
-    let lines = if about.lines.len() == 1 {
-        format!("line {first}")
-    } else {
-        format!("lines {first} to {last}")
+    let lines = match about.lines.len() {
+        0 => None,
+        1 => Some(format!("line {first}")),
+        n => Some(format!("lines {first} to {}", first as usize + n - 1)),
     };
+    let label = lines.as_ref().map(|lines| format!("Include {lines} of {} with the task", about.path));
+    let whole_file = lines.is_none();
     Some(view! {
         <div>
             <label class="w-agents-reason">
-                <input type="checkbox" disabled=form.pending prop:checked=form.include
+                <input type="checkbox" aria-label=label disabled=form.pending prop:checked=form.include
                     on:change=move |e| form.include.set(event_target_checked(&e)) />
-                "Include " {lines} " of " <bdi>{about.path}</bdi> " with the task"
+                "Include " <bdi>{about.path}</bdi> {lines.map(|lines| format!(", {lines}"))}
             </label>
-            <pre class="w-agents-selection" hidden=move || !form.include.get() tabindex="0">
+            <pre class="w-agents-selection" hidden=move || !form.include.get() || whole_file tabindex="0">
                 <code dir="ltr">{source_text(&about.lines.join("\n"))}</code>
             </pre>
         </div>
@@ -567,5 +571,9 @@ mod tests {
         assert!(!confirmed(&request, &model(ProviderId::Gpt)));
         assert!(!confirmed(&request, &RunAgent::Practice));
         assert!(!confirmed(&practice, &model(ProviderId::Copilot)));
+        assert!(!stand_in(&model(ProviderId::Copilot)));
+        let local = |provider| RunAgent::Model { provider, model: STAND_IN.into() };
+        assert!(stand_in(&local(ProviderId::Copilot)));
+        assert!(!stand_in(&local(ProviderId::Gpt)));
     }
 }

@@ -106,6 +106,10 @@ export async function open(chrome, { hash = "#next/fixture", search = "", width 
   if (before) await before(page, cdp);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
   page.cdp = cdp;
+  page.on("response", async response => {
+    if (response.request().method() !== "PUT" || !response.url().endsWith("/api/world/view")) return;
+    page.noted = (await where(page).catch(() => null))?.view;
+  });
   await page.goto("about:blank");
   await page.goto(`${origin}/${search}${hash}`);
   return page;
@@ -127,8 +131,18 @@ export async function ready(page) {
 /// Waits until nothing moves any more.
 export async function still(page) {
   await page.waitForTimeout(60);
-  await page.locator('[data-testid="world"]:not([data-moving])').waitFor();
+  // The view may stand still while a question is on its way from the field to its answer.
+  await page.locator('[data-testid="world"]:not([data-moving]):not(:has(.w-ask-sent))').waitFor();
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
+/// Waits until the service has noted where someone is now, so a reload leads back here.
+export async function noted(page) {
+  for (let tries = 0; tries < 40; tries++) {
+    if (page.noted === (await where(page)).view) return;
+    await page.waitForTimeout(100);
+  }
+  assert.fail("The service never heard where someone is");
 }
 
 /// Where the person is: the element with the focus, its caret and scroll position, and the view.

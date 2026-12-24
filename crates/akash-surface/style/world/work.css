@@ -269,7 +269,7 @@
   flex: none;
 }
 
-.w-work-needed > :is(header, .w-work-order),
+.w-work-needed > header,
 .w-work-needed small {
   color: var(--quiet);
   font-size: var(--size-control);

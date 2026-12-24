@@ -23,7 +23,7 @@ pub fn ThingFrame(thing: Thing) -> impl IntoView {
     let stand = move |height| {
         if thing.filled.get_untracked() {
             world.stand(thing, height);
-            world.asking.answered(world, thing);
+            world.asking.answered(thing);
         }
     };
     if aside {

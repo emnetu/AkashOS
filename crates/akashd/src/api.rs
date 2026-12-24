@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use akash_agent::{Here, Workers};
 use akash_proto::{
-    Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, Item, ItemAction, ItemBody,
+    Acted, Actor, AskRequest, Boot, Connect, Glance, GlanceRequest, ItemAction, ItemBody,
     ItemDetail, ItemId, PlaceId, Placement, ProjectId, ProviderId, ProviderStatus, Settings, Spot,
     Viewpoint, WindowProof, WindowTicket, World,
 };
@@ -125,6 +125,9 @@ struct Local {
 async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json<Boot>> {
     let providers = services.agent.providers().await;
     wait(services, move |services| {
+        if let Some(day) = services.runs.day() {
+            day.opens(local.utc_offset_min);
+        }
         // A person whose sample world failed can still reach everything else.
         if let Err(error) = services.fs.prepare_sample_world(local.utc_offset_min) {
             tracing::error!(%error, "could not prepare the sample world");
@@ -284,9 +287,11 @@ async fn act(
     State(services): Shared,
     Path(id): Path<ItemId>,
     Body(action): Body<ItemAction>,
-) -> Reply<Json<Item>> {
+) -> Reply<Json<Acted>> {
     wait(services, move |services| {
         let _alone = services.alone();
+        let newest = || -> Reply<_> { Ok(services.fs.newest_undoable()?.map(|change| change.seq)) };
+        let before = newest()?;
         let mut item = services.fs.get(&id)?.ok_or_else(Fault::missing)?;
         match (&mut item.body, action) {
             (ItemBody::Todo(todo), ItemAction::SetDone { done }) => {
@@ -306,13 +311,17 @@ async fn act(
             }
         }
         services.fs.by(Actor::Person).put(item.clone())?;
-        Ok(Json(item))
+        let change = newest()?.filter(|seq| Some(*seq) != before);
+        Ok(Json(Acted { item, change }))
     })
     .await
 }
 
 #[cfg(feature = "test-hooks")]
-async fn plant(State(services): Shared, Body(item): Body<Item>) -> Reply<Json<Item>> {
+async fn plant(
+    State(services): Shared,
+    Body(item): Body<akash_proto::Item>,
+) -> Reply<Json<akash_proto::Item>> {
     wait(services, move |services| {
         services.fs.put(item.clone())?;
         Ok(Json(item))

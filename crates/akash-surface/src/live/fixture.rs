@@ -157,7 +157,7 @@ impl World {
         Ok(())
     }
 
-    pub fn act(&mut self, id: &ItemId, action: ItemAction) -> Result<Item, String> {
+    pub fn act(&mut self, id: &ItemId, action: ItemAction) -> Result<Acted, String> {
         let item = self
             .items
             .iter_mut()
@@ -168,7 +168,10 @@ impl World {
             (ItemBody::Email(mail), ItemAction::SetRead { read }) => mail.unread = !read,
             _ => return Err("This action doesn't apply to that item.".into()),
         }
-        Ok(item.clone())
+        Ok(Acted {
+            item: item.clone(),
+            change: None,
+        })
     }
 
     fn select(&self, request: &str) -> (&'static str, Vec<Item>) {

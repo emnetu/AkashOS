@@ -4,7 +4,7 @@
 use leptos::prelude::*;
 
 use super::{
-    areas, ask, deeds, flag, help,
+    agents, areas, ask, deeds, flag, help,
     icon::{Icon, Sign},
     keys::{self, Keys},
     place::Name,
@@ -39,6 +39,7 @@ pub fn Bottom() -> impl IntoView {
             <div class="w-foot-middle">
                 <ask::Field />
                 <deeds::Told />
+                <agents::Messages />
                 <work::Comment />
             </div>
             <div class="w-foot-end">

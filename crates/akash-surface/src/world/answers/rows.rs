@@ -256,8 +256,8 @@ fn cells(item: &Item, then: &Item, same: bool, clock: Clock, told: &Told, days: 
                 Cell::text(title),
                 Cell::sorted(day, event.start_ms as f64).small(Some(format!(
                     "{} to {}",
-                    clock.time(event.start_ms),
-                    clock.time(event.end_ms)
+                    clock.exact(event.start_ms),
+                    clock.exact(event.end_ms)
                 ))),
                 said(event.place.as_deref(), "no place given"),
                 match event.people.as_slice() {

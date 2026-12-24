@@ -29,9 +29,7 @@ mod versions;
 
 use std::collections::HashMap;
 
-use akash_proto::{
-    Deed, Item, ItemId, MachineQuestion, Offer, PastChange, ProviderId, RestoreProject,
-};
+use akash_proto::{Deed, ItemId, MachineQuestion, Offer, PastChange, ProviderId, RestoreProject};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -139,12 +137,6 @@ pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, PastChange>> {
     bin.items.read_only()
 }
 
-/// The last item that was put back to how it was, as it is now.
-#[allow(dead_code)]
-pub fn put_back(world: World) -> ReadSignal<Option<Item>> {
-    Bin::of(world).put_back.read_only()
-}
-
 pub fn wants(world: World, request: &mut StreamRequest) {
     request.checkpoints = !world.sample;
 }
@@ -160,7 +152,10 @@ pub fn hears(world: World, event: &StreamEvent) {
 /// The keys that work anywhere, for the page about keys: `("Ctrl P", "Find a file")`.
 pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl ,", "Settings, and back"),
-    ("Ctrl H", "What changed here, then everywhere, and back"),
+    (
+        "Ctrl H",
+        "Earlier versions here, then what changed, and back",
+    ),
     ("Ctrl Shift Z", "Bring back what was undone"),
 ];
 

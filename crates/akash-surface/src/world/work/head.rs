@@ -42,7 +42,6 @@ pub fn Head(work: Work, file: File, current: Memo<bool>) -> impl IntoView {
     view! {
         <header class="line">
             {name}
-            <small>{move || file.long()}</small>
             <small class="w-work-said" class:needs=waits role="status">{said}</small>
             <span class="line tail">
                 <Show when=move || current.get()>
@@ -80,7 +79,7 @@ pub fn parts(path: &str) -> impl IntoView + use<> {
 }
 
 /// How the file stands. The files below only say what isn't saved.
-fn said(file: File, is_current: bool) -> &'static str {
+pub fn said(file: File, is_current: bool) -> &'static str {
     let is_there = file.state.get() == State::Ready && !file.gone.get();
     match file.draft.standing.get() {
         Standing::Two => "Two versions",

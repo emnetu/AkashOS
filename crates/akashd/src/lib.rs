@@ -24,6 +24,7 @@ use akash_fs::AkashFs;
 use akash_kernel::SharedKernel;
 use akash_live::Workspace;
 use akash_memory::Memories;
+pub use akash_run::Moment;
 use akash_run::Runs;
 use axum::{Router, serve::ListenerExt};
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
@@ -58,23 +59,43 @@ impl Services {
 
 /// Opens the person's data and starts renewing the launcher's ticket on the Tokio runtime.
 pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
-    Ok(open(kernel, surface)?.0)
+    Ok(open(kernel, surface, None)?.0)
 }
 
-fn open(kernel: SharedKernel, surface: Surface) -> anyhow::Result<(Router, Arc<Agent>)> {
+/// The same with the sample day, opened at a moment, in place of projects and agents.
+pub fn sample_app(
+    kernel: SharedKernel,
+    surface: Surface,
+    moment: Moment,
+) -> anyhow::Result<Router> {
+    Ok(open(kernel, surface, Some(moment))?.0)
+}
+
+fn open(
+    kernel: SharedKernel,
+    surface: Surface,
+    sample: Option<Moment>,
+) -> anyhow::Result<(Router, Arc<Agent>)> {
     // Writable files must never become same-origin scripts with terminal access.
     if !kernel.projects().is_empty() && matches!(surface, Surface::Folder) {
         anyhow::bail!("Live projects require a trusted, embedded surface.");
     }
+    if sample.is_some() && !kernel.projects().is_empty() {
+        anyhow::bail!("The sample day never stands beside real projects. Start it without any.");
+    }
     let live = Workspace::new(kernel.clone())?;
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
     let agent = Arc::new(Agent::new(fs.clone(), kernel.clone())?);
+    let runs = match sample {
+        Some(moment) => Runs::sample(kernel.clone(), moment),
+        None => runs::open(&kernel, &live, &live.checkpoints(), &agent)?,
+    };
     let services = Services {
         memories: Memories::open(fs.clone(), kernel.clone())?,
         conversation: conversation::Conversation::new(),
         memory_saves: tokio::sync::broadcast::Sender::new(32),
         window: Window::open(kernel.clone())?,
-        runs: runs::open(&kernel, &live, &live.checkpoints(), &agent)?,
+        runs,
         fs,
         kernel,
         agent: agent.clone(),
@@ -90,13 +111,15 @@ fn may_listen_on(address: IpAddr, vessel: &str) -> bool {
     address.is_loopback() || vessel == "docker"
 }
 
-/// Runs until `stop` finishes.
+/// Runs until `stop` finishes. With `sample`, the sample day takes the place of projects and
+/// agents.
 pub async fn serve(
     kernel: SharedKernel,
     surface: Surface,
+    sample: Option<Moment>,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
-    let (app, agent) = open(kernel.clone(), surface)?;
+    let (app, agent) = open(kernel.clone(), surface, sample)?;
     let listener = TcpListener::from_std(kernel.surface_listener()?)?;
     let address = listener.local_addr()?;
     if !may_listen_on(address.ip(), &kernel.info().vessel) {

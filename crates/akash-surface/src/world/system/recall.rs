@@ -313,7 +313,8 @@ mod tests {
         }
         ahead.again = None;
         let nothing = is(None, "Nothing was undone just now");
-        assert_eq!(found(Meant::Back, &ahead), is(Some(5), "Put it back"));
+        let label = "Put it back in your notes";
+        assert_eq!(found(Meant::Back, &ahead), is(Some(5), label));
         assert_eq!(found(Meant::Redo, &ahead), nothing);
         ahead.undo = Some(change(7, "Changed Lease draft"));
         assert_eq!(found(Meant::Back, &ahead), is(Some(7), UNDO));

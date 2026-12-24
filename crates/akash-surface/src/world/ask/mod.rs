@@ -87,7 +87,6 @@ impl Asking {
     /// it.
     pub fn open(&self, world: World) {
         // Whoever writes on begins something new.
-        self.sent.arrive();
         if self.sent.waits.get_untracked() {
             self.close();
         }
@@ -515,7 +514,6 @@ pub fn Field() -> impl IntoView {
                 <Keys of="Ctrl K" />
                 <Sign icon=Icon::Return />
             </label>
-            <sent::Line sent=asking.sent />
         </div>
     }
 }

@@ -1,7 +1,7 @@
 //! What changed, in words: the days of the list, why a change can't be taken back any more,
 //! and what can be pressed at it. Nothing in here knows the window or the service.
 
-use akash_proto::{Actor, HISTORY_DAYS, HistoryTarget, PastChange, Since};
+use akash_proto::{Actor, HISTORY_DAYS, HistoryTarget, ItemKind, PastChange, Since};
 
 use crate::canvas::cards::format::Clock;
 
@@ -103,7 +103,7 @@ fn day_of(clock: &Clock, ms: i64) -> String {
 /// one that is undone already, that is its undo.
 pub fn way_back(change: &PastChange) -> Option<(&'static str, u64)> {
     match change.since {
-        None if change.removed => Some(("Put it back", change.seq)),
+        None if change.removed => Some((put_back(&change.target), change.seq)),
         None => Some(("Undo this", change.seq)),
         Some(Since::Undone { by, .. }) => {
             let label = match change.target {
@@ -117,6 +117,24 @@ pub fn way_back(change: &PastChange) -> Option<(&'static str, u64)> {
     }
 }
 
+/// Says what kind of thing comes back, and where it will be.
+fn put_back(target: &HistoryTarget) -> &'static str {
+    let kind = match target {
+        HistoryTarget::Item { kind, .. } => kind,
+        HistoryTarget::Pin { .. } => return "Pin it again",
+        _ => return "Put it back",
+    };
+    match kind {
+        ItemKind::Email => "Put it back in your mail",
+        ItemKind::Note => "Put it back in your notes",
+        ItemKind::Metric => "Put it back in your numbers",
+        ItemKind::Media => "Put it back in your pictures",
+        ItemKind::Todo => "Put it back in your tasks",
+        ItemKind::File => "Put it back in your files",
+        ItemKind::Event => "Put it back in your calendar",
+    }
+}
+
 /// Below the last line: how far back the list goes.
 pub fn end(complete_after_ms: Option<i64>, clock: &Clock) -> String {
     match complete_after_ms {
@@ -125,7 +143,7 @@ pub fn end(complete_after_ms: Option<i64>, clock: &Clock) -> String {
             let since = since.strip_prefix("on ").unwrap_or(&since);
             format!("That's everything since {since}. Older changes had to go, to make room.")
         }
-        None => format!("That's everything from the last {HISTORY_DAYS} days, except files."),
+        None => format!("That's everything from the last {HISTORY_DAYS} days."),
     }
 }
 
@@ -133,9 +151,7 @@ pub fn end(complete_after_ms: Option<i64>, clock: &Clock) -> String {
 pub fn nothing(bin: bool, words: &str) -> String {
     match (words.trim(), bin) {
         ("", true) => "Nothing is deleted.".into(),
-        ("", false) => "Nothing has changed yet. Whatever changes will be listed here, except \
-                        files, and you can put it back."
-            .into(),
+        ("", false) => "Nothing yet.".into(),
         (words, true) => format!("Nothing called “{words}” is deleted."),
         (words, false) => format!("No change says “{words}”."),
     }
@@ -143,7 +159,7 @@ pub fn nothing(bin: bool, words: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use akash_proto::{ItemKind, RecordedSetting};
+    use akash_proto::RecordedSetting;
 
     use super::*;
 
@@ -257,7 +273,7 @@ mod tests {
         let changed = |at_ms, removed| Some(Since::Changed { at_ms, removed });
         for (since, removed, said, offered) in [
             (None, false, None, Some(("Undo this", 5))),
-            (None, true, None, Some(("Put it back", 5))),
+            (None, true, None, Some(("Put it back in your notes", 5))),
             (
                 undone(Some(8)),
                 false,
@@ -314,7 +330,7 @@ mod tests {
     fn the_end_of_the_list_admits_what_had_to_go() {
         assert_eq!(
             end(None, &CLOCK),
-            "That's everything from the last 30 days, except files."
+            "That's everything from the last 30 days."
         );
         assert_eq!(
             end(Some(CLOCK.now_ms - 9 * DAY), &CLOCK),

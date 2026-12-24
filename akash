@@ -127,15 +127,22 @@ END
   esac
 }
 
-# The most that programs in the folder may use together. AkashOS keeps the 2 GB it may need.
+# Whether the Linux that Docker runs on is new enough for a folder, and the most that programs
+# in it may use together. AkashOS keeps the 2 GB it may need.
 find_limits() {
   case ${AKASH_MEMORY:-1}:${AKASH_CPUS:-1} in 0* | *:0* | *[!0-9:]*) give_up <<'END' ;;
 AKASH_MEMORY is a number of gigabytes and AKASH_CPUS a number of processors, like 6 and 2.
 END
   esac
-  read -r has all <<END
-$(docker info --format '{{.MemTotal}} {{.NCPU}}' 2>/dev/null || echo 0 1)
+  read -r has all groups linux <<END
+$(docker info --format '{{.MemTotal}} {{.NCPU}} {{.CgroupVersion}} {{.KernelVersion}}' 2>/dev/null ||
+    echo 0 1)
 END
+  case $groups:$linux in 1:* | *:[0-4].* | *:5.[0-5] | *:5.[0-5][!0-9]*) give_up <<END ;;
+To work in a folder, AkashOS needs Linux 5.6 or newer with cgroup v2, and Docker here
+runs on Linux $linux with cgroup v$groups.
+END
+  esac
   has=$((has / 1048576))
   memory=$((has / share))
   [ -z "${AKASH_MEMORY:-}" ] || memory=$((AKASH_MEMORY * 1024))

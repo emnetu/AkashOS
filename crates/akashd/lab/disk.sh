@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the emulated Linux computer: Alpine with Docker Engine, and a way in over ssh.
+# Makes the virtual Linux computer: Alpine with Docker Engine, and a way in over ssh.
 # Writes its kernel and disk to the folder it is given. README.md says how to run it.
 set -eu
 out=${1:?name the folder that has id_ed25519.pub in it}
@@ -39,7 +39,9 @@ resize2fs /dev/vda
 [ -f /swap ] || { fallocate -l 4G /swap && chmod 600 /swap && mkswap /swap; }
 swapon /swap
 END
-chmod +x "$root/etc/local.d/disk.start"
+# Otherwise the disk stays busy and the computer cannot shut down cleanly.
+printf '%s\n' '#!/bin/sh' 'swapoff /swap' >"$root/etc/local.d/disk.stop"
+chmod +x "$root/etc/local.d/disk.start" "$root/etc/local.d/disk.stop"
 
 start() {
   level=$1
