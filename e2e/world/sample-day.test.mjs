@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { agent, memory } from "./memory.mjs";
-import { browser, clean, leave, noted, open, ready, still, where } from "./window.mjs";
+import { browser, clean, first, leave, noted, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => { chrome = await browser(); });
@@ -378,3 +378,61 @@ test("A focused question in an ordinary project fits as the window shrinks and g
   }
   await done(page);
 });
+
+// Run against a disposable service started with AKASH_SAMPLE_DAY=15:20.
+if (process.env.AKASH_SAMPLE_DAY === "15:20") {
+  const order = ["larch", "madder", "pull-1169", "pull-31", "pull-1183"];
+  for (const size of [15, 22]) {
+    test(`F8 visits all five needs in both directions and returns to a draft at size ${size}`, async () => {
+      const actions = [];
+      const page = await open(chrome, {
+        hash: "#next", width: 1280, height: 720,
+        before: async page => {
+          await first(page);
+          await page.route("**/api/boot?*", async route => {
+            const response = await route.fetch();
+            const boot = await response.json();
+            boot.settings.text_size = size;
+            await route.fulfill({ response, json: boot });
+          });
+          await page.route(/\/api\/(run\/answer|live\/pulls\/do)$/, route => {
+            actions.push(new URL(route.request().url()).pathname);
+            return route.abort();
+          });
+        },
+      });
+      await ready(page);
+      await page.locator('[data-testid="flag"][data-count="5"]').waitFor();
+      await still(page);
+      const input = page.getByTestId("ask");
+      const draft = "The next question";
+      for (const key of ["F8", "Shift+F8"]) {
+        await page.keyboard.press("Control+k");
+        await input.fill(draft);
+        await input.evaluate(node => node.setSelectionRange(4, 8, "backward"));
+        const stops = key === "F8" ? order : order.toReversed();
+        for (const stop of [...stops, stops[0]]) {
+          await page.keyboard.press(key);
+          await still(page);
+          const current = await page.evaluate(() => {
+            const focus = document.activeElement;
+            const run = focus.closest("[data-message-run]");
+            if (run) return run.dataset.messageRun;
+            if (focus.getAttribute("aria-current") === "true") return focus.dataset.field;
+            return null;
+          });
+          assert.equal(current, stop, `${key} should focus ${stop}`);
+          assert.equal(await page.getByTestId("flag").getAttribute("data-count"), "5");
+        }
+        await page.keyboard.press("Escape");
+        await still(page);
+        assert.deepEqual(await input.evaluate(node => [
+          node === document.activeElement, node.value, node.selectionStart, node.selectionEnd, node.selectionDirection,
+        ]), [true, draft, 4, 8, "backward"]);
+        await page.keyboard.press("Escape");
+      }
+      assert.deepEqual(actions, []);
+      await done(page);
+    });
+  }
+}
