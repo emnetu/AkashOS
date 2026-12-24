@@ -388,7 +388,7 @@ fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> 
 /// Whether there is an answer, or at least a reason for not having one.
 fn says_something(found: &Answer) -> bool {
     !found.hits.is_empty()
-        || matches!(found.gap, Some(Gap::Cannot(_)))
+        || matches!(found.gap, Some(Gap::Unanswered | Gap::Cannot(_)))
         || found
             .intent
             .clauses

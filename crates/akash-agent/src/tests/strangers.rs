@@ -81,6 +81,60 @@ fn ids(answer: &Answer) -> Vec<&str> {
     ids.collect()
 }
 
+#[test]
+fn evidence_from_the_same_sender_and_the_same_record_is_required() {
+    let one = person("Mira", "mira@islet.example");
+    let two = person("Vela", "vela@shore.example");
+    let make = |who| {
+        letter(
+            "coral",
+            who,
+            "Coral samples",
+            "The coral samples are ready.",
+        )
+    };
+    let mailbox = |who| {
+        Arc::new(World::new(vec![
+            letter(
+                "water",
+                one.clone(),
+                "Water samples",
+                "We tested the water today.",
+            ),
+            make(who),
+        ]))
+    };
+    let asked = "Is there mail from Mira about coral?";
+    let no = ask(&mailbox(two), asked);
+    assert!(no.plan().is_none() && no.stays_local());
+    assert_eq!(ids(&ask(&mailbox(one.clone()), asked)), ["coral"]);
+}
+
+#[test]
+fn evidence_for_a_document_date_depends_on_which_date_was_asked_for() {
+    let permit = |text: &str| {
+        let mut item = item(
+            "permit",
+            "Mooring permit",
+            1,
+            ItemBody::Note(Note { text: text.into() }),
+        );
+        item.created_ms -= 3 * 24 * HOUR;
+        Arc::new(World::new(vec![item]))
+    };
+    let world = permit("The mooring permit expires on Thursday.");
+    let expires = "When does the mooring permit expire?";
+    assert!(
+        said(&world, expires).contains("Thursday"),
+        "{}",
+        said(&world, expires)
+    );
+    let other = permit("We met on Thursday. This permit does not expire.");
+    assert!(ask(&other, expires).plan().is_none());
+    assert!(said(&world, "When was the mooring permit created?").contains("Saturday"));
+    assert!(said(&world, "When was the mooring permit edited?").contains("today"));
+}
+
 /// Everything AkashOS says in its own voice for this request.
 fn copy(world: &Arc<World>, request: &str) -> Vec<String> {
     let answer = ask(world, request);

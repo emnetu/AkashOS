@@ -310,7 +310,7 @@ impl Answer {
                 };
                 (0..asked.len()).any(|at| bound(at) && missing.contains(&asked[at]))
             }
-            Some(Gap::Cannot(_)) => true,
+            Some(Gap::Unanswered | Gap::Cannot(_)) => true,
             _ => self.plan().is_some(),
         }
     }
@@ -653,6 +653,9 @@ impl Answer {
         }
         if self.gap == Some(Gap::Unknown) {
             return UNKNOWN.into();
+        }
+        if self.gap == Some(Gap::Unanswered) {
+            return "Nothing in the available items answers that question".into();
         }
         // "No unread email" would not be true.
         if let Some(unshown) = self.unshown() {

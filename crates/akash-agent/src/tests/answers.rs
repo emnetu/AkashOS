@@ -16,6 +16,108 @@ fn ask(world: &std::sync::Arc<World>, request: &str) -> Answer {
     Answer::read(world, request, TODAY, None)
 }
 
+#[test]
+fn evidence_for_the_subject_does_not_establish_a_different_fact() {
+    let world = world(TODAY);
+    for q in [
+        "Did I get an email from Dad about invoices?",
+        "Open tasks about the coffee receipt",
+        "Is there a task for paying for the train?",
+        "Is Theo free tomorrow morning?",
+        "Who has opened my email?",
+        "Did somebody open the notes from the hall?",
+        "Did Kenji read the email?",
+        "What is Theo's phone number?",
+        "When does the Kura Hall contract expire?",
+        "What time does the shop open?",
+        "Did the studio close early?",
+        "Is the dentist open?",
+        "Can I smoke in the hall?",
+        "What size are my shoes?",
+        "Who took the picture on the hillside?",
+    ] {
+        let answer = ask(&world, q);
+        assert!(answer.plan().is_none(), "{q}: {:?}", answer.plan());
+        assert!(answer.stays_local() && answer.hits.is_empty(), "{q}");
+        assert!(answer.followups().is_empty(), "{q}");
+        let glance = Answer::glance(&world, q, TODAY, None, 1);
+        assert_eq!(
+            glance.headline.as_deref(),
+            Some(answer.notice().title.as_str()),
+            "{q}"
+        );
+        assert!(
+            glance.hits.is_empty() && glance.suggestions.is_empty() && glance.offers.is_empty(),
+            "{q}"
+        );
+    }
+}
+
+#[test]
+fn evidence_for_a_field_or_literal_mention_is_enough() {
+    let world = world(TODAY);
+    for (q, id, text) in [
+        ("When do we fly back?", "event-flight-home", "11:10"),
+        (
+            "Unread emails about the dentist",
+            "email-dentist-reminder",
+            "dentist",
+        ),
+        (
+            "When was the Kura Hall contract edited?",
+            "file-kura-contract",
+            "19 November",
+        ),
+        (
+            "What time does the loading door shut?",
+            "email-kura-loading",
+            "11:00",
+        ),
+        (
+            "What is Theo's email address?",
+            "email-brass-delay",
+            "theo@lindqvist.example",
+        ),
+        (
+            "Do I have mail from Kenji about the headcount?",
+            "email-venue-headcount",
+            "headcount",
+        ),
+        (
+            "What revision is the hinge drawing?",
+            "file-hinge-drawing",
+            "Rev F",
+        ),
+        (
+            "The drawing Theo took to revision F",
+            "file-hinge-drawing",
+            "Rev F",
+        ),
+        ("Find text about shadows", "note-kura-visit", "shadows"),
+        ("What was my reasoning behind 240?", "note-pricing", "240"),
+        (
+            "What fraction of site visits became preorders?",
+            "metric-conversion",
+            "daily average",
+        ),
+    ] {
+        let answer = ask(&world, q);
+        let view = view(&answer).unwrap_or_else(|| panic!("{q}: {}", answer.notice().title));
+        assert_eq!(view.cards[0].items[0].id.as_str(), id, "{q}");
+        assert!(
+            view.summary.as_deref().is_some_and(|s| s.contains(text)),
+            "{q}: {:?}",
+            view.summary
+        );
+        let glance = Answer::glance(&world, q, TODAY, None, 0);
+        assert_eq!(
+            glance.hits.first().map(|hit| hit.item.id.as_str()),
+            Some(id),
+            "{q}"
+        );
+    }
+}
+
 fn all() -> impl Iterator<Item = String> {
     let cases = cases(include_str!("requests.txt"), TODAY);
     cases.into_iter().filter_map(|case| {

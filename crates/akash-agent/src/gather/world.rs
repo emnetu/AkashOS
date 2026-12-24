@@ -745,12 +745,17 @@ impl World {
             return;
         }
         let known = |role: &[Word]| {
-            let says = |p: &&Part| {
+            let says = |p: &Part| {
                 let sure = |w: &Word| p.echoes.iter().any(|(e, s)| *s > 0.5 && *e == w.stem);
                 role.iter().any(sure) || role.iter().any(|w| kin(&w.stem, &stem(&p.said)) > 0.0)
             };
             let heavy = clause.parts.iter().filter(topic).filter(|p| p.gain > 0.2);
-            heavy.filter(says).count()
+            // A job title may tell us who takes photos in general. It
+            // doesn't establish who took a particular one.
+            if heavy.clone().any(|p| p.weighs() && !runs(p) && !says(p)) {
+                return 0;
+            }
+            heavy.filter(|p| says(p)).count()
         };
         let roles = self.people.iter().enumerate().filter(|(_, p)| p.human);
         let roles = roles.map(|(i, p)| (i, read(p.person.role.as_deref().unwrap_or_default())));

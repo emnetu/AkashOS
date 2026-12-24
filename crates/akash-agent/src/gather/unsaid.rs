@@ -3,15 +3,20 @@
 //! A word may be missing when several others fit. An unknown subject or one passing
 //! mention on its own gives too little evidence to show an answer.
 
-use akash_proto::{Item, ItemKind};
+use akash_proto::{Item, ItemBody, ItemKind};
 
 use super::{
     Finder, Found, Gap,
-    facts::{Quantity, names_a_quantity, passages},
+    facts::{Given, Quantity, document_date, names_a_quantity, passages},
     fit::FOUND,
 };
 use crate::{
-    intent::{Intent, Need, Part, lexicon::lexicon, words::Word},
+    intent::{
+        Asks, Clause, Intent, Need, Part, State,
+        lexicon::lexicon,
+        when,
+        words::{self, Word},
+    },
     offer::is_name,
 };
 
@@ -37,8 +42,133 @@ pub(crate) fn asks(request: &str) -> bool {
 }
 
 impl Finder<'_> {
+    /// A timestamp, sender or status is evidence about that field only.
+    /// Don't let it stand in for a different fact about the same object.
+    fn unsupported(&self, request: &str, intent: &Intent, clause: &Clause, found: &Found) -> bool {
+        let says = |names: &[&str]| {
+            clause
+                .parts
+                .iter()
+                .any(|p| names.contains(&p.said.as_str()))
+        };
+        if clause.asks(Asks::Contact)
+            && says(&["phone", "telephone", "mobile"])
+            && says(&["number"])
+        {
+            // The address on a message is never a phone number.
+            return true;
+        }
+        // Invitations on this calendar don't give us somebody else's calendar.
+        if clause.asks(Asks::Free) && (clause.who().is_some() || clause.topics().next().is_some()) {
+            return true;
+        }
+        if asks(request) {
+            let words = words::read(request);
+            if self.asks_who_read(&words) {
+                return true;
+            }
+            // "Can I swim at the hotel?" asks about swimming, even if the
+            // verb is unfamiliar. A reservation on its own can't say yes.
+            if let [first, who, action, ..] = words.as_slice()
+                && matches!(first.text.as_str(), "can" | "could" | "may")
+                && matches!(who.text.as_str(), "i" | "we")
+                && clause.parts.iter().any(|p| {
+                    p.doing
+                        && p.said == action.text
+                        && p.cost > 0.0
+                        && !found
+                            .groups
+                            .iter()
+                            .flat_map(|g| &g.items)
+                            .any(|&i| self.explains(p, i) >= FOUND)
+                })
+            {
+                return true;
+            }
+        }
+        let Some(first) = found.groups.first() else {
+            return false;
+        };
+        if clause.asks(Asks::When) && matches!(first.kind, ItemKind::File | ItemKind::Note) {
+            return document_date(clause, self.item(first.items[0]), self.day).is_none();
+        }
+        if clause.asks(Asks::Who) && first.kind == ItemKind::Media {
+            return true;
+        }
+        if clause.asks(Asks::HowBig)
+            && first.kind == ItemKind::Media
+            && !clause.kinds().any(|kind| kind == ItemKind::Media)
+        {
+            return true;
+        }
+        // A date on the calendar or on a letter doesn't establish opening hours.
+        let hours = matches!(
+            intent.opening.as_str(),
+            "is" | "are" | "was" | "were" | "did" | "will"
+        ) || clause.asks(Asks::When);
+        if (hours && says(&["open", "closed", "close"])
+            || says(&["opening", "closing"]) && says(&["hours"]))
+            && !clause.has(State::Open)
+            && !clause.kinds().any(|kind| kind == ItemKind::Todo)
+        {
+            let item = self.item(first.items[0]);
+            return !passages(item)
+                .into_iter()
+                .flat_map(super::facts::split)
+                .any(|line| {
+                    let words = words::read(line);
+                    words.iter().any(|w| when::clock(&w.text).is_some())
+                        && words.iter().any(|w| {
+                            matches!(w.stem.as_str(), "open" | "clos" | "shut" | "door" | "hour")
+                        })
+                });
+        }
+        first.kind == ItemKind::Todo
+            && clause.has(State::Open)
+            && !clause
+                .parts
+                .iter()
+                .any(|p| p.need == Need::Kind(ItemKind::Todo) && !p.said.is_empty())
+            && clause.topics().any(|p| {
+                !lexicon().aside(&p.said) && first.items.iter().all(|&i| self.explains(p, i) < 0.6)
+            })
+    }
+
+    /// Mail has a local unread flag. Neither it nor a document has a
+    /// history of who else opened it.
+    fn asks_who_read(&self, words: &[Word]) -> bool {
+        let first = words.first().map_or("", |w| w.text.as_str());
+        let read = |w: &Word| {
+            matches!(w.text.as_str(), "read" | "opened" | "seen" | "viewed")
+                || w.text == "open" && matches!(first, "did" | "does" | "do")
+        };
+        let Some(at) = words.iter().position(read) else {
+            return false;
+        };
+        let before = &words[..at];
+        let someone = |w: &Word| {
+            matches!(
+                w.text.as_str(),
+                "who" | "someone" | "somebody" | "anyone" | "anybody" | "they" | "he" | "she"
+            ) || !w.owner && self.world.person(w).is_some()
+        };
+        before.iter().any(someone)
+            && !before
+                .iter()
+                .any(|w| matches!(w.text.as_str(), "i" | "we" | "will" | "should"))
+    }
+
     /// A kind, date or state may narrow the search. It cannot explain an unknown subject.
-    pub(super) fn unsaid(&self, request: &str, intent: &Intent, found: Found) -> Found {
+    pub(super) fn unsaid(&self, request: &str, intent: &Intent, mut found: Found) -> Found {
+        let unanswered = || Found {
+            gap: Some(Gap::Unanswered),
+            ..Found::default()
+        };
+        if let [clause] = intent.clauses.as_slice()
+            && self.unsupported(request, intent, clause, &found)
+        {
+            return unanswered();
+        }
         if matches!(found.gap, Some(Gap::Unknown | Gap::Cannot(_)))
             || found.groups.is_empty() && matches!(found.gap, Some(Gap::Unmatched(_)))
         {
@@ -66,6 +196,7 @@ impl Finder<'_> {
         let mut explained = std::collections::HashSet::new();
         let mut missing = vec![];
         let mut unknown = false;
+        let mut indirect = false;
         for part in parts {
             let best = shown().map(|i| self.explains(part, i)).fold(0.0, f32::max);
             if best >= 0.5 {
@@ -76,7 +207,13 @@ impl Finder<'_> {
                 continue;
             }
             let word = Word::new(&part.said);
-            if lexicon().aside(&part.said) || self.world.everywhere(&word.stem) {
+            // An explicit number is a constraint, not one more word that two
+            // matches can outweigh. Counts, bounds and dates have their own parts.
+            let literal = part.said.chars().all(|c| c.is_ascii_digit()) && !part.said.is_empty();
+            if literal && best < FOUND && !found.groups.is_empty() {
+                return unanswered();
+            }
+            if !single && lexicon().aside(&part.said) || self.world.everywhere(&word.stem) {
                 continue;
             }
             if best >= FOUND && (!single || best > 0.56) {
@@ -87,8 +224,22 @@ impl Finder<'_> {
             if self.directly_answers(part, intent, &found) {
                 continue;
             }
+            if self.corroborated(part, intent, &found, literal) {
+                indirect = true;
+                continue;
+            }
             unknown |= !self.world.knows(&word.stem) && lexicon().senses(&[word]).is_none();
             missing.push(part.said.clone());
+        }
+        // In "open tasks about the invoice", the kind and state cannot
+        // make up for the missing subject. The same goes for a sender.
+        if !missing.is_empty()
+            && !found.groups.is_empty()
+            && let [clause] = intent.clauses.as_slice()
+            && (clause.who().is_some() || clause.kinds().next().is_some())
+            && needs_subject(request, &missing)
+        {
+            return unanswered();
         }
         if !missing.is_empty() && (unknown || explained.len() < 2) {
             return unmatched(missing);
@@ -106,7 +257,55 @@ impl Finder<'_> {
                 ..Found::default()
             };
         }
+        // Keep a match recovered from secondary evidence on this computer.
+        found.guess |= indirect;
         found
+    }
+
+    /// A matching word alone may be weak. An event supplies the time of the
+    /// activity named in its title, and a literal search asks for a mention.
+    fn corroborated(&self, part: &Part, intent: &Intent, found: &Found, literal: bool) -> bool {
+        let [group] = found.groups.as_slice() else {
+            return false;
+        };
+        let clause = &group.clause;
+        let text = clause.parts.iter().any(|p| {
+            matches!(
+                p.said.as_str(),
+                "text" | "mention" | "mentions" | "mentioning" | "contains" | "containing"
+            )
+        });
+        let stem = words::stem(&part.said);
+        group.items.iter().any(|&i| {
+            if (text || literal) && self.world.uses(i, &[(stem.clone(), 1.0)]) >= FOUND {
+                return true;
+            }
+            if let Some(alias) = revision_alias(&part.said)
+                && mentions(self.item(i), alias)
+            {
+                return true;
+            }
+            match &self.item(i).body {
+                ItemBody::Event(_) => {
+                    intent.asks(Asks::When) && part.doing && self.world.heads(i, &part.echoes)
+                }
+                ItemBody::Metric(m) => {
+                    Given::asked(&part.said) == Some(Given::Share) && Given::Share.fits(&m.unit)
+                        || m.goal.is_some()
+                            && clause.asks(Asks::Goal)
+                            && matches!(part.said.as_str(), "above" | "below")
+                }
+                ItemBody::Todo(t) if part.said == "project" => {
+                    t.project.as_ref().is_some_and(|project| {
+                        let name = words::read(project);
+                        clause
+                            .topics()
+                            .any(|p| name.iter().any(|w| w.stem == words::stem(&p.said)))
+                    })
+                }
+                _ => false,
+            }
+        })
     }
 
     fn directly_answers(&self, part: &Part, intent: &Intent, found: &Found) -> bool {
@@ -151,6 +350,17 @@ impl Finder<'_> {
     }
 }
 
+fn needs_subject(request: &str, missing: &[String]) -> bool {
+    let words = words::read(request);
+    let mut after = words.iter().skip_while(|w| {
+        !matches!(
+            w.text.as_str(),
+            "about" | "regarding" | "mention" | "mentions" | "mentioned" | "containing" | "for"
+        )
+    });
+    after.any(|w| missing.contains(&w.text))
+}
+
 /// Paths, flags and revision names lose their meaning if split up or autocorrected.
 pub(crate) fn identifiers(request: &str) -> impl Iterator<Item = String> + '_ {
     let mut words = request
@@ -177,15 +387,29 @@ pub(crate) fn identifiers(request: &str) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+fn revision_alias(name: &str) -> Option<&'static str> {
+    match name {
+        "rev" => Some("revision"),
+        "revision" => Some("rev"),
+        _ => None,
+    }
+}
+
 fn mentions(item: &Item, name: &str) -> bool {
+    let alias = name
+        .split_once(' ')
+        .and_then(|(mark, code)| Some(format!("{} {code}", revision_alias(mark)?)));
     std::iter::once(item.title.as_str())
         .chain(passages(item))
         .any(|line| {
             let line = line.to_lowercase();
             let edge = |c: char| c.is_alphanumeric() || c == '_';
-            line.match_indices(name).any(|(start, _)| {
-                !line[..start].ends_with(edge) && !line[start + name.len()..].starts_with(edge)
-            })
+            let has = |name: &str| {
+                line.match_indices(name).any(|(start, _)| {
+                    !line[..start].ends_with(edge) && !line[start + name.len()..].starts_with(edge)
+                })
+            };
+            has(name) || alias.as_deref().is_some_and(has)
         })
 }
 
