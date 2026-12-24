@@ -31,7 +31,7 @@
   --w-ground: var(--wall);
   --w-sheet: var(--surface);
   --w-over: var(--rule);
-  --w-lift: 0 0.5rem 1.75rem rgba(var(--tint-dark), 0.22);
+  --w-lift: 0 2px 5px rgba(var(--tint-dark), .1), 0 14px 36px -10px rgba(var(--tint-dark), .27);
 
   --w-ink: var(--ink);
   --w-ink-2: var(--quiet);

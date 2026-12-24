@@ -151,21 +151,21 @@ const reviewPanel = page => page.getByRole("region", { name: "Review the result"
 
 export async function reviewChoice(page, includeExtra) {
   const panel = reviewPanel(page);
-  const requested = panel.getByRole("button", { name: /^(?:Apply: )?Put in what you asked for$/i });
+  const requested = panel.getByRole("button", { name: new RegExp(`^Apply 1 change to ${RegExp.escape(projectName)}$`, "i") });
   const all = panel.getByRole("button", {
-    name: new RegExp(`^(?:Apply: )?Put it all into ${RegExp.escape(projectName)}$`, "i"),
+    name: new RegExp(`^Apply all to ${RegExp.escape(projectName)}$`, "i"),
   });
   const consent = panel.getByRole("checkbox", {
-    name: new RegExp(`^Include what you didn['’]t ask for: ${RegExp.escape(unmentioned)}$`, "i"),
+    name: new RegExp(`^Include additional changes: ${RegExp.escape(unmentioned)}$`, "i"),
   });
   await show(requested.or(all), "the review decision");
   assert(await onScreen(requested) && await requested.isEnabled() && !await all.isVisible(),
-    "Review does not default to putting in only what I asked for.");
+    "Review does not default to excluding additional changes.");
   assert(await onScreen(consent) && !await consent.isChecked(),
     `Expected an unchecked choice naming ${unmentioned}.`);
   if (!includeExtra) return requested;
   await consent.click();
-  await show(all, `Put it all into ${projectName}`);
+  await show(all, `Apply all to ${projectName}`);
   assert(await consent.isChecked() && await onScreen(all) && await all.isEnabled(),
     "Including the named extra file did not offer both changes.");
   return all;
@@ -184,7 +184,7 @@ export async function readChanges(page, changes, photo, untouched) {
     const name = extra ? "Show the lines for change 2" : "Show the lines for sentence 1";
     const row = sentences.getByRole("button", { name, exact: true });
     assert(await onScreen(row), `No visible "${name}" row.`);
-    if (extra) assert(await row.filter({ hasText: /you didn['’]t ask for this/i }).filter({ hasText: unmentioned }).isVisible(),
+    if (extra) assert(await row.filter({ hasText: /missing from agent report/i }).filter({ hasText: unmentioned }).isVisible(),
       "The warning does not name the unrequested file.");
     await row.press("Enter");
     await untouched();

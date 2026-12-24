@@ -35,6 +35,8 @@ pub struct Sheet {
     corner: StoredValue<Point>,
     /// The project whose card lies where the project stands.
     held: StoredValue<Option<Key>>,
+    /// Remember which surface the pointer entered so reversing the zoom uses the same bounds.
+    from_preview: StoredValue<Option<Key>>,
     left: StoredValue<Left>,
     pub rows: RwSignal<Rows>,
 }
@@ -53,6 +55,7 @@ impl Sheet {
             node: StoredValue::new_local(None),
             corner: StoredValue::new(Point::default()),
             held: StoredValue::new(None),
+            from_preview: StoredValue::new(None),
             left: StoredValue::new(Left::default()),
             rows: RwSignal::new(Rows::default()),
         }
@@ -105,7 +108,10 @@ impl Sheet {
     /// name on the card is the name there, and what is below it is what is below it there.
     fn sides(self, world: World, place: Place, card: Rect) -> ((Side, Side), (Side, Side)) {
         let (there, head) = (world.contents(place), world.heading(place));
-        let named = self.named(place.key).unwrap_or(card.bottom());
+        let named = self
+            .named(place.key)
+            .unwrap_or(card.bottom())
+            .clamp(card.y, card.bottom());
         let across = |rect: Rect| [rect.x, rect.x, rect.right()];
         // A card with only a name says nothing about what is below it.
         let is_more = card.bottom() - named > GAP;
@@ -149,6 +155,7 @@ impl Sheet {
 
     /// Lays the sheet so that the card of a place is where the place stands.
     pub fn hold(self, world: World, place: Place) {
+        self.from_preview.set_value(None);
         let card = self.cards().into_iter().find(|(key, _)| *key == place.key);
         let on_sheet = match card {
             Some((_, card)) => Point {
@@ -174,12 +181,30 @@ impl Sheet {
         let Some((place, card, at)) = self.pointed(world, pointer) else {
             return;
         };
+        let preview = self
+            .preview()
+            .filter(|(_, rect)| *rect == card)
+            .map(|(key, _)| key);
+        self.from_preview.set_value(preview);
         let (on_card, there) = self.sides(world, place, card);
         let in_world = Point {
             x: same_spot(at.x, on_card.0, there.0, 1.0 / FAR),
             y: same_spot(at.y, on_card.1, there.1, 1.0 / FAR),
         };
         self.lay(world, place.key, at, in_world);
+    }
+
+    /// The repository pane sits outside the index row's box.
+    fn preview(self) -> Option<(Key, Rect)> {
+        let node = self.node.get_value()?;
+        let row = node.query_selector(".w-card[data-preview]").ok()??;
+        let pane = row.query_selector(".w-nearby").ok()??;
+        let heading = pane.query_selector(".w-preview").ok()??;
+        if heading.get_bounding_client_rect().width() == 0.0 {
+            return None;
+        }
+        let key = row.id().strip_prefix("card-")?.parse().ok()?;
+        Some((key, lies_on(&node)(&pane)))
     }
 
     /// The project whose card is under the pointer or closest to it, the card, and the spot
@@ -196,6 +221,9 @@ impl Sheet {
             let down = (card.y - at.y).max(at.y - card.bottom()).max(0.0);
             across.hypot(down)
         };
+        if let Some((key, pane)) = self.preview().filter(|(_, pane)| from(pane) == 0.0) {
+            return Some((world.place(key)?, pane, at));
+        }
         let cards = self.cards().into_iter();
         let (key, card) = cards.min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b)))?;
         Some((world.place(key)?, card, at))
@@ -205,7 +233,10 @@ impl Sheet {
     /// points at, as the project did.
     pub fn leave(self, world: World, place: Place, pointer: Point) {
         let card = self.cards().into_iter().find(|(key, _)| *key == place.key);
-        let Some((_, card)) = card else {
+        let preview = self
+            .preview()
+            .filter(|(key, _)| *key == place.key && self.from_preview.get_value() == Some(*key));
+        let Some((_, card)) = preview.or(card) else {
             return self.hold(world, place);
         };
         let (on_card, there) = self.sides(world, place, card);

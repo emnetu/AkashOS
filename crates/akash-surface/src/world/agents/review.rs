@@ -59,7 +59,15 @@ pub(super) fn open(crew: Crew, id: &RunId) {
             id: format!("agents/review/{}", id.0),
             title: format!("{} · {}", in_short(&run.task), crew.label(&run)),
             line: format!("{} · Result", run.project),
-            body: areas::Body::Agents(Body::Review(id.clone())),
+            body: areas::Body::Agents(Body::Review {
+                id: id.clone(),
+                // Use a clear column when one can hold the review. This keeps the
+                // editor in view on wide displays, including when the receipt replaces it.
+                width: crew
+                    .world
+                    .widest()
+                    .clamp(crate::world::layout::READING, 1320.0),
+            }),
         },
     );
 }
@@ -97,7 +105,7 @@ impl Desk {
         // The receipt is a few lines, so it stands beside the work instead of hiding it.
         let width = match page {
             Page::Receipt(..) => RECEIPT,
-            _ => super::Body::Review(self.id.get_value()).size().w,
+            _ => self.thing.body.with_value(|body| body.size().w),
         };
         if self.page.try_set(page).is_none() {
             self.crew.world.becomes(self.thing, width);
@@ -300,9 +308,7 @@ fn receipt(desk: Desk, result: &RunResult, decision: Option<Take>) -> AnyView {
             )
         });
     let message = match decision {
-        Some(Take::Asked) if applied => {
-            "You put in the changes you chose. What you didn’t ask for stayed out."
-        }
+        Some(Take::Asked) if applied => "Selected changes applied. Additional changes excluded.",
         Some(Take::All)
             if applied
                 && result
@@ -426,9 +432,9 @@ fn decisions(
                 .map(|&at| read.review.blocks[at as usize].path.as_str())
                 .collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ");
             let reason = if read.together {
-                Some("These changes depend on one another. You can put in all of them or nothing.")
+                Some("These changes depend on each other and must be applied together.")
             } else if initial == Take::Nothing {
-                Some("None of these changes was asked for.")
+                Some("All changes require explicit approval.")
             } else {
                 None
             };
@@ -441,7 +447,7 @@ fn decisions(
                             replace.set(false);
                             take.set(if event_target_checked(&e) { Take::All } else { initial });
                         } />
-                    " Include what you didn’t ask for: " <bdi>{paths}</bdi>
+                    " Include additional changes: " <bdi>{paths}</bdi>
                 </label>
             }
         });
@@ -470,12 +476,12 @@ fn decisions(
             view! { <div class="w-agents-permissions">{choices}</div> }
         });
         let label = Memo::new(move |_| {
-            if take.get() == Take::Asked {
-                "Put in what you asked for".to_owned()
-            } else if selection.with(|s| s.withheld) {
-                format!("Put selected changes into {project}")
+            if take.get() == Take::Asked || selection.with(|s| s.withheld) {
+                let count = selection.with(|s| s.request.blocks.len());
+                let unit = if count == 1 { "change" } else { "changes" };
+                format!("Apply {count} {unit} to {project}")
             } else {
-                format!("Put it all into {project}")
+                format!("Apply all to {project}")
             }
         });
         view! {
@@ -496,7 +502,6 @@ fn decisions(
                     on:click=move |_| more.reveal(at)>{more::notice(s.unshown)}</button>
             }))}
             <button class=move || if selection.with(|s| s.request.blocks.is_empty()) { "secondary" } else { "primary" }
-                aria-label=move || if take.get() == Take::Asked { label.get() } else { format!("Apply: {}", label.get()) }
                 disabled=move || desk.pending() || take.get() == Take::Nothing
                     || !selection.with(|s| s.ready(replace.get()))
                 on:click=move |e| if e.is_trusted() && e.detail() < 2 && take.get_untracked() != Take::Nothing {
@@ -548,14 +553,14 @@ fn decisions(
                 on:click=move |e| if e.is_trusted() && e.detail() < 2 { send(); }>
                 <Keys of="Enter" attr:class="w-agents-enter" attr:aria-hidden="true" /> "Send it back"
             </button>
-            {practice.then(|| view! { <small>"Practice only. It follows its script, not your words."</small> })}
+            {practice.then(|| view! { <small>"Practice run · Scripted responses only."</small> })}
             <span role="status">{ask}</span>
         </div>
         {apply}
         <button class=move || if selection.with(|s| s.request.blocks.is_empty()) { "primary" } else { "secondary" }
             disabled=move || desk.pending()
             on:click=move |e| if e.is_trusted() && e.detail() < 2 { decide.run(Take::Nothing); }>
-            "Put nothing in, and close it"
+            "Reject changes"
         </button>
         {(!accept && !read.review.blocks.is_empty()).then(|| desk.again())}
     }

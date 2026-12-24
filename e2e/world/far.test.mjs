@@ -3,7 +3,7 @@
 //   node --test e2e/world/
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
-import { browser, clean, leave, open, ready, still, where } from "./window.mjs";
+import { browser, clean, first, leave, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
@@ -142,3 +142,44 @@ test("What is asked for stands out where it is, and the rest can't be hit by mis
   assert.equal(await page.locator(".w-far [data-missed]").count(), 0);
   clean(page);
 });
+
+// Run against an isolated service with two disposable projects. The fixture
+// exercises the shared sheet but has no real repository previews.
+test("The preview owns its zoom target and its agent, independently of the row beside it",
+  { skip: process.env.WORLD_NAVIGATOR !== "1" }, async () => {
+    const page = await open(chrome, { hash: "#next", before: first, width: 1280, height: 720 });
+    await ready(page);
+    await still(page);
+    const rows = page.locator(".w-card:not([data-desk])");
+    const firstRow = rows.nth(0), secondRow = rows.nth(1);
+    const preview = row => row.getByRole("button", { name: "Preview project", exact: true });
+    const key = row => row.getAttribute("data-id");
+    await preview(secondRow).click();
+    assert.equal(await preview(secondRow).getAttribute("aria-pressed"), "true");
+    assert(await secondRow.locator(".w-preview").isVisible());
+    await preview(firstRow).click();
+    const pane = await firstRow.locator(".w-nearby").boundingBox();
+    const second = await secondRow.boundingBox();
+    const y = second.y + second.height / 2;
+    assert(y > pane.y && y < pane.y + pane.height);
+    const zoom = async delta => {
+      await page.keyboard.down("Control");
+      for (let turn = 0; turn < 4; turn++) await page.mouse.wheel(0, delta);
+      await page.keyboard.up("Control");
+      await still(page);
+    };
+    await page.mouse.move(pane.x + pane.width / 2, y);
+    await zoom(-100);
+    assert.equal((await where(page)).inside, await key(firstRow));
+    await zoom(100);
+    assert(!(await page.locator(".w[data-near]").count()));
+    const returned = await firstRow.locator(".w-nearby").boundingBox();
+    for (const axis of ["x", "y"]) assert(Math.abs(pane[axis] - returned[axis]) <= 1, axis);
+    await preview(secondRow).click();
+    const name = await secondRow.locator(".w-preview-name > span").innerText();
+    await secondRow.getByRole("button", { name: "New agent" }).click();
+    const form = page.getByRole("region", { name: "Before the agent starts" });
+    await form.waitFor();
+    assert.equal(await form.locator("select[aria-label=Project] option:checked").innerText(), name);
+    clean(page);
+  });

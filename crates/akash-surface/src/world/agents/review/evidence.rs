@@ -42,8 +42,8 @@ fn words(part: &Part, read: &Reading) -> AnyView {
     let Some(sentence) = &part.sentence else {
         let block = &read.review.blocks[part.blocks[0] as usize];
         return view! {
-            <strong>"You didn’t ask for this"</strong>
-            <span><bdi>{block.path.clone()}</bdi> " · No sentence names these lines."</span>
+            <strong>"Missing from agent report"</strong>
+            <span><bdi>{block.path.clone()}</bdi></span>
         }
         .into_any();
     };
@@ -56,7 +56,7 @@ fn words(part: &Part, read: &Reading) -> AnyView {
         .as_ref()
         .map(|said| view! { <span><q dir="auto">{said.0.clone()}</q></span> });
     let unasked = sentence.unasked.as_ref().map(|said| view! {
-        <span><strong>"You didn’t ask for this"</strong> " · " <q dir="auto">{said.0.clone()}</q></span>
+        <span><strong>"Agent flagged as out of scope"</strong> " · " <q dir="auto">{said.0.clone()}</q></span>
     });
     let needs = (!sentence.needs.is_empty()).then(|| {
         let numbers = sentence
@@ -217,7 +217,7 @@ pub(super) fn show(
             {since} {later}
             <p><strong>{says}</strong>
                 {(count > 0).then(|| view! {
-                    <span class="w-agents-quiet">" · " <kbd>"↑ ↓"</kbd> " Choose " <kbd>"→"</kbd> " Into its lines"</span>
+                    <span class="w-agents-quiet">" · " <kbd>"↑ ↓"</kbd> " Inspect " <kbd>"→"</kbd> " View diff"</span>
                 })}
             </p>
             {super::super::model(&run.by)}
@@ -226,7 +226,7 @@ pub(super) fn show(
             })}
             {not_done}
             {run.report.as_ref().map(|report| view! { <p class="w-agents-said"><q dir="auto">{report.0.clone()}</q></p> })}
-            <p class="w-agents-quiet">"Nobody has tried it yet: agents can’t run anything."</p>
+            <p class="w-agents-quiet">"Checks not run by the agent."</p>
         </div>
     }.into_any();
 
@@ -246,7 +246,7 @@ pub(super) fn show(
                     place(at, block, more)
                 }).collect_view();
                 view! {
-                    <p><kbd>"←"</kbd> " To the sentences"</p>
+                    <p><kbd>"←"</kbd> " Back to report"</p>
                     {part.blocks.is_empty().then(|| view! { <p>"No lines to show."</p> })}
                     {blocks}
                 }.into_any()

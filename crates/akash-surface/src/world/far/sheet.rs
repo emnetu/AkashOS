@@ -28,7 +28,21 @@ pub fn Everything() -> impl IntoView {
             world.far.carry(node);
         }
     });
+    let preview = RwSignal::new(None);
+    let selected = Memo::new(move |_| {
+        let key = preview.get().or_else(|| world.at.get().place);
+        world.places.with(|places| {
+            let mut projects = places.iter().filter(|p| !p.desk);
+            projects
+                .clone()
+                .find(|p| Some(p.key) == key)
+                .or_else(|| projects.next())
+                .map(|p| p.key)
+        })
+    });
     let shared = Shared {
+        preview,
+        selected,
         needs: Memo::new(move |_| flag::needs(world)),
         named: Memo::new(move |_| world.asking.names(world)),
     };
@@ -60,6 +74,7 @@ pub fn Everything() -> impl IntoView {
             aria-label="All projects"
             node_ref=node
             data-form=form
+            data-browser=move || !world.sample && (1..super::rows::MANY).contains(&count.get())
             inert=move || world.inside.get()
             on:pointerover=point
             on:pointerleave=move |_| pointed.set(None)
