@@ -7,7 +7,7 @@ use akash_proto::{
 };
 
 use super::{
-    rows::{Did, Done, Row},
+    rows::{Did, Row},
     says::{Part, number, own},
 };
 
@@ -39,8 +39,7 @@ pub fn can_go_in(pull: &PullRequest, ways: &[MergeWay]) -> bool {
 /// All there is to press for this one. Empty as soon as it was decided.
 pub fn acts(row: &Row, ways: &[MergeWay], places: &PullPlaces, did: Option<&Did>) -> Vec<Act> {
     let pull = &row.pull;
-    let answered = did.is_some_and(|did| did.what == Done::Answered);
-    if row.is_gone || (did.is_some() && !answered) {
+    if row.is_gone || did.is_some() {
         return Vec::new();
     }
     let merge = ways.first().map(|way| merge(pull, *way));
@@ -146,5 +145,134 @@ fn close(pull: &PullRequest, places: &PullPlaces) -> Act {
         label: format!("Close {}", pull.number),
         says: vec![own(format!("Without merging.{freed}"))],
         waits: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use akash_proto::PullVerdict;
+
+    use super::super::{
+        rows::{Done, after},
+        samples::{checks, list, pull, review, went_in},
+    };
+    use super::*;
+
+    const THREE: PullPlaces = PullPlaces {
+        taken: 3,
+        most: Some(3),
+    };
+
+    fn row(pull: PullRequest) -> Row {
+        let mut list = list(&[]);
+        list.mine.push(pull);
+        after(&[], &list, false).remove(0)
+    }
+
+    /// Every label, with an `x` behind it if it waits for something, and what it says.
+    fn told(pull: PullRequest, ways: &[MergeWay], places: &PullPlaces) -> Vec<String> {
+        let plain = |part: &Part| match part {
+            Part::Own(text) => text.clone(),
+            Part::Name(name) | Part::Branch(name) => format!("<{name}>"),
+        };
+        let one = |act: Act| {
+            let says: String = act.says.iter().map(plain).collect();
+            let waits = if act.waits { " x" } else { "" };
+            format!("{}{waits}: {says}", act.label)
+        };
+        let acts = acts(&row(pull), ways, places, None);
+        acts.into_iter().map(one).collect()
+    }
+
+    #[test]
+    fn a_finished_one_can_be_merged_and_says_what_that_does() {
+        let free = PullPlaces::default();
+        assert_eq!(
+            told(pull(31), &[MergeWay::Squash], &free),
+            [
+                "Merge 31: Adds it to <main> as one commit. A second pull request can take it back.",
+                "Send it back: Only <Dunlin> reads it, nothing appears on GitHub.",
+                "Close 31: Without merging.",
+            ]
+        );
+        assert!(can_go_in(&pull(31), &[MergeWay::Squash]));
+        let commits = told(pull(31), &[MergeWay::Rebase], &free).remove(0);
+        assert!(commits.starts_with("Merge 31: Adds its 3 commits one by one to <main>."));
+    }
+
+    #[test]
+    fn what_a_merge_waits_for_is_said_and_it_stays_where_it_is() {
+        let waits = |change: fn(&mut PullRequest)| {
+            let mut one = pull(32);
+            change(&mut one);
+            assert!(!can_go_in(&one, &[MergeWay::Squash]));
+            told(one, &[MergeWay::Squash], &PullPlaces::default()).remove(0)
+        };
+        let failed = waits(|one| one.checks = checks(&[Check::Failed, Check::Passed]));
+        assert_eq!(failed, "Merge 32 x: Once all checks have passed.");
+        let draft = waits(|one| one.draft = true);
+        assert_eq!(draft, "Merge 32 x: Once it isn't a draft any more.");
+        let behind = waits(|one| one.merging = PullMerging::Behind);
+        assert_eq!(behind, "Merge 32 x: Once it has caught up with <main>.");
+    }
+
+    #[test]
+    fn a_check_nobody_insists_on_holds_nothing_up() {
+        let mut one = pull(32);
+        one.checks = checks(&[Check::Failed, Check::Passed]);
+        one.checks[0].required = Some(false);
+        assert!(can_go_in(&one, &[MergeWay::Squash]));
+    }
+
+    #[test]
+    fn a_conflict_goes_back_first_and_nobody_offers_a_merge_that_is_not_theirs() {
+        let mut one = pull(1183);
+        one.merging = PullMerging::Conflicts;
+        one.same_work = vec![went_in(1188)];
+        assert_eq!(
+            told(one, &[], &THREE),
+            [
+                "Send it back: Only <Dunlin> reads it, nothing appears on GitHub.",
+                "Close 1183: Without merging. That frees one of your three places.",
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_solved_elsewhere_can_only_be_closed() {
+        let mut one = pull(1169);
+        one.same_work = vec![went_in(1181)];
+        let says = "Close 1169: Without merging. That frees one of your three places.";
+        assert_eq!(told(one.clone(), &[], &THREE), [says]);
+
+        one.draft = true;
+        assert_eq!(told(one, &[], &THREE), ["Close 1169: Without merging."]);
+    }
+
+    #[test]
+    fn whoever_waits_for_a_maintainer_answers_there() {
+        let mut one = pull(1176);
+        one.standing.turn = PullTurn::Others;
+        one.reviews = vec![review("Odile", PullVerdict::Commented, "Tomorrow.")];
+        let answer = "Answer on GitHub: Under your name. <Odile> and everybody else can read it.";
+        assert_eq!(told(one, &[], &THREE)[0], answer);
+
+        let mut nobodys = pull(8);
+        nobodys.agent = None;
+        let labels = told(nobodys, &[], &PullPlaces::default());
+        assert!(labels[0].starts_with("Answer on GitHub: Under your name. Everybody"));
+        assert!(!labels.iter().any(|label| label.starts_with("Send")));
+    }
+
+    #[test]
+    fn a_decision_leaves_nothing_to_press() {
+        let row = row(pull(31));
+        let did = Did {
+            number: 31,
+            what: Done::Closed,
+            at_ms: 0,
+        };
+        let ways = [MergeWay::Squash];
+        assert_eq!(acts(&row, &ways, &PullPlaces::default(), Some(&did)), []);
     }
 }
