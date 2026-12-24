@@ -101,16 +101,18 @@ pub struct Need {
 }
 
 impl Need {
-    /// Sorts them by how long they can wait. There is one order for the whole window, so that
-    /// the flag, `F8`, the list of needs and what happened meanwhile never disagree.
+    /// Sorts them by how urgent they are. There is one order for the whole window, so that the
+    /// flag, `F8`, the list of needs and what happened meanwhile never disagree.
     ///
     /// What has a deadline comes first, the soonest of them. Then what holds up others, the most
-    /// first. Then finished work that waits for a yes, and then the rest. Of two that are equal
-    /// in all of this, the one that has waited longer.
+    /// first, because an agent stands still until then. Then finished work that waits for a yes,
+    /// and then the rest. Of two that are equal in all of this, the newest: whoever has just
+    /// started an agent wants to see its result, and not one from this morning.
     pub fn urgency(&self) -> impl Ord + use<> {
         let deadline = self.by_ms.unwrap_or(i64::MAX);
         let holds_up = Reverse(self.holds_up.len());
-        (deadline, holds_up, !self.is_finished_work(), self.since_ms)
+        let newest = Reverse(self.since_ms);
+        (deadline, holds_up, !self.is_finished_work(), newest)
     }
 
     /// Whether somebody has done what they were asked, and only waits for the person's yes.
@@ -150,7 +152,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whatever_can_wait_the_least_comes_first() {
+    fn the_most_urgent_comes_first_and_the_newest_of_two_that_are_equal() {
         let run = || NeedFrom::Run {
             run: RunId("run".into()),
         };
@@ -185,19 +187,20 @@ mod tests {
             holds_up: agents.iter().map(|&name| name.into()).collect(),
             ..need
         };
-        let result = Need {
-            offers: vec![review],
-            ..need("a result", 5, run())
+        let result = |id: &str, since_ms| Need {
+            offers: vec![review.clone()],
+            ..need(id, since_ms, run())
         };
         let order = [
-            ends(100, need("due soon", 9, NeedFrom::AkashOs)),
-            ends(200, holding(&["Kite"], need("due later", 1, run()))),
-            holding(&["Kite", "Finch"], need("two wait", 8, run())),
+            ends(100, need("due soon", 1, NeedFrom::AkashOs)),
+            ends(200, holding(&["Kite"], need("due later", 9, run()))),
+            holding(&["Kite", "Finch"], need("two wait", 1, run())),
             holding(&["Teal"], need("one waits", 2, run())),
-            need("ready to go in", 4, pull(true)),
-            result,
-            need("checks failed", 3, pull(false)),
-            need("sign in again", 6, NeedFrom::AkashOs),
+            result("a result from just now", 8),
+            need("ready to go in", 5, pull(true)),
+            result("a result from this morning", 3),
+            need("sign in again", 7, NeedFrom::AkashOs),
+            need("checks failed", 4, pull(false)),
         ];
         let mut mixed: Vec<Need> = order.iter().rev().cloned().collect();
         mixed.sort_by_key(Need::urgency);
