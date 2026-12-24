@@ -295,6 +295,33 @@ async fn after_a_restart_nobody_works_and_an_answer_sets_the_agent_to_work_again
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn once_it_is_closed_every_agent_has_ended_and_none_starts() {
+    let lab = Lab::new();
+    let runs = lab.open().await;
+    let working = start(&runs, vec![say("Now I work."), wait(600_000), finish()]);
+    until(&runs, &working.run_id, |run| run.steps == 3).await;
+    let work = runs.0.task_of(&working.run_id).unwrap();
+
+    runs.close();
+    let provider = ProviderId::Claude;
+    let late = start_with(&runs, RunWith::Model { provider }).unwrap();
+    sleep(Duration::from_millis(300)).await;
+    assert!(work.is_finished());
+    assert!(lab.briefs.lock().unwrap().is_empty());
+    assert_eq!(now(&runs, &working.run_id).steps, 3);
+    drop(runs);
+
+    let runs = lab.open().await;
+    for run in [working, late] {
+        let stopped = now(&runs, &run.run_id);
+        assert_eq!(stopped.state, RunState::Stopped);
+        assert!(stopped.cut_off);
+        let why = "AkashOS was restarted while it worked.";
+        assert!(stopped.because.starts_with(why), "{}", stopped.because);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_question_follows_its_lines_and_is_taken_back_when_they_are_gone() {
     let lab = Lab::new();
     let runs = lab.open().await;

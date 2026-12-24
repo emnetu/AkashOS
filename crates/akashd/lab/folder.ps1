@@ -184,7 +184,7 @@ $status = Outside "cd $clients/spring; git status --porcelain 2>&1"
 Check 'and so does Git outside' ("$status" -ceq ' M notes.txt') "$status"
 
 "`nWithout a folder again"
-$said = Outside "cd AkashOS; AKASH_PORT=$port AKASH_NO_WINDOW=1 ./akash </dev/null 2>&1"
+$said = Outside "cd AkashOS; ./akash stop </dev/null; AKASH_PORT=$port AKASH_NO_WINDOW=1 ./akash </dev/null 2>&1"
 Enter-Window
 $boot = Get-Boot
 Check 'AkashOS starts without it' ($boot -and @($boot.live.projects).Count -eq 0) "$($said | Select-Object -Last 1)"

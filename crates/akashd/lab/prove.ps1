@@ -36,10 +36,10 @@ try {
     Check 'and Copilot is in it' ($cli -gt 100) ('{0:n1} MB unpacked, {1:n1} MB compressed in all' -f $all, $packed)
 
     'The first start'
-    # Timed inside the emulated computer, from asking docker to the first answer.
+    # Timed inside the virtual computer, from asking docker to the first answer.
     $now = "cut -d' ' -f1 /proc/uptime"
     $took = There "s=`$($now); $run >/dev/null; $ready; e=`$($now); echo `$e `$s | awk '{print int((`$1 - `$2) * 1000)}'"
-    Check 'answers' ([int]$took -gt 0) "$took ms after docker run, emulated"
+    Check 'answers' ([int]$took -gt 0) "$took ms after docker run"
     $status = There "grep -E '^(Uid|CapEff|NoNewPrivs)' /proc/`$(docker inspect -f '{{.State.Pid}}' akashos-proof)/status"
     Check 'runs without any privilege' ("$status" -match 'Uid:\s+65532' -and
         "$status" -match 'CapEff:\s+0+ ' -and "$status" -match 'NoNewPrivs:\s+1') ("$status" -replace '\s+', ' ')
