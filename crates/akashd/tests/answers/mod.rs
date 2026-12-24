@@ -5,8 +5,8 @@ use std::fs;
 use akash_agent::about;
 use akash_answers::Question;
 use akash_proto::{
-    Deed, FieldName, PlacementContent, ProjectId, RecordId, Run, RunDetail, RunState,
-    Value as Known, ViewSpec,
+    Deed, Field, FieldName, ItemId, PastChange, PlacementContent, ProjectId, RecordId, Run,
+    RunDetail, RunState, UndoOutcome, Value as Known, ViewSpec,
 };
 
 use super::{
@@ -55,6 +55,25 @@ async fn worked(app: &Router, mut run: Run) -> Run {
         run = known.json::<RunDetail>().run;
     }
     run
+}
+
+async fn keep(app: &Router, view: &ViewSpec) {
+    let kept = json!({
+        "id": "kept", "x": 40.0, "y": 64.0, "width": 460.0, "z": 0, "view": view,
+    });
+    let answer = call(app, Method::PUT, "/api/canvas/kept", &kept.to_string()).await;
+    assert!(answer.status.is_success(), "{:?}", answer.body);
+}
+
+async fn delete(app: &Router, id: &ItemId) -> PastChange {
+    let path = format!("/api/item/{id}");
+    call(app, Method::DELETE, &path, "").await.json()
+}
+
+async fn undo(app: &Router, deleted: PastChange) {
+    let path = format!("/api/history/{}/undo", deleted.seq);
+    let undone = call(app, Method::POST, &path, "").await;
+    assert!(matches!(undone.json(), UndoOutcome::Done { .. }));
 }
 
 /// The one answer that was kept, as it stands on the Desk now.
@@ -220,6 +239,86 @@ async fn an_agent_that_asks_and_the_mail_that_waits_need_somebody_in_one_list() 
 }
 
 #[tokio::test]
+async fn deleting_something_cited_but_not_shown_takes_only_the_words_from_a_kept_answer() {
+    let app = service().await;
+    boot(&app).await;
+    let item = async |id: &str| {
+        let path = format!("/api/item/{id}");
+        call(&app, Method::GET, &path, "")
+            .await
+            .json::<ItemDetail>()
+            .item
+    };
+    let shown = item("todo-press-images").await;
+    let cited = item("email-press-embargo").await;
+    let mut view = pin("kept", 0, &json!(shown))["view"].take();
+    view["words"] = json!({
+        "provider": "claude", "model": "Test stand-in", "room": "short",
+        "sentences": [{ "text": "The message asks for three images.", "about": [{
+            "id": cited.id, "title": cited.title, "updated_ms": cited.updated_ms,
+        }] }],
+    });
+    let view: ViewSpec = serde_json::from_value(view).unwrap();
+    keep(&app, &view).await;
+    assert_eq!(again(&app).await, view);
+
+    let deleted = delete(&app, &cited.id).await;
+    let mut local = view.clone();
+    assert!(local.words.take().is_some());
+    assert_eq!(again(&app).await, local);
+    undo(&app, deleted).await;
+    assert_eq!(again(&app).await, view);
+}
+
+#[tokio::test]
+async fn a_kept_list_of_who_needs_me_hides_a_deleted_message_until_undo() {
+    let app = service().await;
+    boot(&app).await;
+    let who = asked(&app, "Who is waiting for me?").await;
+    let all = asked(&app, "What needs me?").await;
+    let message = leads(&who).unwrap();
+    let Deed::ShowItem { id } = message else {
+        panic!("expected a message");
+    };
+
+    // The same message leads the first answer, but only counts towards the second.
+    for (view, named) in [(&who, true), (&all, false)] {
+        keep(&app, view).await;
+        assert_eq!(&again(&app).await, view);
+        let before = view.evidence.as_ref().unwrap();
+        let index = before
+            .records
+            .iter()
+            .position(|row| row.opens.as_ref() == Some(message))
+            .unwrap();
+        let original = &before.records[index];
+        let deleted = delete(&app, id).await;
+        let now = again(&app).await;
+        let evidence = now.evidence.as_ref().unwrap();
+        assert_eq!(evidence.parts, before.parts);
+        let row = &evidence.records[index];
+        assert_eq!(row.id, original.id);
+        assert!(!row.name.contains(&original.name));
+        assert_eq!(row.opens, None);
+        for field in [FieldName::Task, FieldName::Did] {
+            assert!(
+                matches!(&row.fields[&field], Field::Missing { why } if why.contains("deleted"))
+            );
+        }
+        if named {
+            assert_eq!(now.title, view.request);
+            assert!(evidence.mentions.is_empty());
+        } else {
+            assert_eq!(now.title, view.title);
+            assert_eq!(evidence.mentions, before.mentions);
+        }
+
+        undo(&app, deleted).await;
+        assert_eq!(&again(&app).await, view);
+    }
+}
+
+#[tokio::test]
 async fn a_kept_answer_stays_as_it_was_read_and_its_link_finds_the_project_again() {
     let (tmp, kernel) = projects();
     let root = tmp.path();
@@ -229,11 +328,7 @@ async fn a_kept_answer_stays_as_it_was_read_and_its_link_finds_the_project_again
     let before = river(&app).await;
     save(&app, &before.0, "board.rs", "one\nthree\n").await;
     let view = asked(&app, "Where did I stop?").await;
-    let kept = json!({
-        "id": "kept", "x": 40.0, "y": 64.0, "width": 460.0, "z": 0, "view": view,
-    });
-    let answer = call(&app, Method::PUT, "/api/canvas/kept", &kept.to_string()).await;
-    assert!(answer.status.is_success(), "{:?}", answer.body);
+    keep(&app, &view).await;
     let there = |project: &ProjectId| Deed::OpenFile {
         project: project.clone(),
         path: "board.rs".into(),

@@ -49,6 +49,9 @@ pub struct Sentence {
 pub struct Named {
     pub id: ItemId,
     pub title: String,
+    /// The item's last update when the sentence was checked, even if it wasn't on a card.
+    #[serde(default)]
+    pub updated_ms: i64,
 }
 
 /// Everything that was said about a view. The window puts it together, so that an answer

@@ -116,6 +116,19 @@ impl Agent {
             view.summary = None;
             view.words = None;
             cards.retain(|card| card.kind != CardKind::Answer);
+        } else if let Some(words) = &view.words {
+            // A sentence can also cite a match that wasn't drawn on any card.
+            let shown = cards.iter().flat_map(|card| &card.items);
+            for named in words.sentences.iter().flat_map(|sentence| &sentence.about) {
+                let updated_ms = match shown.clone().find(|item| item.id == named.id) {
+                    Some(item) => Some(item.updated_ms),
+                    None => self.fs.get(&named.id)?.map(|item| item.updated_ms),
+                };
+                if updated_ms != Some(named.updated_ms) {
+                    view.words = None;
+                    break;
+                }
+            }
         }
         view.cards = cards;
         reworded(&mut view);
