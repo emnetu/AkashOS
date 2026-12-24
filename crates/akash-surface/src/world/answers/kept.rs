@@ -58,10 +58,14 @@ pub fn restore(world: World) {
 
 /// What lies on the desk, as its card says it. Nothing while no answer stands there.
 pub fn on_desk(world: World, desk: Place) -> Option<String> {
+    // What somebody is at doesn't lie there. They have it in front of them.
+    let at = world.at.get().thing;
     let (kept, open) = world.loose.with(|loose| {
         let answers = loose.iter().filter(|thing| {
             let is_answer = |body: &areas::Body| matches!(body, areas::Body::Answer(_));
-            thing.place == Some(desk.key) && thing.body.with_value(is_answer)
+            thing.place == Some(desk.key)
+                && Some(thing.key) != at
+                && thing.body.with_value(is_answer)
         });
         let (kept, open): (Vec<&Thing>, Vec<&Thing>) = answers.partition(|it| it.kept.get());
         (kept.len(), open.len())
@@ -76,8 +80,39 @@ pub fn on_desk(world: World, desk: Place) -> Option<String> {
 }
 
 #[component]
-pub fn Keep(view: Arc<ViewSpec>) -> impl IntoView {
+pub fn Keep(body: Body, view: Arc<ViewSpec>) -> impl IntoView {
     let Here { world, thing, .. } = Here::expect();
+    let id = view.id.clone();
+    let now = move || {
+        let rect = world.rect(thing);
+        Placement {
+            id: view.id.clone(),
+            x: rect.x,
+            y: rect.y,
+            width: rect.w,
+            z: HERE,
+            content: PlacementContent::View {
+                view: ViewSpec {
+                    words: body.words().map(Box::new),
+                    ..ViewSpec::clone(&view)
+                },
+            },
+        }
+    };
+    // What is said about it after it was kept belongs to it as well.
+    let whole = now.clone();
+    Effect::new(move |was: Option<bool>| {
+        let over = body.over.get();
+        if was == Some(false) && over && thing.kept.get_untracked() {
+            let placement = whole();
+            spawn_local(async move {
+                if let Err(error) = live::save(&placement).await {
+                    world.trouble(error);
+                }
+            });
+        }
+        over
+    });
     let saving = StoredValue::new(false);
     let turn = move |_| {
         if saving.get_value() {
@@ -86,23 +121,11 @@ pub fn Keep(view: Arc<ViewSpec>) -> impl IntoView {
         saving.set_value(true);
         let keep = !thing.kept.get_untracked();
         thing.kept.set(keep);
-        let view = view.clone();
+        let (placement, id) = (keep.then(&now), id.clone());
         spawn_local(async move {
-            let done = if keep {
-                let rect = world.rect(thing);
-                let placement = Placement {
-                    id: view.id.clone(),
-                    x: rect.x,
-                    y: rect.y,
-                    width: rect.w,
-                    z: HERE,
-                    content: PlacementContent::View {
-                        view: ViewSpec::clone(&view),
-                    },
-                };
-                live::save(&placement).await
-            } else {
-                live::forget(&view.id).await
+            let done = match placement {
+                Some(placement) => live::save(&placement).await,
+                None => live::forget(&id).await,
             };
             saving.try_set_value(false);
             match done {
@@ -120,7 +143,7 @@ pub fn Keep(view: Arc<ViewSpec>) -> impl IntoView {
     view! {
         <button
             type="button"
-            class="secondary w-answer-keep"
+            class="link w-answer-keep"
             data-testid="pin"
             aria-pressed=pressed
             on:click=turn

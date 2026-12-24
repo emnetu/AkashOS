@@ -2,12 +2,13 @@
 //! back to it.
 
 use akash_proto::{Checkpoint, CheckpointId, Covers, Deed, RestoreScope};
-use leptos::{ev, prelude::*};
+use leptos::{ev, prelude::*, task::spawn_local};
 
 use super::{
     ahead,
     changes::{self, Page},
     effect, past,
+    versions::KEPT,
 };
 use crate::{
     canvas::cards::format::Clock,
@@ -16,6 +17,8 @@ use crate::{
         state::{Place, Thing},
     },
 };
+
+const GONE: &str = "Some older versions had to go, to make room.";
 
 /// Keeps someone at a line that is listed, and finds out what going back there changes.
 pub fn follow(page: Page, thing: Thing) {
@@ -115,8 +118,15 @@ pub fn draw(page: Page, place: Place) -> AnyView {
         }
         if days.is_empty() {
             let words = page.list.wanted.with(|of| of.words.trim().to_owned());
+            let has_gone = |all: &Option<Vec<_>>| {
+                let mut all = all.iter().flatten();
+                all.any(|version: &Checkpoint| version.older_gone)
+            };
             return Some(note(match words.as_str() {
                 "" => nothing(),
+                words if versions.all.with(has_gone) => {
+                    format!("No version says “{words}”. {GONE}")
+                }
                 words => format!("No version says “{words}”."),
             }));
         }
@@ -159,7 +169,7 @@ fn nothing() -> String {
 /// Why there is nothing newer, and why what changed lately has no way back.
 fn trouble(page: Page) -> impl IntoView {
     let versions = page.versions;
-    let look = move |_| leptos::task::spawn_local(versions.look());
+    let look = move |_| spawn_local(versions.look());
     let list = versions.trouble.get().map(|message| {
         view! {
             <p class="w-system-note" role="alert">
@@ -275,6 +285,14 @@ fn line(page: Page, place: Place, version: Checkpoint, clock: Clock) -> impl Int
     let is_at = Memo::new(move |_| at.with(|at| at.as_ref() == Some(&id)));
     let id = version.id.clone();
     let shown = version.clone();
+    let stays = how_long(page, &version, is_at);
+    let gone = version.older_gone.then(|| {
+        view! {
+            <div role="row">
+                <p class="w-system-note" role="gridcell">{GONE}</p>
+            </div>
+        }
+    });
     view! {
         <div
             class="w-system-change"
@@ -291,11 +309,48 @@ fn line(page: Page, place: Place, version: Checkpoint, clock: Clock) -> impl Int
             <time role="gridcell">{clock.exact(version.at_ms)}</time>
             <div role="gridcell">
                 <span>{version.note}</span>
+                " "
+                {stays}
                 {move || {
                     let ahead = || ahead::draw(page, &shown, place.called(), clock);
                     is_at.get().then(ahead)
                 }}
             </div>
         </div>
+        {gone}
+    }
+}
+
+/// The others go when room is needed, the oldest first.
+fn how_long(page: Page, version: &Checkpoint, is_at: Memo<bool>) -> impl IntoView + use<> {
+    let id = version.id.clone();
+    let stays = RwSignal::new(version.by_hand);
+    let turn = move |_| {
+        let (id, keep) = (id.clone(), !stays.get_untracked());
+        spawn_local(async move {
+            match page.versions.stay(&id, keep).await {
+                Ok(()) => _ = stays.try_set(keep),
+                Err(refused) => page.world.trouble(refused.message),
+            }
+        });
+    };
+    let words = move |kept: &'static str, other: &'static str| {
+        move || if stays.get() { kept } else { other }
+    };
+    move || {
+        if !is_at.get() {
+            let kept = || view! { <small>{KEPT}</small> };
+            return stays.get().then(kept).into_any();
+        }
+        view! {
+            <small role="status">
+                {words("Stays until you ", "")}
+                <button class="word" on:click=turn.clone()>
+                    {words("let it go", "Keep it")}
+                </button>
+                {words(".", "")}
+            </small>
+        }
+        .into_any()
     }
 }

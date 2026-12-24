@@ -33,8 +33,8 @@ mod say;
 mod text;
 mod things;
 
-use text::quoted;
 pub(crate) use text::{capital, spoken};
+use text::{count, quoted};
 
 /// "Deck", "pdfs": what sort of file, and not what it is about.
 fn is_format(word: &str) -> bool {
@@ -53,14 +53,9 @@ impl Answer {
         if self.groups.is_empty() {
             return self.answer();
         }
-        let cards: Vec<CardPlan> = self
-            .groups
-            .iter()
-            .take(if self.intent.everything {
-                2 * CARDS
-            } else {
-                CARDS
-            })
+        let (carded, _) = self.carded();
+        let cards: Vec<CardPlan> = carded
+            .into_iter()
             .enumerate()
             .map(|(at, group)| self.card(group, at))
             .collect();
@@ -80,6 +75,44 @@ impl Answer {
             cards,
             followups: self.followups(),
         })
+    }
+
+    /// What gets a card, and what is only counted. Pictures are seen at a glance, so they come
+    /// along even beside a few other things.
+    fn carded(&self) -> (Vec<&Group>, Vec<&Group>) {
+        let most = match self.intent.everything {
+            true => 2 * CARDS,
+            false => CARDS,
+        };
+        let (first, rest) = self.groups.split_at(self.groups.len().min(most));
+        let (pictures, rest): (Vec<_>, Vec<_>) =
+            rest.iter().partition(|g| g.kind == ItemKind::Media);
+        (first.iter().chain(pictures).collect(), rest)
+    }
+
+    /// A request that shows exactly these things: "Show the three Tokyo emails".
+    fn asks_for(&self, group: &Group) -> Option<String> {
+        let subject = self.subject(group)?;
+        let noun = match group.kind {
+            ItemKind::Email => "email*",
+            ItemKind::Todo => "task*",
+            ItemKind::Event => "event*",
+            ItemKind::Metric => "number*",
+            ItemKind::Media => "photo*",
+            ItemKind::File => "file*",
+            ItemKind::Note => "note*",
+        };
+        let some = count(group.items.len(), noun);
+        let (number, noun) = some.split_once(' ')?;
+        let shown = group.items.iter().map(|&i| self.item(i).id.clone());
+        let shown: BTreeSet<ItemId> = shown.collect();
+        let asks = [
+            format!("Show the {number} {subject} {noun}"),
+            format!("Show the {some} about {subject}"),
+            format!("{} about {subject}", capital(noun)),
+            format!("{} from {subject}", capital(noun)),
+        ];
+        asks.into_iter().find(|ask| self.lead(ask).shown == shown)
     }
 
     /// A question can have a true answer without a single item: "Am I free on Thursday?"
@@ -578,6 +611,9 @@ impl Answer {
         if lead.is_none() && self.lapsed() > 0 {
             next.push("What's overdue?".into());
         }
+        // Whatever is counted leads somewhere.
+        let (_, counted) = self.carded();
+        next.extend(counted.into_iter().filter_map(|group| self.asks_for(group)));
         let known = self.person().filter(|who| self.world.goes_by(*who));
         if let Some(who) = known.filter(|_| lead.is_some()) {
             let name = self.world.called(who);
@@ -634,7 +670,8 @@ impl Answer {
             if fresh.len() == 3 {
                 break;
             }
-            if fresh.contains(&ask) || !plain_text(&ask, 120) {
+            let same = ask.eq_ignore_ascii_case(self.request.trim());
+            if same || fresh.contains(&ask) || !plain_text(&ask, 120) {
                 continue;
             }
             let lead = self.lead(&ask);

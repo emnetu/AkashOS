@@ -4,6 +4,31 @@ use crate::{Camera, Point, Size};
 /// about 1.4; a little less keeps short hops low.
 const RISE: f64 = 1.25;
 
+/// How far a movement has got after this share of its time: at full speed at once, and then
+/// ever slower. The styles know the same curve as `cubic-bezier(.2, .82, .23, 1)`.
+pub fn settling(time: f64) -> f64 {
+    if time <= 0.0 {
+        return 0.0;
+    }
+    if time >= 1.0 {
+        return 1.0;
+    }
+    let along = |at: f64, first: f64, second: f64| {
+        let rest = 1.0 - at;
+        3.0 * rest * rest * at * first + 3.0 * rest * at * at * second + at * at * at
+    };
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..24 {
+        let middle = f64::midpoint(low, high);
+        if along(middle, 0.2, 0.23) < time {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    along(low, 0.82, 1.0)
+}
+
 /// The way from one view to another that seems to move at an even speed: it rises just
 /// enough to keep its bearings, crosses, and comes down. See van Wijk and Nuij, "Smooth
 /// and efficient zooming and panning", 2003.

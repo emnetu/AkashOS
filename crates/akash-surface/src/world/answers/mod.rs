@@ -5,6 +5,7 @@
 //! | --- | --- |
 //! | `question` | asking, and where the answer stands |
 //! | `frame` | one answer: its sentence, its pieces, and where it came from |
+//! | `words` | what somebody says about it afterwards, in the room that was kept for that |
 //! | `said`, `room` | what stands above and below the pieces, and how much room it all takes |
 //! | `way` | what leads on from it |
 //! | `proof` | an answer from what AkashOS keeps itself: its sentence and its records |
@@ -40,31 +41,35 @@ mod tasks;
 mod waiting;
 mod way;
 mod whom;
+mod words;
 
 use std::{collections::HashMap, sync::Arc};
 
-use akash_proto::{Ask, AskRequest, Item, ItemId, Notice, NoticeReason, RunId, Stage, ViewSpec};
+use akash_proto::{
+    Ask, AskRequest, DrillTarget, Item, ItemId, Notice, NoticeReason, RunId, Stage, ViewSpec, Words,
+};
 use akash_space::Size;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::AbortController;
 
 use super::{
-    focus, memory,
+    areas, focus, memory,
     state::{Key, Thing, World},
     system::connect::{self, Composer},
 };
 use crate::{
     canvas::cards::format::Clock,
-    live::{self, Answer},
+    live::{self, Answer, Heard},
 };
 use along::Along;
 pub use kept::{on_desk, restore};
 pub use project::{follow, needs};
 pub use question::{found, offer, related, run};
 use way::{Drill, Here, Way};
+use words::Spoken;
 
-/// How wide it is when there is no answer.
+/// It is never narrower than this.
 const NARROW: f64 = 460.0;
 /// The name of the whole of it, and of everything in it that goes once the answer comes.
 /// Whoever pressed that finds themselves in the answer, and not nowhere.
@@ -80,6 +85,8 @@ pub struct Answers {
     asked: StoredValue<u32>,
     /// Whose answers somebody stands in front of, or waits for right there.
     attended: RwSignal<Vec<(Key, RunId)>>,
+    /// Requests that are out.
+    out: RwSignal<usize>,
 }
 
 impl Answers {
@@ -89,7 +96,37 @@ impl Answers {
             coming: StoredValue::new(Vec::new()),
             asked: StoredValue::new(0),
             attended: RwSignal::new(Vec::new()),
+            out: RwSignal::new(0),
         }
+    }
+}
+
+/// How many questions somebody is at work on, down to the last word about them. One counts
+/// from `Enter` until its answer is over or was closed. Whoever reads a project for it and
+/// waits for the person isn't at work.
+pub fn at_work(world: World) -> usize {
+    let read_for = |thing: &&Thing| match thing.body.get_value() {
+        areas::Body::Answer(body) => body.is_read_for(world),
+        _ => false,
+    };
+    let reads = |loose: &Vec<Thing>| loose.iter().filter(read_for).count();
+    world.answers.out.get() + world.loose.with(reads)
+}
+
+/// A request that is out, for as long as this exists.
+struct Out(RwSignal<usize>);
+
+impl Out {
+    fn new(world: World) -> Self {
+        let out = world.answers.out;
+        out.update(|out| *out += 1);
+        Self(out)
+    }
+}
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        self.0.try_update(|out| *out -= 1);
     }
 }
 
@@ -129,8 +166,8 @@ impl State {
             // answer comes.
             Self::Asking { .. } | Self::Reading(_) => room::WIDE,
             Self::There(view) => room::width(view),
-            Self::Nothing(notice) if notice.reason == NoticeReason::Memory => room::SENTENCE,
-            Self::Nothing(_) | Self::Gone => NARROW,
+            Self::Nothing(_) => room::SENTENCE,
+            Self::Gone => NARROW,
         }
     }
 
@@ -156,20 +193,31 @@ pub struct Body {
     /// Who was available when this request went out, not when the answer arrived.
     composer: StoredValue<Composer>,
     state: RwSignal<State>,
+    /// What somebody says about the answer, or is about to. The answer has room for it.
+    spoken: RwSignal<Option<Spoken>>,
+    /// Nothing more comes, neither an answer nor a word about it.
+    over: RwSignal<bool>,
     asking: StoredValue<Option<AbortController>, LocalStorage>,
+    out: StoredValue<Option<Out>>,
+    /// Somebody asked for it in this window, and it wasn't kept from before.
+    asked: bool,
 }
 
 impl Body {
     fn new(world: World, asks: Asks) -> Self {
         Self {
-            most: world.widest().max(NARROW),
+            most: room::column(world.widest()).max(NARROW),
             asks: StoredValue::new(asks),
             composer: StoredValue::new(Composer::Local),
             state: RwSignal::new(State::Asking {
                 stage: Stage::Listening,
                 locally: false,
             }),
+            spoken: RwSignal::new(None),
+            over: RwSignal::new(false),
             asking: StoredValue::new_local(None),
+            out: StoredValue::new(None),
+            asked: true,
         }
     }
 
@@ -177,9 +225,26 @@ impl Body {
         let ask = Ask::Request {
             request: view.request.clone(),
         };
-        let body = Self::new(world, ask.into());
+        let mut body = Self::new(world, ask.into());
+        body.asked = false;
+        body.over.set(true);
+        body.spoken.set(view.words.as_deref().map(Spoken::from));
         body.state.set(State::There(Arc::new(view)));
         body
+    }
+
+    /// The question, letter by letter as it was typed or offered.
+    fn question(&self) -> Option<String> {
+        self.asks.with_value(|asks| match asks {
+            Asks::Service(
+                Ask::Request { request }
+                | Ask::Drill {
+                    target: DrillTarget::Ask { request },
+                },
+            ) => Some(request.clone()),
+            Asks::Service(_) => None,
+            Asks::Reader(asked) => Some(asked.question.clone()),
+        })
     }
 
     pub fn size(&self) -> Size {
@@ -197,10 +262,11 @@ impl Body {
             State::Nothing(_) if reads() => room::WIDE,
             state => state.width(),
         };
-        width.min(self.most)
+        room::within(self.most, width)
     }
 
-    /// Asks. `arrived` runs once there is an answer, or a word about why there is none.
+    /// Asks. `arrived` runs once there is something to see: an answer, or a word about why
+    /// there is none.
     fn begin(self, world: World, locally: bool, arrived: impl FnOnce() + 'static) {
         self.stop();
         let ask = match self.asks.get_value() {
@@ -228,34 +294,83 @@ impl Body {
         };
         let signal = controller.signal();
         self.asking.set_value(Some(controller));
-        self.state.set(State::Asking {
-            stage: Stage::Listening,
-            locally,
+        self.over.set(false);
+        // Whoever only wants the words once more keeps the answer in sight.
+        let stands = self.state.with_untracked(|state| match state {
+            State::There(view) => view.words.is_some().then(|| view.clone()),
+            _ => None,
         });
+        match &stands {
+            Some(_) => self.say(|spoken| *spoken = Spoken::again(&spoken.words)),
+            None => self.state.set(State::Asking {
+                stage: Stage::Listening,
+                locally,
+            }),
+        }
+        self.out.set_value(Some(Out::new(world)));
         spawn_local(async move {
-            let stage = |stage| {
-                if !signal.aborted() {
-                    self.state.set(State::Asking { stage, locally });
+            let mut arrived = Some(arrived);
+            let mut show = |state| {
+                self.state.set(state);
+                if let Some(arrived) = arrived.take() {
+                    arrived();
                 }
             };
-            let answer = live::answer(&request, &signal, has_model, stage).await;
+            let heard = |heard| match heard {
+                _ if signal.aborted() => {}
+                Heard::Stage(_) if stands.is_some() => {}
+                Heard::Stage(stage) => self.state.set(State::Asking { stage, locally }),
+                Heard::View(view) => {
+                    self.spoken.set(view.words.as_deref().map(Spoken::from));
+                    if !stands.as_ref().is_some_and(|old| words::same(old, &view)) {
+                        show(State::There(view));
+                    }
+                }
+                Heard::Words(words, reason) => {
+                    self.say(|spoken| *spoken = Spoken { words, reason })
+                }
+            };
+            let answer = live::answer(&request, &signal, has_model, heard).await;
             if signal.aborted() {
                 return;
             }
             self.asking.set_value(None);
+            self.out.set_value(None);
             memory::came(world, self.asking, &request, &answer);
-            self.state.set(match answer {
-                Answer::View(view, _) => State::There(Arc::new(view)),
-                Answer::Notice(notice, _) => State::Nothing(notice),
-            });
-            arrived();
+            match answer {
+                Answer::View(..) => {}
+                Answer::Notice(notice, _) if stands.is_some() => {
+                    self.say(|spoken| spoken.stop(notice));
+                }
+                Answer::Notice(notice, _) => show(State::Nothing(notice)),
+            }
+            self.over.set(true);
         });
+    }
+
+    fn say(self, change: impl FnOnce(&mut Spoken)) {
+        self.spoken.update(|spoken| {
+            if let Some(spoken) = spoken {
+                change(spoken);
+            }
+        });
+    }
+
+    /// Everything that was said, for whoever keeps the answer.
+    fn words(&self) -> Option<Words> {
+        let spoken = self.spoken.get_untracked()?;
+        let mut words = spoken.words;
+        if !self.over.get_untracked() {
+            words.stopped = Some("The answer was kept before it was finished.".into());
+        }
+        Some(words)
     }
 
     fn stop(self) {
         if let Some(asking) = self.asking.try_update_value(Option::take).flatten() {
             asking.abort();
         }
+        self.out.try_set_value(None);
     }
 
     pub fn draw(self, world: World, thing: Thing) -> AnyView {
@@ -293,11 +408,16 @@ impl Body {
             }
             now
         });
-        // Someone who waited sees it come. What was there before just stands there.
-        let waited = StoredValue::new(false);
+        // Another answer to the same question takes the place of the first.
+        let shown = Memo::new(move |_| {
+            self.state.with(|state| match state {
+                State::There(view) => Some(Arc::as_ptr(view) as usize),
+                _ => None,
+            })
+        });
         let contents = move || {
             // Read, and not only tracked: a memo nobody reads doesn't listen to anything.
-            waited.update_value(|waited| *waited |= phase.get() < 2);
+            let _ = (phase.get(), shown.get());
             match self.state.get_untracked() {
                 State::Asking { .. } => view! { <waiting::Asking body=self /> }.into_any(),
                 State::Reading(_) => view! { <reading::Reading body=self /> }.into_any(),
@@ -313,12 +433,7 @@ impl Body {
                         Composer::Missing(id) => Some(id),
                         _ => None,
                     };
-                    view! {
-                        <frame::Frame view fresh=waited.get_value() missing>
-                            {memory::cited(world, self.asking)}
-                        </frame::Frame>
-                    }
-                    .into_any()
+                    view! { <frame::Frame body=self view missing /> }.into_any()
                 }
                 State::Gone => ().into_any(),
             }

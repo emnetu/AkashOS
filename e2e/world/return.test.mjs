@@ -5,13 +5,14 @@
 //
 // WORLD_ORIGIN, WORLD_SERVICE, WORLD_DATA and WORLD_KEYS say which service to use.
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { browser, clean, open, ready, still, where } from "./window.mjs";
+import { after, afterEach, before, test } from "node:test";
+import { browser, clean, leave, open, ready, still, where } from "./window.mjs";
 
 let chrome;
 before(async () => {
   chrome = await browser();
 });
+afterEach(test => leave(chrome, test));
 after(() => chrome?.close());
 
 const world = '[data-testid="world"]';

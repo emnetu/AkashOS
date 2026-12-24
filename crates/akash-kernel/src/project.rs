@@ -11,7 +11,7 @@ use cap_fs_ext::{DirEntryExt, MetadataExt};
 use cap_std::fs::{Dir, File, Metadata, Permissions};
 use sha2::{Digest, Sha256};
 
-use crate::{KernelError, Result, persons_git::PersonsGit};
+use crate::{GitRemote, KernelError, Result, persons_git::PersonsGit, remotes::remotes};
 
 mod ignored;
 mod private;
@@ -229,6 +229,9 @@ pub trait Project: Send + Sync + 'static {
     fn git_excludes(&self, limit: usize) -> io::Result<Vec<u8>>;
     fn git_packs(&self) -> io::Result<Vec<String>>;
     fn git_heads(&self) -> io::Result<Vec<String>>;
+    /// Where the repository is fetched from. None without a repository. An error when its Git
+    /// folder lies somewhere AkashOS wasn't given.
+    fn git_remotes(&self) -> io::Result<Vec<GitRemote>>;
 }
 
 pub(crate) struct ProjectDir {
@@ -425,6 +428,11 @@ impl ProjectDir {
         }
     }
 
+    /// The repository's own. They can hold a password, so they stay in this crate.
+    fn git_settings(&self) -> io::Result<Vec<u8>> {
+        contents(ordinary(&self.git_directory(false)?, "config")?, 256 << 10)
+    }
+
     pub(crate) fn root(&self) -> io::Result<Dir> {
         self.root.try_clone()
     }
@@ -571,10 +579,7 @@ impl Project for ProjectDir {
 
     fn git_excludes(&self, limit: usize) -> io::Result<Vec<u8>> {
         let persons = self.persons_git.as_ref().ok_or(ErrorKind::Unsupported)?;
-        let settings = self
-            .git_directory(false)
-            .and_then(|git| contents(ordinary(&git, "config")?, 256 << 10));
-        let settings = match settings {
+        let settings = match self.git_settings() {
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::Unsupported) => vec![],
             settings => settings?,
         };
@@ -583,6 +588,13 @@ impl Project for ProjectDir {
             None => self.path.join(".git"),
         };
         persons.excludes(&settings, &folder, limit)
+    }
+
+    fn git_remotes(&self) -> io::Result<Vec<GitRemote>> {
+        match self.git_settings() {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            settings => settings.map(|settings| remotes(&settings)),
+        }
     }
 
     fn git_packs(&self) -> io::Result<Vec<String>> {

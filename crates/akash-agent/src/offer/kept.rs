@@ -27,6 +27,14 @@ pub(crate) fn offers(text: &str, here: &Here) -> Vec<Offer> {
                 Deed::ShowMachine { about },
             )];
         }
+        Question::Needs { who: true } => (
+            "Show who is waiting for you".into(),
+            "From your agents and your mail. No model takes part.",
+        ),
+        Question::Needs { who: false } => (
+            "Show what needs you".into(),
+            "From your agents, mail, tasks and calendar. No model takes part.",
+        ),
         Question::Stopped(day) => (
             format!("Show where you stopped{}", when(day)),
             "From what you saved and committed. No model takes part.",

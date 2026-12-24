@@ -26,6 +26,10 @@
 //! goes to it. So a thing can turn out lower than its `size`, and a column narrower or wider.
 //! Let the contents scroll, and never count on a width.
 //!
+//! What `rests` needs nobody any more. It stands as a small sheet at the foot of the last
+//! column until someone goes to it. A thing that now shows something else, in another width,
+//! says so with [`World::becomes`] and is placed again without moving what it stands beside.
+//!
 //! **A key.** What has the focus gets a key first. A thing takes one in what it draws, with
 //! `on:keydown` and `prevent_default()`, and then the world leaves it alone: digits, arrows,
 //! `Space`, even `Esc`. `data-keys="own"` around something keeps all of them, and only `F8`,
@@ -135,6 +139,16 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     let mut things = work::things_in(world, place);
     things.extend(agents::things_in(world, place));
     things
+}
+
+/// Whether this has done its part and needs nobody. As soon as nobody's work moves for that,
+/// it gives its column away and stands small at the foot of its project, with its title and its
+/// line. Whoever goes into it has it beside the work again.
+pub fn rests(world: World, body: &Body) -> bool {
+    match body {
+        Body::Agents(body) => agents::rests(world, body),
+        _ => false,
+    }
 }
 
 /// What is going on in a project, for the sheet while few projects share it: what has

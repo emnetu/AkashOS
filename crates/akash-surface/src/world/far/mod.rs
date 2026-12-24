@@ -24,7 +24,6 @@ pub use sheet::Everything;
 
 use super::{
     camera::Corner,
-    focus::Why,
     layout::{self, FAR, GAP},
     state::{Key, Place, World},
 };
@@ -36,9 +35,16 @@ pub struct Sheet {
     corner: StoredValue<Point>,
     /// The project whose card lies where the project stands.
     held: StoredValue<Option<Key>>,
-    /// How far down one looks where the sheet is taller than the window, in its own pixels.
-    down: StoredValue<f64>,
+    left: StoredValue<Left>,
     pub rows: RwSignal<Rows>,
+}
+
+/// Where the window begins on the sheet, in its own pixels.
+#[derive(Clone, Copy, Default)]
+struct Left {
+    at: Point,
+    /// A hand moved it there. Otherwise it fills the window from side to side.
+    by_hand: bool,
 }
 
 impl Sheet {
@@ -47,7 +53,7 @@ impl Sheet {
             node: StoredValue::new_local(None),
             corner: StoredValue::new(Point::default()),
             held: StoredValue::new(None),
-            down: StoredValue::new(0.0),
+            left: StoredValue::new(Left::default()),
             rows: RwSignal::new(Rows::default()),
         }
     }
@@ -131,10 +137,10 @@ impl Sheet {
             },
             // The desk has no card as long as it is empty.
             None => {
-                let (sky, frame) = (world.view.screen(), world.frame(place));
+                let margin = world.room.get_untracked().margin();
                 Point {
-                    x: (sky.w - frame.w * FAR) / 2.0,
-                    y: self.down.get_value() + (sky.h - frame.h * FAR) / 2.0,
+                    x: margin.w,
+                    y: self.left.get_value().at.y + margin.h,
                 }
             }
         };
@@ -145,35 +151,50 @@ impl Sheet {
     /// A hand is about to go closer. What it points at is the project it arrives in, and
     /// what it points at there is the same spot of it.
     pub fn reach(self, world: World, pointer: Point) {
-        let camera = world.view.camera();
-        let was = self.corner.get_value();
-        let at = camera.to_world(pointer, world.view.screen());
+        let Some((place, card, at)) = self.pointed(world, pointer) else {
+            return;
+        };
+        let stands = world.contents(place);
+        let in_world = Point {
+            x: same_spot(at.x, (card.x, card.w), (stands.x, stands.w), 1.0 / FAR),
+            y: same_spot(at.y, (card.y, card.h), (stands.y, stands.h), 1.0 / FAR),
+        };
+        self.lay(world, place.key, at, in_world);
+    }
+
+    /// The project whose card is under the pointer or closest to it, the card, and the spot
+    /// on the sheet.
+    pub fn pointed(self, world: World, pointer: Point) -> Option<(Place, Rect, Point)> {
+        let at = world.view.camera().to_world(pointer, world.view.screen());
+        let corner = self.corner.get_value();
         let at = Point {
-            x: (at.x - was.x) * FAR,
-            y: (at.y - was.y) * FAR,
+            x: (at.x - corner.x) * FAR,
+            y: (at.y - corner.y) * FAR,
         };
         let from = |card: &Rect| {
-            let across = (card.x - at.x).max(at.x - card.x - card.w).max(0.0);
-            let down = (card.y - at.y).max(at.y - card.y - card.h).max(0.0);
+            let across = (card.x - at.x).max(at.x - card.right()).max(0.0);
+            let down = (card.y - at.y).max(at.y - card.bottom()).max(0.0);
             across.hypot(down)
         };
-        let Some((key, card)) = self
-            .cards()
-            .into_iter()
-            .min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b)))
-        else {
-            return;
+        let cards = self.cards().into_iter();
+        let (key, card) = cards.min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b)))?;
+        Some((world.place(key)?, card, at))
+    }
+
+    /// A hand has stepped back out of a project. Its card lies around the spot the hand
+    /// points at, as the project did.
+    pub fn leave(self, world: World, place: Place, pointer: Point) {
+        let card = self.cards().into_iter().find(|(key, _)| *key == place.key);
+        let Some((_, card)) = card else {
+            return self.hold(world, place);
         };
-        let Some(place) = world.place(key) else {
-            return;
+        let stands = world.contents(place);
+        let at = world.view.camera().to_world(pointer, world.view.screen());
+        let on_sheet = Point {
+            x: same_spot(at.x, (stands.x, stands.w), (card.x, card.w), FAR),
+            y: same_spot(at.y, (stands.y, stands.h), (card.y, card.h), FAR),
         };
-        let stands = world.frame(place);
-        let share = |at: f64, from: f64, size: f64| ((at - from) / size).clamp(0.0, 1.0);
-        let in_world = Point {
-            x: stands.x + share(at.x, card.x, card.w) * stands.w,
-            y: stands.y + share(at.y, card.y, card.h) * stands.h,
-        };
-        self.lay(world, key, at, in_world);
+        self.lay(world, place.key, on_sheet, at);
     }
 
     /// Lays one point of the sheet on one of the world. When the sheet is what one sees, the
@@ -205,57 +226,96 @@ impl Sheet {
         world.place(self.held.get_value()?)
     }
 
-    /// The view of everything. Where the sheet is taller than the window, it goes down or up
-    /// just enough to have this card in sight.
+    /// Where every card lies in the world now.
+    pub fn stands(self) -> Vec<Rect> {
+        let Point { x, y } = self.corner.get_value();
+        let in_world = |card: Rect| {
+            let (w, h) = (card.w / FAR, card.h / FAR);
+            Rect::new(x + card.x / FAR, y + card.y / FAR, w, h)
+        };
+        let cards = self.cards().into_iter();
+        cards.map(|(_, card)| in_world(card)).collect()
+    }
+
+    /// The view of everything, as it was left. A card that is out of sight there comes in
+    /// with as little movement as that takes.
     pub fn view(self, world: World, show: Option<Key>) -> Camera {
         let sky = world.view.screen();
         let cards = self.cards();
         let least = (sky.h * 0.1).min(80.0);
-        let end = cards.iter().map(|(_, card)| card.y + card.h);
+        let end = cards.iter().map(|(_, card)| card.bottom());
         let most = (end.fold(0.0, f64::max) + least - sky.h).max(0.0);
-        let mut down = self.down.get_value();
-        if let Some((_, card)) = cards.iter().find(|(key, _)| Some(*key) == show) {
-            down = down.max(card.y + card.h + GAP - sky.h).min(card.y - GAP);
+        let mut left = self.left.get_value();
+        if !left.by_hand {
+            left.at.x = 0.0;
         }
-        let down = down.clamp(0.0, most).round();
-        self.down.set_value(down);
+        if let Some((_, card)) = cards.iter().find(|(key, _)| Some(*key) == show) {
+            if card.x < left.at.x || card.right() > left.at.x + sky.w {
+                left.at.x = 0.0;
+            }
+            let (low, high) = (card.bottom() + GAP - sky.h, card.y - GAP);
+            left.at.y = left.at.y.max(low.min(most)).min(high.max(0.0));
+        }
+        if !left.by_hand {
+            left.at.y = left.at.y.clamp(0.0, most).round();
+        }
+        self.left.set_value(left);
         let corner = self.corner.get_value();
         let at = Point {
-            y: corner.y + down / FAR,
-            ..corner
+            x: corner.x + left.at.x / FAR,
+            y: corner.y + left.at.y / FAR,
         };
         Corner { at, zoom: FAR }.camera(sky)
     }
 
-    /// Whether there is more of the sheet than the window shows.
-    pub fn is_long(self, world: World) -> bool {
-        let sky = world.view.screen();
-        let end = self.cards().into_iter().map(|(_, card)| card.y + card.h);
-        end.fold(0.0, f64::max) > sky.h
-    }
-
-    /// Goes down the sheet like down a page.
-    pub fn turn(self, world: World, by: f64) {
-        self.down.update_value(|down| *down += by);
-        let to = self.view(world, None);
-        world.view.nudge(|_| to);
-    }
-
-    /// A hand has let go. One that was going closer goes on into the project it pointed at,
-    /// and otherwise everything is in view again.
-    pub fn let_go(self, world: World, closer: bool) {
-        let goal = world.view.goal();
-        if closer
-            && goal.zoom > FAR * 1.1
-            && let Some(place) = self.held(world)
-        {
-            if !world.trail.back_into(world, Why::Around, place.key) {
-                world.go(place);
-            }
+    /// A hand has moved it, and that is where it is found again.
+    pub fn left_by_hand(self, world: World) {
+        let camera = world.view.camera();
+        if camera.zoom != FAR {
             return;
         }
-        let top = Corner::of(goal, world.view.screen()).at.y;
-        self.down.set_value((top - self.corner.get_value().y) * FAR);
-        world.view.fly(self.view(world, None));
+        let eye = camera.eye(world.view.screen());
+        let corner = self.corner.get_value();
+        self.left.set_value(Left {
+            at: Point {
+                x: (eye.x - corner.x) * FAR,
+                y: (eye.y - corner.y) * FAR,
+            },
+            by_hand: true,
+        });
+    }
+
+    /// The next time it is seen from its top.
+    pub fn begin(self) {
+        self.left.set_value(Left::default());
+    }
+
+    /// It fills the window again the next time, wherever a hand has moved it.
+    pub fn align(self) {
+        self.left.update_value(|left| left.by_hand = false);
+    }
+}
+
+/// The spot on one side that is as far along another one. Beyond its ends the distance
+/// counts instead, which is `scale` times as much on the other.
+fn same_spot(at: f64, on: (f64, f64), other: (f64, f64), scale: f64) -> f64 {
+    let share = ((at - on.0) / on.1.max(1.0)).clamp(0.0, 1.0);
+    let beyond = at - (on.0 + share * on.1.max(1.0));
+    other.0 + share * other.1.max(1.0) + beyond * scale
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spot_on_a_card_and_in_its_project_are_the_same_both_ways() {
+        let (card, project) = ((40.0, 300.0), (900.0, 1336.0));
+        for at in [-200.0, 40.0, 41.5, 190.0, 340.0, 700.0] {
+            let there = same_spot(at, card, project, 4.0);
+            assert!((same_spot(there, project, card, 0.25) - at).abs() < 1e-9);
+        }
+        assert_eq!(same_spot(190.0, card, project, 4.0), 900.0 + 668.0);
+        assert_eq!(same_spot(350.0, card, project, 4.0), 900.0 + 1336.0 + 40.0);
     }
 }

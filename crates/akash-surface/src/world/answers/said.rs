@@ -14,6 +14,9 @@ use crate::canvas::{
     frame::{WHOLE, added},
 };
 
+/// For this long nobody needs to be told when an answer was read.
+const FRESH_MS: i64 = 10 * 60 * 1000;
+
 /// What it is called in the world: the question, or the one thing it shows.
 pub fn title(view: &ViewSpec) -> String {
     if is_opened(view) {
@@ -113,8 +116,8 @@ impl Top {
     }
 }
 
-/// "Three messages, two tasks". An answer in words has nothing to count.
-fn counted(view: &ViewSpec) -> Option<String> {
+/// How many things of each kind there are.
+fn kinds(view: &ViewSpec) -> Vec<(ItemKind, usize)> {
     let mut seen = HashSet::new();
     let mut kinds: Vec<(ItemKind, usize)> = Vec::new();
     for item in view.cards.iter().flat_map(|card| &card.items) {
@@ -126,9 +129,37 @@ fn counted(view: &ViewSpec) -> Option<String> {
             None => kinds.push((item.kind(), 1)),
         }
     }
+    kinds
+}
+
+/// What somebody has in front of them who says something about it: "these three messages".
+pub fn these(view: &ViewSpec) -> String {
+    let kinds = kinds(view);
+    let kind = match kinds.as_slice() {
+        [] => return "this".into(),
+        [(kind, _)] => Some(*kind),
+        _ => None,
+    };
+    let some = kinds.iter().map(|(_, count)| count).sum();
+    let what = rows::noun(kind, some);
+    // Nobody is given the pictures themselves, only what is known about them.
+    let about = if kind == Some(ItemKind::Media) {
+        "about "
+    } else {
+        ""
+    };
+    match some {
+        1 => format!("{about}this {what}"),
+        _ => format!("{about}these {} {what}", count(some as i64)),
+    }
+}
+
+/// "Three messages, two tasks". An answer in words has nothing to count.
+fn counted(view: &ViewSpec) -> Option<String> {
     let words = |kind: Option<ItemKind>, items: usize| {
         format!("{} {}", count(items as i64), rows::noun(kind, items))
     };
+    let kinds = kinds(view);
     let said = match kinds.as_slice() {
         [] => return None,
         [(kind, items)] => words(Some(*kind), *items),
@@ -139,7 +170,7 @@ fn counted(view: &ViewSpec) -> Option<String> {
                 words(Some(*other), *more)
             )
         }
-        _ => words(None, seen.len()),
+        _ => words(None, kinds.iter().map(|(_, count)| count).sum()),
     };
     Some(capital(&said))
 }
@@ -204,13 +235,14 @@ pub fn lower(day: &str) -> String {
     }
 }
 
-/// Who put it together, or who answered and how long it took.
-pub fn maker(view: &ViewSpec) -> String {
+/// Who answered and how long it took. What this computer put together says so only where
+/// somebody else adds words to it.
+pub fn maker(view: &ViewSpec) -> Option<String> {
     if let Some(took) = view.evidence.as_deref().and_then(proof::took) {
         let took = took
             .map(|ms| format!(" in {}", span(ms)))
             .unwrap_or_default();
-        return match &view.provenance {
+        return Some(match &view.provenance {
             Provenance::Local => format!("A practice run answered{took}, without a model"),
             Provenance::Model { provider, model } if model.is_empty() => {
                 format!("{} answered{took}", name(*provider))
@@ -218,36 +250,42 @@ pub fn maker(view: &ViewSpec) -> String {
             Provenance::Model { provider, model } => {
                 format!("{} ({model}) answered{took}", name(*provider))
             }
-        };
+        });
     }
     match &view.provenance {
-        Provenance::Local => "On this computer, without a model".to_owned(),
+        Provenance::Local => {
+            let shared = view.words.is_some();
+            shared.then(|| "Found on this computer".to_owned())
+        }
         Provenance::Model { provider, model } if model.is_empty() => {
-            format!("Composed by {}", name(*provider))
+            Some(format!("Composed by {}", name(*provider)))
         }
         Provenance::Model { provider, model } => {
-            format!("Composed by {} ({model})", name(*provider))
+            Some(format!("Composed by {} ({model})", name(*provider)))
         }
     }
 }
 
-/// When what is shown was read, and what it was read from.
-pub fn read(view: &ViewSpec, clock: Clock) -> String {
+/// What it was read from, and when, once that is a while ago.
+pub fn read(view: &ViewSpec, clock: Clock) -> Option<String> {
     let from = view.evidence.as_deref();
     if let Some(origin) = from.and_then(|from| proof::origin(from, clock)) {
-        return origin;
+        return Some(origin);
     }
     let at = view.created_ms;
+    if clock.now_ms - at < FRESH_MS {
+        return None;
+    }
     let did = if view.cards.iter().all(|card| card.items.is_empty()) {
         "Answered"
     } else {
         "Read"
     };
-    if clock.days_away(at) == 0 {
+    Some(if clock.days_away(at) == 0 {
         format!("{did} at {}", clock.exact(at))
     } else {
         format!("{did} {} at {}", lower(&clock.day(at)), clock.exact(at))
-    }
+    })
 }
 
 /// Invented data says so wherever it is shown.

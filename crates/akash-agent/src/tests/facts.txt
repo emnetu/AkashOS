@@ -1,0 +1,24 @@
+# Facts somebody asks for: `question => id` when that thing says it, and `nothing` when nothing here does.
+# Many of these share a word with something. That is no answer.
+
+Which platform do my trains leave from? => nothing
+Which gate does the flight to Tokyo leave from? => nothing
+What's the wifi password at Kura Hall? => nothing
+Where did I park the car? => nothing
+Who is Theo's doctor? => nothing
+Which lawyer wrote the contract? => nothing
+How much is the train to Kamakura? => nothing
+How long does the train to Kamakura take? => nothing
+When does the pharmacy close? => nothing
+Who won the raffle at the launch? => nothing
+
+Which terminal does my flight leave from? => event-flight-tokyo
+Who has the window seat? => event-flight-home
+Where is the setup? => event-kura-setup
+Which slide needs the dusk photo? => file-tokyo-deck
+What did the library want? => email-library-loans
+What price did I settle on? => note-pricing
+How many people fit in the main hall? => file-kura-floorplan
+How much did the coffee cost? => email-coffee-receipt
+Which materials did I consider for the hinge? => note-hinge-ideas
+What's planned with Ines? => event-moth-launch

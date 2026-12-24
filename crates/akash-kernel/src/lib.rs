@@ -11,10 +11,12 @@ mod linux;
 mod machine;
 mod memory;
 mod persons_git;
+mod programs;
 mod project;
 #[cfg(target_os = "linux")]
 mod pty;
 mod recovery;
+mod remotes;
 mod room;
 mod window;
 
@@ -32,6 +34,7 @@ pub use pty::{identity::WorkspaceIds, worker::WorkerPty};
 pub use recovery::{
     Fingerprint, ProjectRecovery, RecoveryBatch, RecoveryFile, RecoveryFolder, RecoveryKind,
 };
+pub use remotes::GitRemote;
 pub use room::Room;
 
 use std::{fmt::Debug, net::TcpListener, path::PathBuf, sync::Arc};
@@ -142,6 +145,11 @@ pub trait Kernel: Send + Sync + 'static {
     /// Everything in the project with this [`Project::identity`], for saving it whole and
     /// bringing it back. Whatever shows, searches or edits files has no business here.
     fn recovery(&self, _project: &str) -> Option<ProjectRecovery> {
+        None
+    }
+    /// `gh`, GitHub's own program, if the person has installed it. It can come and go while
+    /// AkashOS runs. Never one that lies in a project: an agent could have put it there.
+    fn github_program(&self) -> Option<PathBuf> {
         None
     }
     /// One file of a surface that is being worked on, as it is right now. A finished

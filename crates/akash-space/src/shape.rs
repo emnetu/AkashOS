@@ -61,6 +61,16 @@ impl Rect {
             && self.bottom() > other.y
     }
 
+    /// The part that belongs to both.
+    pub fn shared(&self, other: &Self) -> Option<Self> {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (right, bottom) = (
+            self.right().min(other.right()),
+            self.bottom().min(other.bottom()),
+        );
+        (right > x && bottom > y).then(|| Self::new(x, y, right - x, bottom - y))
+    }
+
     /// Whether all of the other lies inside. A hair over the edge still counts.
     pub fn holds(&self, other: &Self) -> bool {
         const HAIR: f64 = 1e-6;
