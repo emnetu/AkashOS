@@ -1,6 +1,5 @@
 use std::{num::NonZeroU16, pin::pin, sync::Arc, time::Duration};
 
-use akash_kernel::Kernel;
 use akash_proto::{
     Connect, ConnectMethod, Notice, NoticeReason, ProviderId, ProviderState, ProviderStatus,
 };
@@ -79,6 +78,10 @@ enum Problem {
     InvalidKey,
     #[error("Could not read or protect the saved connection. Reconnect this provider.")]
     Storage,
+    #[error(
+        "AkashOS couldn't save the name needed to delete the Copilot conversation, so it didn't start."
+    )]
+    Unrecorded,
     #[error("The saved connection can no longer be opened. Connect this provider again.")]
     Unreadable,
     #[error("Connect this provider before asking.")]
@@ -140,7 +143,9 @@ impl Problem {
                 NoticeReason::ProviderUnreachable
             }
             Self::InvalidInput | Self::InvalidOutput => NoticeReason::InvalidView,
-            Self::Storage | Self::Unreadable | Self::Undeleted => NoticeReason::Internal,
+            Self::Storage | Self::Unreadable | Self::Unrecorded | Self::Undeleted => {
+                NoticeReason::Internal
+            }
             Self::RateLimit => NoticeReason::UsageLimit,
             _ => NoticeReason::ProviderRejected,
         };
@@ -162,7 +167,11 @@ impl Problem {
         match self {
             Self::Undeleted => stopped.title = "Deletion wasn't confirmed".into(),
             _ if spoke => stopped.title = format!("{name} stopped before finishing"),
-            Self::InvalidInput | Self::InvalidOutput | Self::Storage | Self::Unreadable => {
+            Self::InvalidInput
+            | Self::InvalidOutput
+            | Self::Storage
+            | Self::Unreadable
+            | Self::Unrecorded => {
                 stopped.title = format!("{name} couldn't add an answer");
             }
             _ => {}
@@ -427,8 +436,7 @@ impl Agent {
         Ok(Model {
             provider,
             access: self.access(provider).await?,
-            api: &self.providers.api,
-            kernel: self.kernel.as_ref(),
+            agent: self,
         })
     }
 
@@ -444,17 +452,17 @@ impl Agent {
 struct Model<'a> {
     provider: ProviderId,
     access: Access,
-    api: &'a Api,
-    kernel: &'a dyn Kernel,
+    agent: &'a Agent,
 }
 
 impl Model<'_> {
     async fn complete(&self, system: &str, input: &str) -> Call<String> {
+        let api = &self.agent.providers.api;
         let text = match &self.access {
-            Access::ApiKey(key) => self.api.complete(self.provider, key, system, input).await?,
-            Access::ChatGpt(session) => self.api.complete_plan(session, system, input).await?,
+            Access::ApiKey(key) => api.complete(self.provider, key, system, input).await?,
+            Access::ChatGpt(session) => api.complete_plan(session, system, input).await?,
             Access::Copilot(account) => {
-                copilot::complete(self.kernel, account, system, input).await?
+                copilot::complete(self.agent, account, system, input).await?
             }
         };
         if self.access.echoed_by(&text) {

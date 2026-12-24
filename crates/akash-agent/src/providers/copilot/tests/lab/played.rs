@@ -91,7 +91,7 @@ pub enum How {
 }
 
 pub struct Played {
-    pub kernel: SharedKernel,
+    pub agent: Agent,
     pub model: Model,
     pub address: String,
     pub how: Mutex<How>,
@@ -125,7 +125,7 @@ impl akash_run::Agent for Played {
         let way = self.way.lock().unwrap().ok_or("No way works")?;
         let (config, news) = work::equipped(&desk).map_err(|problem| problem.to_string())?;
         let config = way.apply(config, &self.address);
-        let home = PrivateScratch::new(self.kernel.as_ref()).unwrap();
+        let home = PrivateScratch::new(self.agent.kernel.as_ref()).unwrap();
         let (run, opening) = (Some(desk.clone()), brief.opening());
         let talk = move |session: Arc<Session>| async move {
             listen(&session);
@@ -134,7 +134,7 @@ impl akash_run::Agent for Played {
                 _ => work::talk(session, desk, news, opening).await,
             }
         };
-        let done = hold(self.kernel.as_ref(), Some(home), config, run, talk).await;
+        let done = hold(&self.agent, Some(home), config, run, talk).await;
         done.map_err(|halt| match halt {
             Halt::Problem(problem) => format!("{problem:?}: {problem}"),
             Halt::Because(why) => why,
@@ -146,10 +146,11 @@ impl akash_run::Agent for Played {
 impl Played {
     /// Shows what the CLI answers itself, not what we make of it.
     async fn look_for_a_way(&self, desk: &Desk) {
+        let kernel = self.agent.kernel.as_ref();
         for way in WAYS {
             say(format!("{way:?}"));
-            let home = PrivateScratch::new(self.kernel.as_ref()).unwrap();
-            let runtime = match Runtime::start(Some(home), self.kernel.workloads()).await {
+            let home = PrivateScratch::new(kernel).unwrap();
+            let runtime = match Runtime::start(Some(home), kernel.workloads()).await {
                 Ok(runtime) => runtime,
                 Err(problem) => {
                     say(format!("It doesn't start: {problem:?}"));
@@ -157,11 +158,10 @@ impl Played {
                 }
             };
             say(format!("It runs: {:?}", runtime.client.get_status().await));
-            let id = uuid::Builder::from_random_bytes(random(self.kernel.as_ref()).unwrap());
-            let id = id.into_uuid().to_string();
+            let mut name = runtime.note(kernel, &self.agent.fs).unwrap();
             let (config, _news) = work::equipped(desk).unwrap();
-            let config = way.apply(config, &self.address).with_session_id(&*id);
-            let session = runtime.client.create_session(config);
+            let config = way.apply(config, &self.address);
+            let session = name.create(&runtime.client, config);
             let works = match timeout(PATIENCE, session).await {
                 Ok(Ok(session)) => first_words(&session).await && !self.model.heard().is_empty(),
                 other => {
@@ -169,7 +169,7 @@ impl Played {
                     false
                 }
             };
-            say(format!("It ends: {:?}", runtime.end(&id).await));
+            say(format!("It ends: {:?}", runtime.end(name).await));
             if works {
                 *self.way.lock().unwrap() = Some(way);
                 return;
