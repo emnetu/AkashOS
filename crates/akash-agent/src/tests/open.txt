@@ -49,6 +49,7 @@ start an agent => agent almanac
 what did I change => compare almanac; history
 which agents are running? => ask
 what needs me? => ask
+what did they make today? => ask
 connect copilot => connect copilot
 how much disk space is left? => machine storage
 why is it so slow? => machine why slow

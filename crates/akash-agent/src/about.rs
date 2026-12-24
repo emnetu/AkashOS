@@ -52,6 +52,9 @@ const AGENTS_UNSEEN: &str =
     "cost costs much many best better good price expensive once limit allowed
     spend spent token tokens fast tests";
 
+/// What agents do and people say of them without a name: "What did they make?"
+const MADE: &str = "made built build create created creating draw drew drawn design designed
+    produce produced deliver delivered finish finished done doing working worked got";
 const NEEDS: &str = "need needs needing require requires want wants wait waits waiting blocked
     attention answer decision input holding hold hang hanging pending urgent up";
 
@@ -192,7 +195,24 @@ fn needs(said: &Said) -> Option<Question> {
     (known && me && asks && needs && now).then_some(Question::Needs { who })
 }
 
+/// "What did they make today?" Somebody who directs agents doesn't have to say who "they" are.
+fn they(said: &Said) -> Option<Question> {
+    let they = said.has("they") && said.has("what which show tell are have");
+    let does = said.has(MADE) || said.has("make making do does did");
+    if !they || !does || !said.only(&["they", MADE]) || said.words.len() < 3 {
+        return None;
+    }
+    let was = said.has("did have had made built drew done finished created");
+    let now = said.day.is_none() && !was;
+    Some(Question::Agents(
+        (!now).then_some(said.day.unwrap_or(Day::Last)),
+    ))
+}
+
 fn agents(said: &Said) -> Option<Question> {
+    if let Some(question) = they(said) {
+        return Some(question);
+    }
     let at = said.words.iter().position(|word| is(AGENT, word))?;
     // What an agent was busy with can be anything: "get on with the checkout".
     let tail = said.words[at..].iter().position(|word| word == "with");
@@ -200,13 +220,14 @@ fn agents(said: &Said) -> Option<Question> {
         words: said.words[..tail.map_or(said.words.len(), |tail| at + tail)].to_vec(),
         day: said.day,
     };
-    if head.words.len() < 3 || !head.only(&[AGENT, AGENTS_DO, AGENTS_UNSEEN]) {
+    if head.words.len() < 3 || !head.only(&[AGENT, AGENTS_DO, AGENTS_UNSEEN, MADE]) {
         return None;
     }
     if head.has(AGENTS_UNSEEN) {
         return Some(Question::Unseen(Subject::Agents));
     }
-    let was = head.has("did have has had was were happened finished failed changed news");
+    let was =
+        head.has("did have has had was were happened finished failed changed news made built");
     let now = head.day.is_none() && !was && head.has(AGENTS_NOW);
     Some(Question::Agents(
         (!now).then_some(head.day.unwrap_or(Day::Last)),

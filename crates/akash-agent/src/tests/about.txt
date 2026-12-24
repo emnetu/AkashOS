@@ -190,7 +190,19 @@ does the hinge need paint => nothing
 do I need a visa => nothing
 remind me what I need for the trip => nothing
 
-## agents, asked by whoever directs them
+## agents without their name
 what are my agents doing? => agents now
-What are my agents working on? => agents now
-which of my agents need me? => agents now
+What did they make? => agents last
+What did they make today? => agents today
+what have they done => agents last
+what did they do last night => agents lastnight
+what are they doing => agents now
+what are they working on => agents now
+what did my agents make today => agents today
+what did the agents build yesterday => agents yesterday
+show me what they made => agents last
+what did they say about the launch => nothing
+who are they => nothing
+did they reply => nothing
+what do they need for the shoot => nothing
+how do they make paper => nothing
