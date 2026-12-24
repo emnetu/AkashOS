@@ -281,6 +281,17 @@ pub(crate) fn active(state: RunState) -> bool {
     matches!(state, RunState::Working | RunState::NeedsYou)
 }
 
+impl crate::Runs {
+    /// The run's own name, only within the requested project. A glance needs
+    /// neither steps nor the text of the task or question.
+    pub fn name_in(&self, project: &ProjectId, run: &RunId) -> Option<String> {
+        let place = self.0.asked_for(project).ok()?;
+        let shown = self.0.shown();
+        let record = &shown.runs.get(run)?.record;
+        (record.project == place.project.identity()).then(|| record.name.clone())
+    }
+}
+
 impl Office {
     pub fn new(
         kernel: SharedKernel,

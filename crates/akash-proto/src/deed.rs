@@ -194,7 +194,7 @@ pub enum Deed {
         id: ItemId,
     },
 
-    /// Understood, but AkashOS can't do it. `what` finishes "AkashOS can't …".
+    /// Usually `what` finishes "AkashOS can't …". For `NoMatch` it is the whole message.
     NotPossible {
         what: String,
         #[serde(default)]
@@ -236,6 +236,9 @@ pub enum WhyNot {
     Yet,
     /// The computer around AkashOS looks after that: its volume, its network, its power.
     OutOfReach,
+    /// A scoped lookup found nothing. Only for the current glance. Show the plain
+    /// sentence in the field without submitting or remembering an action.
+    NoMatch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,4 +265,29 @@ pub struct QuestionId(pub String);
 pub struct AskedBy {
     pub run: RunId,
     pub question: QuestionId,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scoped_miss_is_a_sentence_and_older_refusals_still_default_to_yet() {
+        let what = "No pending agent review in Boats.";
+        let miss = Deed::NotPossible {
+            what: what.into(),
+            why: WhyNot::NoMatch,
+        };
+        let wire = serde_json::json!({"do":"not_possible","what":what,"why":"no_match"});
+        assert_eq!(serde_json::to_value(&miss).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Deed>(wire).unwrap(), miss);
+        let old = serde_json::json!({"do":"not_possible","what":"print"});
+        assert_eq!(
+            serde_json::from_value::<Deed>(old).unwrap(),
+            Deed::NotPossible {
+                what: "print".into(),
+                why: WhyNot::Yet
+            }
+        );
+    }
 }

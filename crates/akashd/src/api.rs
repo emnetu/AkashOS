@@ -231,6 +231,7 @@ async fn glance(
         let here = Here {
             settings,
             places: services.world()?.places,
+            run_name: Some(&|project, run| services.runs.name_in(project, run)),
             ..Here::default()
         };
         let files = |project: &ProjectId| services.live.names(project);

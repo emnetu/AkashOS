@@ -18,7 +18,7 @@ mod task;
 
 use akash_proto::{
     Appearance, Deed, MachineQuestion, MotionPreference, Offer, PastChange, Place, PlaceId,
-    ProjectId, ProviderId, Setting, SettingName, Settings, Since, WhyNot,
+    ProjectId, ProviderId, RunId, Setting, SettingName, Settings, Since, WhyNot,
 };
 pub use files::Files;
 pub(crate) use files::is_name;
@@ -33,15 +33,19 @@ pub(crate) const MOST_OFFERS: usize = 3;
 /// How many pixels "larger" means.
 const LARGER: i32 = 2;
 
+type RunName<'a> = &'a dyn Fn(&ProjectId, &RunId) -> Option<String>;
+
 /// What is so when someone asks.
-#[derive(Debug, Clone, Default)]
-pub struct Here {
+#[derive(Clone, Default)]
+pub struct Here<'a> {
     pub settings: Settings,
     pub places: Vec<Place>,
     /// Where they are.
     pub at: Option<PlaceId>,
     /// Code, differences or a terminal have their attention.
     pub in_code: bool,
+    /// Look up a named pending run without loading its history.
+    pub run_name: Option<RunName<'a>>,
 }
 
 /// Finds one change in the history. Only asked when somebody says so, because that can mean
@@ -404,6 +408,7 @@ fn help() -> Offer {
 /// One honest sentence. Taking it does nothing.
 pub(crate) fn not_possible(what: &str, why: WhyNot) -> Offer {
     let (label, effect) = match why {
+        WhyNot::NoMatch => (what.to_owned(), ""),
         WhyNot::Yet => (format!("AkashOS can't {what} yet"), ""),
         WhyNot::OutOfReach => (
             format!("AkashOS can't {what}"),
@@ -434,7 +439,7 @@ fn called(place: &Place) -> String {
     }
 }
 
-impl Here {
+impl Here<'_> {
     fn place(&self) -> Option<&Place> {
         let at = self.at.as_ref()?;
         self.places.iter().find(|place| place.id == *at)
@@ -480,7 +485,7 @@ type Reading<T> = fn(&T) -> Option<Vec<Offer>>;
 struct Heard<'a> {
     said: Vec<Said>,
     asks: bool,
-    here: &'a Here,
+    here: &'a Here<'a>,
     past: Past<'a>,
 }
 

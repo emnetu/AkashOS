@@ -10,10 +10,10 @@ pub(super) use description::described;
 
 use std::{collections::HashSet, sync::Arc};
 
-use akash_proto::{Deed, Offer, Place, ProjectId};
+use akash_proto::{Deed, Offer, Place, ProjectId, WhyNot};
 
 use super::{
-    Here, MOST_OFFERS, called, go_to, offer,
+    Here, MOST_OFFERS, called, go_to, not_possible, offer,
     said::{self, *},
 };
 use fit::{Fit, Word, fit, order, written};
@@ -115,9 +115,88 @@ fn comparison(text: &str, here: &Here) -> Option<Asked> {
 }
 
 fn whole(text: &str, here: &Here, files: Files<'_>) -> Option<Vec<Offer>> {
-    let asked = asked(text, here)?;
+    let mut asked = asked(text, here)?;
+    if let Some(path) = explicit_path(text, &asked, here)
+        && let [place] = here.meant(asked.place).as_slice()
+        && let Some(project) = &place.project
+    {
+        let scope = called(place);
+        let Some(names) = files(project) else {
+            // The first glance starts the index. Until it is available, keep
+            // the path in this project's file search without claiming a miss.
+            return Some(vec![offer(
+                format!("Find “{path}” in {scope}"),
+                "Look for this file in the project.",
+                Deed::Find {
+                    project: Some(project.clone()),
+                    words: format!("file {path}"),
+                },
+            )]);
+        };
+        let name = path.trim_start_matches("./").to_lowercase();
+        // Short labels such as "ask/mod.rs" can omit leading folders.
+        // A path starting at an actual top-level folder is more specific.
+        let rooted = name.split_once('/').is_some_and(|(first, _)| {
+            names.iter().any(|file| {
+                file.split_once('/')
+                    .is_some_and(|(dir, _)| dir.eq_ignore_ascii_case(first))
+            })
+        });
+        let matches = |file: &str| {
+            let Some(start) = file.len().checked_sub(name.len()) else {
+                return false;
+            };
+            (start == 0 || !rooted && file.as_bytes()[start - 1] == b'/')
+                && file.as_bytes()[start..].eq_ignore_ascii_case(name.as_bytes())
+        };
+        if !names
+            .iter()
+            .any(|file| matches(file) || !file.is_ascii() && matches(&file.to_lowercase()))
+        {
+            let message = format!("Couldn't find “{path}” in {scope}.");
+            return Some(vec![not_possible(&message, WhyNot::NoMatch)]);
+        }
+        asked.name = vec![name];
+        // Use the same snapshot for ranking and labeling even if the index
+        // finishes refreshing in the meantime.
+        return matching(asked, false, here, &|id| {
+            (id == project).then(|| names.clone())
+        });
+    }
     let open = text.ends_with(|c: char| c.is_alphanumeric() || ".-_".contains(c));
     matching(asked, open, here, files)
+}
+
+/// Only a concrete path, never a description, task or unfinished prefix.
+/// Keep the spelling in the field, including spaces and capital letters.
+fn explicit_path(text: &str, asked: &Asked, here: &Here) -> Option<String> {
+    if asked.folder {
+        return None;
+    }
+    let name = asked.name.join(" ");
+    let base = name.rsplit('/').next()?;
+    if !base.contains('.') || !written(base) || name.contains("://") {
+        return None;
+    }
+    if asked.name.len() > 1 {
+        // An unquoted path can have spaces too. Only join the whole argument
+        // of "open", never separate names in a longer instruction.
+        let rest = super::after_words(text.trim(), "open")?;
+        let (path, _) = piece(rest);
+        return (name.contains('/') && path.to_lowercase() == name).then_some(path);
+    }
+    // A bare filename can still be a completion, a typo or a file in a
+    // different project. A project called "Fix" can also start a real task.
+    if !name.contains('/') && asked.place.is_none() && !name.contains(' ')
+        || asked.verb.is_none()
+            && asked.place.is_some()
+            && super::task::verb(&pieces(text), false, &here.names()).is_some()
+    {
+        return None;
+    }
+    path_pieces(text)
+        .map(|(path, _)| path)
+        .find(|path| path.to_lowercase() == name)
 }
 
 fn matching<'a>(asked: Asked, open: bool, here: &'a Here, files: Files<'_>) -> Option<Vec<Offer>> {
@@ -283,7 +362,7 @@ fn piece(text: &str) -> (String, Option<u32>) {
         text
     };
     let name = name.trim_end_matches(['"', '”', '\'', '’']);
-    (name.replace('\\', "/").to_lowercase(), line)
+    (name.replace('\\', "/"), line)
 }
 
 /// Keep a quoted path with spaces together, including a line number
@@ -321,7 +400,7 @@ pub(crate) fn is_name(word: &str) -> bool {
 
 /// The words, where a name that was written like one stays whole.
 pub(super) fn pieces(text: &str) -> Vec<String> {
-    let pieces = path_pieces(text).map(|(name, _)| name);
+    let pieces = path_pieces(text).map(|(name, _)| name.to_lowercase());
     let words = pieces.flat_map(|name| {
         if written(&name) {
             vec![name]
@@ -363,7 +442,7 @@ fn asked(text: &str, here: &Here) -> Option<Asked> {
     for (name, line) in path_pieces(text) {
         if written(&name) {
             asked.line = asked.line.or(line);
-            said.push(name);
+            said.push(name.to_lowercase());
         } else {
             said.extend(said::words(&name));
         }
