@@ -228,8 +228,9 @@ pub struct RunStep {
     /// The other agent it is about.
     #[serde(default)]
     pub run: Option<RunId>,
-    /// What came of it, line by line: what a check printed, which files were written. As
-    /// untrusted as every text from a project.
+    /// What came of it, line by line: what a check printed, which files were written. It is
+    /// output and not the agent's words, so untrusted, as [`RunPlace::lines`] are. At most 4000
+    /// characters, the last ones. Where something is missing, the first line says so.
     #[serde(default)]
     pub shows: Option<String>,
 }
