@@ -86,14 +86,15 @@ pub(super) fn now(day: Day) -> Now {
 
 fn requested_window(selection: &Selection) -> Window {
     let days = selection.intent.days;
-    let ago = selection
+    let now = now(selection.day);
+    let mut asked = selection
         .intent
         .clauses
         .iter()
-        .filter_map(|clause| clause.when()?.window)
-        .find_map(|(length, ago)| (length == days).then_some(ago))
-        .unwrap_or(0);
-    Window::last(days, now(selection.day)).ending(ago)
+        .filter_map(|clause| clause.when()?.over(now));
+    asked
+        .find(|window| window.days == days)
+        .unwrap_or_else(|| Window::last(days, now))
 }
 
 fn showing<'a>(item: &Item, cards: &'a [Card]) -> Option<&'a Card> {
@@ -109,8 +110,13 @@ pub(super) fn period(item: &Item, cards: &[Card], selection: &Selection) -> Wind
         .unwrap_or_else(|| requested_window(selection))
 }
 
+/// The days that a change is measured against.
 pub(super) fn previous(window: Window) -> Window {
-    window.ending(window.ended_days_ago.saturating_add(window.days))
+    let back = window.against.unwrap_or(window.days);
+    // December has a day more than November.
+    let days = window.days.min(back);
+    let ended = window.ended_days_ago + back + (window.days - days);
+    Window { days, ..window }.ending(ended)
 }
 
 fn metric_window(metric: &Metric, day: Day, window: Window) -> Value {

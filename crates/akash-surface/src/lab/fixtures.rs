@@ -60,6 +60,7 @@ fn card(kind: CardKind, variant: &str, items: Vec<Item>) -> Card {
         items,
         window_days: None,
         window_ended_days_ago: None,
+        window_against: None,
         drill: None,
     }
 }
@@ -788,7 +789,7 @@ pub fn all(world: &World) -> Vec<Entry> {
         view(
             "k-stat",
             "Moth preorders",
-            "621 Moth preorders in the last 30 days so far. Over the 29 finished days, up 93% on the 30 days before.",
+            "621 Moth preorders in the last 30 days so far. Over the 29 finished days, up 93% on the same days 30 days earlier.",
             metric("stat", 30, &["metric-preorders"]),
             &["What happened in the middle?"],
         ),
@@ -882,7 +883,7 @@ pub fn all(world: &World) -> Vec<Entry> {
         view(
             "k-goal",
             "Sleep",
-            "6 h 10 min of sleep a night in the last 7 days, 1 h 20 min short of your 7 h 30 min goal. Over the six finished nights, down 1 h 1 min on the week before.",
+            "6 h 10 min of sleep a night in the last 7 days, 1 h 20 min short of your 7 h 30 min goal. Over the six finished nights, down 1 h 1 min on the same nights the week before.",
             metric("goal", 7, &["metric-sleep"]),
             &["What changed ten days ago?"],
         ),
@@ -973,7 +974,7 @@ pub fn all(world: &World) -> Vec<Entry> {
         view(
             "c-compare-2",
             "Site visits and Moth preorders",
-            "Site visits up 103% and Moth preorders up 93%. Over the 29 finished days, compared with the 30 days before. 25,082 site visits and 621 Moth preorders in the last 30 days so far.",
+            "Site visits up 103% and Moth preorders up 93%. Over the 29 finished days, compared with the same days 30 days earlier. 25,082 site visits and 621 Moth preorders in the last 30 days so far.",
             chart("compare", 30, &["metric-visits", "metric-preorders"]),
             &[],
         ),

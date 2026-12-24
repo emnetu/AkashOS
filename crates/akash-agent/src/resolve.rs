@@ -56,6 +56,7 @@ impl Selection {
                 items,
                 window_days: card.window_days,
                 window_ended_days_ago: card.window_ended_days_ago,
+                window_against: card.window_against,
                 drill: card.drill,
             });
         }

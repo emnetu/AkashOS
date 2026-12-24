@@ -677,6 +677,7 @@ struct Token {
 struct Reading<'a> {
     words: &'a [Word],
     world: &'a World,
+    day: Day,
     tokens: Vec<Token>,
     intent: Intent,
     clause: Clause,
@@ -786,6 +787,7 @@ impl<'a> Reading<'a> {
         Self {
             words,
             world,
+            day,
             tokens,
             intent: Intent {
                 past: words.iter().any(past),
@@ -1553,11 +1555,16 @@ impl<'a> Reading<'a> {
                 let mut when = when.clone();
                 // "Better than last week" is about this week, held against the last.
                 let since = self.text(i) == "since" && self.intent.asks(Asks::Trend);
+                // "Up on last month"
+                let up_on = self.before(i) == "on"
+                    && i > 1
+                    && matches!(self.text(i - 2), "up" | "down" | "ahead" | "behind");
                 let held = matches!(self.before(i), "than" | "against" | "to" | "vs" | "versus");
+                let held = held || up_on;
                 if held || since {
                     self.compared = true;
                     let timed = self.clause.when().is_some();
-                    match when.as_baseline() {
+                    match when.as_baseline(self.day) {
                         Some(_) if timed => return,
                         Some(now) => when = now,
                         None => {}

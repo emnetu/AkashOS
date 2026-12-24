@@ -146,6 +146,7 @@ impl Answer {
                 items: vec![],
                 window_days: None,
                 window_ended_days_ago: None,
+                window_against: None,
                 drill: None,
             }],
             followups: self.followups(),
@@ -221,8 +222,9 @@ impl Answer {
                 .filter(|title| self.plain(title, MAX_TITLE)),
             note: (shown < items.len()).then(|| format!("The first {shown} of {}.", items.len())),
             items: items.iter().take(shown).map(|i| i.id.clone()).collect(),
-            window_days: window.map(|(days, _)| days),
-            window_ended_days_ago: window.map(|(_, ago)| ago).filter(|ago| *ago > 0),
+            window_days: window.map(|window| window.days),
+            window_ended_days_ago: window.map(|it| it.ended_days_ago).filter(|ago| *ago > 0),
+            window_against: window.and_then(|window| window.against),
             drill: Some(drill),
         }
     }
@@ -278,7 +280,7 @@ impl Answer {
         let ItemBody::Metric(metric) = &items[0].body else {
             return (CardKind::Metric, "strip");
         };
-        let (days, _) = self.window(group, metric);
+        let days = self.window(group, metric).days;
         // "The last 90 days of revenue" is a stretch to look along, unless a sum is wanted.
         let sums = [
             Asks::HowMany,
@@ -632,6 +634,11 @@ impl Answer {
             match group.kind {
                 ItemKind::Metric => {
                     let shown = self.intent.shape.is_some();
+                    // On the first of a month that is all there is of it.
+                    let begun = group.clause.when().and_then(|when| when.has_just_begun());
+                    if let Some(days) = begun {
+                        next.insert(0, format!("{title} in the last {days} days"));
+                    }
                     next.push(format!("Chart {title} for 90 days"));
                     if !shown {
                         next.push(format!("{title} by day for 2 weeks"));

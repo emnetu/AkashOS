@@ -84,6 +84,10 @@ pub struct CardPlan {
     /// of 1, a value of 1 is yesterday. With 7 and 7, it is the week before this one.
     #[serde(default)]
     pub window_ended_days_ago: Option<u16>,
+    /// How many days earlier the days are that a change is measured against. Left out, they are
+    /// the ones just before the window. For 1 to 23 December, 30 makes that 1 to 23 November.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_against: Option<u16>,
     #[serde(default)]
     pub drill: Option<DrillTarget>,
 }
@@ -141,6 +145,10 @@ pub struct Card {
     pub window_days: Option<u16>,
     #[serde(default)]
     pub window_ended_days_ago: Option<u16>,
+    /// How many days earlier the days are that a change is measured against. Left out, they are
+    /// the ones just before the window. For 1 to 23 December, 30 makes that 1 to 23 November.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_against: Option<u16>,
     #[serde(default)]
     pub drill: Option<DrillTarget>,
 }

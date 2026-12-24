@@ -13,6 +13,7 @@ use super::{
 use crate::canvas::cards::{
     email::is_heard,
     format::{Clock, first, typeset},
+    measure::same_days,
 };
 
 /// What stands above the rows already, so that no row says it again.
@@ -33,6 +34,9 @@ pub struct Days {
     pub count: u16,
     /// 0 when they end today, 1 when they ended yesterday.
     pub ended: u16,
+    /// How many days earlier the days are that a change is measured against, for a week or a
+    /// month of the calendar.
+    pub against: Option<u16>,
 }
 
 impl Days {
@@ -40,12 +44,26 @@ impl Days {
         Self {
             count: card.window_days.unwrap_or(30).max(1),
             ended: card.window_ended_days_ago.unwrap_or(0),
+            against: card.window_against,
         }
     }
 
     /// What the value stands under, and what the change stands under.
-    fn headings(self) -> [String; 2] {
-        let Self { count, ended } = self;
+    fn headings(self, clock: Clock) -> [String; 2] {
+        let Self {
+            count,
+            ended,
+            against,
+        } = self;
+        if let Some(earlier) = against {
+            let day = |ago: u16| clock.now_ms - i64::from(ago) * 86_400_000;
+            let (first, last) = (day(ended + count - 1), day(ended));
+            let days = match count {
+                1 => clock.day(last),
+                _ => clock.span(first, last),
+            };
+            return [days, format!("Against {}", same_days(earlier))];
+        }
         match (count, ended) {
             (1, 0) => ["Today".into(), "Against yesterday".into()],
             (1, 1) => ["Yesterday".into(), "Against the day before".into()],
@@ -86,7 +104,7 @@ pub fn Rows(head: Head, items: Vec<Item>, heard: String, days: Days) -> impl Int
     }
     let kind = items.first().map(Item::kind);
     let kind = kind.filter(|kind| items.iter().all(|item| item.kind() == *kind));
-    let columns = columns(kind, days, &told);
+    let columns = columns(kind, days, &told, here.clock.get_untracked());
     let rows = Signal::derive(move || {
         let clock = here.clock.get();
         let row = |then: &Item| {
@@ -134,13 +152,13 @@ pub fn noun(kind: Option<ItemKind>, count: usize) -> &'static str {
     }
 }
 
-fn columns(kind: Option<ItemKind>, days: Days, told: &Told) -> Vec<Column> {
+fn columns(kind: Option<ItemKind>, days: Days, told: &Told, clock: Clock) -> Vec<Column> {
     let words = Column::words;
     match kind {
         Some(ItemKind::Email) => vec![words("From"), words("About"), Column::time("When")],
         Some(ItemKind::Note) => vec![words("Note"), words("Begins"), Column::time("Edited")],
         Some(ItemKind::Metric) => {
-            let [value, change] = days.headings();
+            let [value, change] = days.headings(clock);
             vec![
                 words("Number"),
                 Column::number(value),
@@ -278,6 +296,7 @@ fn measured(metric: &Metric, clock: Clock, days: Days) -> [Cell; 3] {
     let window = Window {
         days: days.count,
         ended_days_ago: days.ended,
+        against: days.against,
         now: Now {
             ms: clock.now_ms,
             offset_min: clock.offset_min,
@@ -349,15 +368,42 @@ pub fn size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Days, size};
+    use super::{Clock, Days, size};
 
     #[test]
     fn a_number_stands_under_the_days_that_were_asked_for() {
-        let value = |count, ended| Days { count, ended }.headings()[0].clone();
+        // Wednesday 23 December 2026, at noon.
+        let clock = Clock {
+            now_ms: 1_798_027_200_000,
+            offset_min: 0,
+        };
+        let days = |count, ended, against| Days {
+            count,
+            ended,
+            against,
+        };
+        let value = |count, ended| days(count, ended, None).headings(clock)[0].clone();
         assert_eq!(value(7, 0), "Last 7 days");
         assert_eq!(value(1, 0), "Today");
         assert_eq!(value(1, 1), "Yesterday");
         assert_eq!(value(7, 7), "7 days until 7 days ago");
+        // This month, last month, and the first day of a week.
+        for (asked, headings) in [
+            (
+                days(23, 0, Some(30)),
+                ["1 to 23 December", "Against the same days the month before"],
+            ),
+            (
+                days(30, 23, Some(31)),
+                ["1 to 30 November", "Against the same days the month before"],
+            ),
+            (
+                days(1, 2, Some(7)),
+                ["Monday", "Against the same days the week before"],
+            ),
+        ] {
+            assert_eq!(asked.headings(clock), headings);
+        }
     }
 
     #[test]

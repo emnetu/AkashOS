@@ -160,6 +160,9 @@ impl<'a> Series<'a> {
         let ended = self.today - i64::from(window.ended_days_ago);
         let last_day = self.now.midnight(ended);
         let length = steps(days, self.step).max(1);
+        let back = window.against.map_or(length, |days| {
+            steps(i64::from(days) * DAY, self.step).max(1)
+        });
         let (first, end) = if self.step >= DAY {
             let end = self.during(last_day);
             (end - length + 1, end)
@@ -175,6 +178,7 @@ impl<'a> Series<'a> {
             last,
             end,
             length,
+            back,
             cells,
         })
     }
@@ -189,6 +193,8 @@ pub(crate) struct View<'a> {
     pub end: i64,
     /// Intervals from this window to the same place in the one before it.
     pub length: i64,
+    /// Intervals back to the one that each is held against.
+    pub back: i64,
     /// Never empty.
     pub cells: &'a [Cell],
 }

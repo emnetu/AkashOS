@@ -279,6 +279,7 @@ mod tests {
             items: items.collect(),
             window_days: None,
             window_ended_days_ago: None,
+            window_against: None,
             drill: None,
         };
         let view = ViewSpec {

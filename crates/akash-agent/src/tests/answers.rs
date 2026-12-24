@@ -296,7 +296,7 @@ fn many_numbers_say_what_moved_and_the_period_once() {
         plan.summary.unwrap(),
         "Site visits and Moth preorders about doubled, sleep is down. Of your eight numbers, \
          four are up, one down and three level. Over the 29 finished days, compared with the \
-         30 days before."
+         same days 30 days earlier."
     );
     // Nobody needs to be offered what they just asked for.
     let again = "Chart Sleep for 90 days";
@@ -338,4 +338,90 @@ fn a_fact_nobody_wrote_down_is_said_to_be_missing() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+/// The amounts were added up by hand from `metrics.json`, whose last day is always today.
+#[test]
+fn this_month_and_last_month_are_the_ones_on_the_calendar() {
+    // Wednesday 23 December 2026, at 09:20.
+    let day = |days: i64| Day {
+        now: TODAY.now + (1 + days) * 86_400_000,
+        ..TODAY
+    };
+    let asked = "What's our total preorder revenue this month?";
+    let said = |asked: &str, day: Day| {
+        let answer = Answer::read(&world(day), asked, day, None);
+        let plan = answer.plan().unwrap();
+        (plan.summary.clone().unwrap(), plan)
+    };
+    for (asked, days, says) in [
+        (
+            asked,
+            0,
+            "$129,360 of preorder revenue in December so far. Over the 22 finished days, up 107% \
+             on 1 to 22 November.",
+        ),
+        // Friday 1 January: there is only that day.
+        (
+            asked,
+            9,
+            "$10,800 of preorder revenue in January so far, and that's only today.",
+        ),
+        (
+            asked,
+            18,
+            "$68,880 of preorder revenue in January so far. Over the nine finished days, up 135% \
+             on 1 to 9 December.",
+        ),
+        // December has a day more than November, and November one less than October.
+        (
+            "Preorder revenue last month",
+            18,
+            "$108,720 of preorder revenue last month, 1 to 31 December. Over the first 30 days, \
+             up 59% on November.",
+        ),
+        (
+            "Preorder revenue last month",
+            -13,
+            "$105,120 of preorder revenue last month, 1 to 30 November. Up 63% on 1 to 30 \
+             October.",
+        ),
+        (
+            "Preorder revenue in the last 30 days",
+            0,
+            "$149,040 of preorder revenue in the last 30 days so far. Over the 29 finished days, \
+             up 93% on the same days 30 days earlier.",
+        ),
+        // A question about the start of a month is one about the month.
+        (
+            "Preorder revenue since the start of the month",
+            0,
+            "$129,360 of preorder revenue in December so far. Over the 22 finished days, up 107% \
+             on 1 to 22 November.",
+        ),
+        (
+            "Is preorder revenue up on last month?",
+            0,
+            "Yes, over the 22 finished days, up 107% on 1 to 22 November.",
+        ),
+        // Monday 28 December.
+        (
+            "Preorder revenue this week",
+            5,
+            "$10,800 of preorder revenue this week so far, and that's only today.",
+        ),
+    ] {
+        let (summary, _) = said(asked, day(days));
+        assert!(summary.starts_with(says), "{asked}: {summary}");
+    }
+
+    // The card holds it against the same days, and the first of a month leads to more of them.
+    let (_, plan) = said(asked, day(0));
+    let card = &plan.cards[0];
+    assert_eq!(
+        (card.window_days, card.window_against),
+        (Some(23), Some(30))
+    );
+    let (_, first) = said(asked, day(9));
+    assert_eq!(first.followups[0], "Preorder revenue in the last 30 days");
 }
