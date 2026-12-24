@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use akash_proto::{MessageId, Run, RunAudience, RunId, RunSaid, RunUnsay, RunUpdates};
 use futures_util::future::join;
-use leptos::{html, prelude::*};
+use leptos::{html, leptos_dom::helpers::TimeoutHandle, prelude::*};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, FocusOptions, KeyboardEvent};
@@ -94,6 +94,7 @@ pub(super) struct Mail {
     problem: RwSignal<Option<String>>,
     receipts: RwSignal<Vec<Receipt>>,
     shown: RwSignal<Option<MessageId>>,
+    dismissal: StoredValue<Option<TimeoutHandle>>,
     order: StoredValue<Vec<Last>>,
     expanded: RwSignal<bool>,
     store: StoredValue<u64>,
@@ -114,6 +115,7 @@ impl Mail {
             problem: RwSignal::new(None),
             receipts: RwSignal::new(Vec::new()),
             shown: RwSignal::new(None),
+            dismissal: StoredValue::new(None),
             order: StoredValue::new(Vec::new()),
             expanded: RwSignal::new(false),
             store: StoredValue::new(0),
@@ -143,13 +145,17 @@ impl Mail {
     }
 
     fn show(self, id: MessageId, expanded: bool) {
+        // Ctrl Z can reopen the same message before its previous timeout fires.
+        if let Some(timer) = self.dismissal.try_update_value(Option::take).flatten() {
+            timer.clear();
+        }
         self.shown.set(Some(id.clone()));
         self.expanded.set(expanded);
         if !expanded {
             let store = self.store.get_value();
-            set_timeout(
+            let timer = set_timeout_with_handle(
                 move || {
-                    if self.store.get_value() == store
+                    if self.store.try_get_value() == Some(store)
                         && !self.expanded.get_untracked()
                         && self
                             .shown
@@ -160,6 +166,7 @@ impl Mail {
                 },
                 Duration::from_secs(10),
             );
+            self.dismissal.set_value(timer.ok());
         }
     }
 
