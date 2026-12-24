@@ -962,6 +962,114 @@
   content: none;
 }
 
+/* One step closer: every line it changes. What it is and what speaks against it stand on the
+   left, and both halves scroll as one. In a narrow window they stand below each other. */
+
+.w-work-halves {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  column-gap: var(--space-8);
+  min-height: 0;
+  padding: 0 var(--inset) var(--space-8);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.w-work-halves:focus-visible {
+  outline-offset: calc(-1 * var(--space-1));
+}
+
+.w-work-facts {
+  display: grid;
+  flex: 1 1 22em;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4) 0 var(--space-6);
+}
+
+.w-work-title {
+  margin: 0;
+  color: var(--ink);
+  font: var(--weight-title) calc(var(--size-title) * .6) / var(--leading-name) var(--voice);
+  font-variant-numeric: lining-nums;
+}
+
+.w-work-fact {
+  color: var(--body);
+  font-size: var(--size-control);
+}
+
+.w-work-fact[data-against] > p:first-child {
+  color: var(--ink);
+  font-weight: var(--weight-action);
+}
+
+.w-work .w-work-fact ul {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.w-work-fact li:not(.w-work-talk) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+.w-work-fact .w-work-path {
+  max-width: 100%;
+}
+
+.w-work-fact .w-work-path[aria-current] {
+  background: var(--wash);
+}
+
+.w-work-words p {
+  max-width: 46em;
+  color: var(--ink);
+  font-family: var(--letter);
+  line-height: var(--leading-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.w-work-all {
+  flex: 999 1 36em;
+  min-width: 0;
+}
+
+.w-work-all > section {
+  padding-bottom: var(--space-5);
+}
+
+.w-work-all > section > header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  min-height: var(--height-row);
+  background: var(--surface);
+}
+
+.w-work-all h4 {
+  margin: 0;
+  font: inherit;
+}
+
+.w-work-room {
+  height: calc(var(--rows) * 1lh);
+}
+
+.w-work > .w-work-acts {
+  flex: none;
+  margin: 0 var(--inset);
+  padding-bottom: var(--space-4);
+}
+
 /* Beside something else there is only room for the rows. */
 @container work (width < 860px) {
   .w-work[data-pulls] {
