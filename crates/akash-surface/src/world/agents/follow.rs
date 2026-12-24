@@ -482,7 +482,11 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
             _ => world.trouble("That agent isn’t working now."),
         }
     };
-    let name = crew.name(&run);
+    let again = format!("Let {} go on", crew.name(&run));
+    let action = Memo::new(move |_| match state.get() {
+        Some(RunState::Stopped | RunState::Failed) => again.clone(),
+        _ => "Stop".into(),
+    });
     let step_id = format!("steps-{}", thing.key);
     let steps = move || {
         view! {
@@ -523,13 +527,11 @@ pub(super) fn Following(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                     </button>
                 })}
                 <Show when=move || matches!(state.get(), Some(RunState::Working | RunState::NeedsYou | RunState::Stopped | RunState::Failed))>
-                    <button class="secondary" aria-keyshortcuts=move || (world.at.get().thing == Some(thing.key)).then(|| keys::spoken("F9"))
+                    <button class=move || if compact() { "link" } else { "secondary" }
+                        aria-label=action aria-keyshortcuts=move || (world.at.get().thing == Some(thing.key)).then(|| keys::spoken("F9"))
                         on:click=stop disabled=pending>
                         <Keys of="F9" attr:aria-hidden="true" />
-                        {let name = name.clone(); move || match state.get() {
-                            Some(RunState::Stopped | RunState::Failed) => format!("Let {name} go on"),
-                            _ => "Stop".into(),
-                        }}
+                        {move || if compact() { "Go on".to_owned() } else { action.get() }}
                     </button>
                 </Show>
             </footer>
