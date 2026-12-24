@@ -155,7 +155,7 @@ impl Page {
         });
         let way = Memo::new(move |_| {
             let is_terminal = |owner: &MachineOwner| matches!(owner, MachineOwner::Terminal { .. });
-            if !owner.with_value(is_terminal) {
+            if super::super::sample_or_loading(self.world) || !owner.with_value(is_terminal) {
                 return None;
             }
             match news.get() {

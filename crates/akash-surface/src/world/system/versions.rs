@@ -11,8 +11,9 @@ use akash_proto::{
     PreviewRestore, ProjectId, ProjectRef, RestorePreview, RestoreScope,
 };
 use leptos::{leptos_dom::helpers::TimeoutHandle, prelude::*, task::spawn_local};
+use serde::{Serialize, de::DeserializeOwned};
 
-use super::effect;
+use super::{NO_VERSIONS, effect, sample_or_loading_now};
 use crate::{
     canvas::cards::format::Clock,
     live::{self, Refused},
@@ -55,6 +56,8 @@ pub type Compared = Result<RestorePreview, String>;
 
 #[derive(Clone, Copy)]
 pub struct Versions {
+    world: World,
+    day: StoredValue<u32>,
     /// The project they are of.
     pub place: RwSignal<Option<Place>>,
     /// The newest first. `None` until the first answer.
@@ -87,6 +90,8 @@ impl Versions {
         world.lasting(|| {
             use_context().unwrap_or_else(|| {
                 let versions = Self {
+                    world,
+                    day: StoredValue::new(0),
                     place: RwSignal::new(None),
                     all: RwSignal::new(None),
                     trouble: RwSignal::new(None),
@@ -109,6 +114,24 @@ impl Versions {
         })
     }
 
+    /// Retire the old list, including a preview or a page still waiting to open.
+    pub fn leave_day(self) {
+        self.day.update_value(|day| *day = day.wrapping_add(1));
+        self.stop();
+        if let Some(timer) = self.coming.try_update_value(Option::take).flatten() {
+            timer.clear();
+        }
+        self.begin(None, None);
+        self.works.set(Vec::new());
+        self.unsaved.set(Vec::new());
+    }
+
+    /// A save that was waiting on a list must not resume after a trip through the sample.
+    pub fn same_day(self) -> impl Fn() -> bool + Copy {
+        let day = self.day.get_value();
+        move || self.day.get_value() == day && !sample_or_loading_now(self.world)
+    }
+
     /// Someone comes to see the versions of a project, or everything again with `None`.
     pub fn begin(self, place: Option<Place>, at: Option<CheckpointId>) {
         let is_other = |before: &Option<Place>| before.map(|p| p.key) != place.map(|p| p.key);
@@ -124,7 +147,23 @@ impl Versions {
     }
 
     pub fn project(self) -> Option<ProjectId> {
+        if super::sample_or_loading(self.world) {
+            return None;
+        }
         self.place.get()?.project.get()
+    }
+
+    /// Recheck at the point of use. A delayed preview or a second request after
+    /// listing the versions may run after the window switched to the sample day.
+    pub async fn post<A: DeserializeOwned>(
+        self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<A, Refused> {
+        if self.world.sample || sample_or_loading_now(self.world) {
+            return Err(NO_VERSIONS.into());
+        }
+        live::post(path, body, None).await
     }
 
     /// Asks which there are.
@@ -157,7 +196,7 @@ impl Versions {
         let body = ProjectRef {
             project_id: project.clone(),
         };
-        let mut all = live::post::<Vec<Checkpoint>>(LIST, &body, None).await?;
+        let mut all = self.post::<Vec<Checkpoint>>(LIST, &body).await?;
         all.retain(is_shown);
         Ok(all)
     }
@@ -181,14 +220,18 @@ impl Versions {
     /// Keeps a version until someone lets it go, or lets it go once room is needed.
     pub async fn stay(self, id: &CheckpointId, keep: bool) -> Result<(), Refused> {
         let Some(project_id) = untrack(|| self.project()) else {
-            return Ok(());
+            return Err("This version is no longer available.".into());
         };
         let wish = KeepCheckpoint {
             project_id,
             checkpoint: id.clone(),
             keep,
         };
-        let answer = live::post::<()>(KEEP, &wish, None).await;
+        let same_day = self.same_day();
+        let answer = self.post::<()>(KEEP, &wish).await;
+        if !same_day() {
+            return Ok(());
+        }
         match &answer {
             // Its line says so by itself, and a new list would take the caret from there.
             Ok(()) => self.all.update_untracked(|all| {
@@ -256,7 +299,7 @@ impl Versions {
             let mut last = None;
             while let Some(next) = self.next().filter(|next| last.as_ref() != Some(next)) {
                 let (round, _, question) = &next;
-                let answer = live::post(PREVIEW, question, None).await;
+                let answer = self.post(PREVIEW, question).await;
                 if self.round.get_value() == *round {
                     self.take(question.to.clone(), answer);
                 }

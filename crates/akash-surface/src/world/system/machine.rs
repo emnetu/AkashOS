@@ -106,6 +106,9 @@ impl Machine {
 
     /// Asks the service about terminals that were opened after the window was.
     fn learn(self, world: World, loads: &[Load]) {
+        if super::sample_or_loading_now(world) {
+            return;
+        }
         let mut new: Vec<_> = loads.iter().filter_map(|it| session(&it.owner)).collect();
         self.terminals
             .with_untracked(|all| new.retain(|id| !has(all, id)));
@@ -117,9 +120,16 @@ impl Machine {
         self.is_asking.set_value(true);
         let mut new: Vec<SessionId> = new.into_iter().cloned().collect();
         spawn_local(async move {
+            if super::sample_or_loading_now(world) {
+                self.is_asking.set_value(false);
+                return;
+            }
             let path = format!("/api/boot?utc_offset_min={}", world.shell.offset_min);
             let answer = live::get::<Boot>(&path).await;
             self.is_asking.set_value(false);
+            if super::sample_or_loading_now(world) {
+                return;
+            }
             let Ok(boot) = answer else {
                 return;
             };
@@ -245,6 +255,9 @@ impl Machine {
     }
 
     fn act(self, world: World, owner: &MachineOwner, closes: bool) {
+        if super::sample_or_loading_now(world) {
+            return;
+        }
         let Some(id) = session(owner).cloned() else {
             return;
         };
@@ -255,11 +268,18 @@ impl Machine {
         }
         let who = untrack(|| self.who(world, owner));
         spawn_local(async move {
+            if super::sample_or_loading_now(world) {
+                self.is_acting.set_value(false);
+                return;
+            }
             let answer = match closes {
                 true => close(id.clone()).await,
                 false => press_ctrl_c(id.clone()).await,
             };
             self.is_acting.set_value(false);
+            if super::sample_or_loading_now(world) {
+                return;
+            }
             if let Err(refused) = answer {
                 return world.trouble(refused.message);
             }
