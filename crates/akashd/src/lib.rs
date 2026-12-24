@@ -129,14 +129,18 @@ pub async fn serve(
     // Stop generation first. An open window can keep HTTP busy for the
     // whole deadline even when every conversation has been deleted.
     let _ = stop_accepting.send(());
-    // Agents and noticing stop too, so that their conversations can be deleted as well.
+    // Interrupt runs before their provider closes. Noticing finishes locally
+    // within the same deadline, even when the pause timer started it.
     services.runs.close();
-    services.conversation.cancel();
-    let (closed, served) = tokio::join!(
+    let (noticed, closed, served) = tokio::join!(
         biased;
+        timeout(PATIENCE, conversation::shutdown(services.clone())),
         timeout(PATIENCE, services.agent.close_questions()),
         timeout(PATIENCE, server),
     );
+    if !matches!(noticed, Ok(Ok(()))) {
+        tracing::warn!("Could not finish noticing memories before shutdown.");
+    }
     if closed.is_err() {
         tracing::warn!("Copilot didn't confirm in time that its conversations were deleted.");
     }

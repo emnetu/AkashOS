@@ -8,7 +8,10 @@ use std::{
 use akash_agent::Agent;
 use akash_memory::Candidate;
 use akash_proto::{ProviderId, Remembered};
-use tokio::{sync::watch, time::sleep};
+use tokio::{
+    sync::{Mutex as AsyncMutex, watch},
+    time::sleep,
+};
 
 use crate::{Services, api::wait, reply::Reply};
 
@@ -19,6 +22,8 @@ pub struct Conversation {
     pending: Mutex<Vec<Line>>,
     asked: watch::Sender<()>,
     cancelled: watch::Sender<()>,
+    stopping: watch::Sender<bool>,
+    finishing: AsyncMutex<()>,
 }
 
 impl Conversation {
@@ -27,6 +32,8 @@ impl Conversation {
             pending: Mutex::default(),
             asked: watch::Sender::new(()),
             cancelled: watch::Sender::new(()),
+            stopping: watch::Sender::new(false),
+            finishing: AsyncMutex::new(()),
         }
     }
 
@@ -52,6 +59,10 @@ impl Conversation {
 
     pub fn cancellation(&self) -> watch::Receiver<()> {
         self.cancelled.subscribe()
+    }
+
+    pub fn stopping(&self) -> bool {
+        *self.stopping.borrow()
     }
 
     pub fn submit(&self, s: Weak<Services>, line: Option<Candidate>, provider: Option<ProviderId>) {
@@ -86,13 +97,50 @@ fn changed(signal: &watch::Receiver<()>) -> bool {
     !matches!(signal.has_changed(), Ok(false))
 }
 
+/// Let a batch already taken finish locally before saving any newer lines.
+/// Only the person changing their memories can invalidate a batch.
+pub async fn shutdown(s: Arc<Services>) -> Reply<()> {
+    s.conversation.stopping.send_replace(true);
+    s.conversation.asked.send_replace(());
+    let _turn = s.conversation.finishing.lock().await;
+    wait(s.clone(), |s| {
+        let _alone = s.alone();
+        let lines = std::mem::take(&mut *s.conversation.pending());
+        save(s, lines, None).map(drop)
+    })
+    .await
+}
+
 pub async fn finish(
     s: Arc<Services>,
     timer: Option<watch::Receiver<()>>,
 ) -> Reply<Vec<Remembered>> {
+    finish_with(&s, timer, async |id, words| {
+        Ok(s.agent.notice(id, words).await?)
+    })
+    .await
+}
+
+async fn finish_with(
+    s: &Arc<Services>,
+    timer: Option<watch::Receiver<()>>,
+    choose: impl AsyncFnOnce(ProviderId, &[&str]) -> Reply<Option<Vec<usize>>>,
+) -> Reply<Vec<Remembered>> {
+    // Only noticing waits its turn. Consent and edits can still cancel it at any time.
+    if s.conversation.stopping() || s.conversation.pending().is_empty() {
+        return Ok(vec![]);
+    }
+    // A leave waiting behind an earlier selection must not collect later asks.
+    let asked = timer.unwrap_or_else(|| s.conversation.asked.subscribe());
+    let mut stopping = s.conversation.stopping.subscribe();
+    let _turn = tokio::select! {
+        biased;
+        _ = stopping.wait_for(|stop| *stop) => return Ok(vec![]),
+        turn = s.conversation.finishing.lock() => turn,
+    };
     let batch = wait(s.clone(), move |s| {
         let _alone = s.alone();
-        if timer.as_ref().is_some_and(changed) || !s.memories.consent()?.notices() {
+        if s.conversation.stopping() || changed(&asked) || !s.memories.consent()?.notices() {
             return Ok(None);
         }
         let pending = &s.conversation;
@@ -115,34 +163,46 @@ pub async fn finish(
     let Some((lines, provider, mut cancelled)) = batch else {
         return Ok(vec![]);
     };
-    let choice = if let Some(provider) = provider {
+    let choice = if let Some(provider) = provider
+        && !*stopping.borrow()
+    {
         let words: Vec<_> = lines.iter().map(|(line, _)| line.words()).collect();
         tokio::select! {
             biased;
             _ = cancelled.changed() => return Ok(vec![]),
-            choice = s.agent.notice(provider, &words) => choice?,
+            // A completed decision, even an empty selection, takes precedence.
+            choice = choose(provider, &words) => choice?,
+            _ = stopping.changed() => None,
         }
     } else {
         None
     };
-    wait(s, move |s| {
+    wait(s.clone(), move |s| {
         let _alone = s.alone();
-        let mut receipts = Vec::new();
-        if changed(&cancelled) || !s.memories.consent()?.notices() {
-            return Ok(receipts);
+        if changed(&cancelled) {
+            return Ok(vec![]);
         }
-        for (i, (line, _)) in lines.into_iter().enumerate() {
-            if choice
-                .as_ref()
-                .map_or(line.clear(), |keep| keep.contains(&i))
-                && let Some(receipt) = s.memories.notice(line)?
-            {
-                // With no listening window there is no notification to retain.
-                let _ = s.memory_saves.send(receipt.undo);
-                receipts.push(receipt);
-            }
-        }
-        Ok(receipts)
+        save(s, lines, choice.as_deref())
     })
     .await
 }
+
+fn save(s: &Services, lines: Vec<Line>, choice: Option<&[usize]>) -> Reply<Vec<Remembered>> {
+    let mut receipts = Vec::new();
+    if lines.is_empty() || !s.memories.consent()?.notices() {
+        return Ok(receipts);
+    }
+    for (i, (line, _)) in lines.into_iter().enumerate() {
+        if choice.map_or(line.clear(), |keep| keep.contains(&i))
+            && let Some(receipt) = s.memories.notice(line)?
+        {
+            // With no listening window there is no notification to retain.
+            let _ = s.memory_saves.send(receipt.undo);
+            receipts.push(receipt);
+        }
+    }
+    Ok(receipts)
+}
+
+#[cfg(test)]
+mod tests;
