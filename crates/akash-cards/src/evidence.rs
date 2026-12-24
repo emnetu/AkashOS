@@ -150,6 +150,7 @@ fn only_shows(deed: &Deed) -> bool {
             | Deed::ShowMachine { .. }
             | Deed::ShowTerminal { .. }
             | Deed::ShowItem { .. }
+            | Deed::ShowPulls { .. }
     )
 }
 

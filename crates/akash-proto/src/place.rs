@@ -3,9 +3,11 @@
 //! A place is a project the person works on. It says in one sentence how it stands and,
 //! if it needs them, offers the answer beside it. A place with nothing to say is quiet.
 
+use std::cmp::Reverse;
+
 use serde::{Deserialize, Serialize};
 
-use crate::{Offer, ProjectId, RunId, SampleDay, SessionId};
+use crate::{Deed, Foreign, Offer, ProjectId, RunId, SampleDay, SessionId};
 
 /// Stable across restarts, unlike a [`ProjectId`]. It never contains a path.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -97,11 +99,108 @@ pub struct Need {
     pub offers: Vec<Offer>,
 }
 
+impl Need {
+    /// Sorts them by how long they can wait. There is one order for the whole window, so that
+    /// the flag, `F8`, the list of needs and what happened meanwhile never disagree.
+    ///
+    /// What has a deadline comes first, the soonest of them. Then what holds up others, the most
+    /// first. Then finished work that waits for a yes, and then the rest. Of two that are equal
+    /// in all of this, the one that has waited longer.
+    pub fn urgency(&self) -> impl Ord + use<> {
+        let deadline = self.by_ms.unwrap_or(i64::MAX);
+        let holds_up = Reverse(self.holds_up.len());
+        (deadline, holds_up, !self.is_finished_work(), self.since_ms)
+    }
+
+    /// Whether somebody has done what they were asked, and only waits for the person's yes.
+    pub fn is_finished_work(&self) -> bool {
+        match &self.from {
+            NeedFrom::Run { .. } => {
+                let first = self.offers.first().map(|offer| &offer.deed);
+                matches!(first, Some(Deed::ReviewRun { .. }))
+            }
+            NeedFrom::PullRequest { ready, .. } => *ready,
+            NeedFrom::Terminal { .. } | NeedFrom::AkashOs => false,
+        }
+    }
+}
+
 /// Where to look for the whole story.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "snake_case")]
 pub enum NeedFrom {
     Run { run: RunId },
     Terminal { session: SessionId },
+    /// One whose [turn](crate::PullTurn) is the person's: something in it is broken or asked,
+    /// or it only has to be merged.
+    PullRequest {
+        project: ProjectId,
+        number: u64,
+        /// Somebody else's words. It stands beside [`Need::asks`], and never in it.
+        title: Foreign,
+        /// It can go in as it is, and only the person's yes is missing.
+        ready: bool,
+    },
     AkashOs,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whatever_can_wait_the_least_comes_first() {
+        let run = || NeedFrom::Run {
+            run: RunId("run".into()),
+        };
+        let pull = |ready| NeedFrom::PullRequest {
+            project: ProjectId("river".into()),
+            number: 12,
+            title: Foreign("Paint the pier".into()),
+            ready,
+        };
+        let need = |id: &str, since_ms, from| Need {
+            id: id.into(),
+            asks: "It needs you.".into(),
+            since_ms,
+            by_ms: None,
+            holds_up: vec![],
+            from,
+            offers: vec![],
+        };
+        let review = Offer {
+            label: "Review it".into(),
+            effect: "Shows every change.".into(),
+            way_back: true,
+            deed: Deed::ReviewRun {
+                run: RunId("run".into()),
+            },
+        };
+        let ends = |by_ms, need: Need| Need {
+            by_ms: Some(by_ms),
+            ..need
+        };
+        let holding = |agents: &[&str], need: Need| Need {
+            holds_up: agents.iter().map(|&name| name.into()).collect(),
+            ..need
+        };
+        let result = Need {
+            offers: vec![review],
+            ..need("a result", 5, run())
+        };
+        let order = [
+            ends(100, need("due soon", 9, NeedFrom::AkashOs)),
+            ends(200, holding(&["Kite"], need("due later", 1, run()))),
+            holding(&["Kite", "Finch"], need("two wait", 8, run())),
+            holding(&["Teal"], need("one waits", 2, run())),
+            need("ready to go in", 4, pull(true)),
+            result,
+            need("checks failed", 3, pull(false)),
+            need("sign in again", 6, NeedFrom::AkashOs),
+        ];
+        let mut mixed: Vec<Need> = order.iter().rev().cloned().collect();
+        mixed.sort_by_key(Need::urgency);
+        let ids = |needs: &[Need]| needs.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&mixed), ids(&order));
+    }
 }

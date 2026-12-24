@@ -22,10 +22,9 @@ const LATE: i64 = 15 * 60_000;
 enum Waits {
     /// It begins or is due within the hour.
     Soon,
-    /// An agent can't go on.
-    Asks,
-    /// An agent has finished.
-    Ended,
+    /// An agent, a pull request or AkashOS itself waits for somebody. Among these the order is
+    /// the one that the whole window has.
+    Asked,
     Late,
     Today,
     Reply,
@@ -33,8 +32,7 @@ enum Waits {
 
 struct Need {
     waits: Waits,
-    /// Practice comes after all that is real and just as urgent, then by this.
-    order: (bool, i64),
+    order: i64,
     /// "Kite waits for your answer", and the words of it that lead there.
     says: String,
     leads: String,
@@ -54,7 +52,10 @@ pub fn needs(
     let own = items.iter().enumerate();
     let own = own.filter(|(_, item)| !who || item.kind() == ItemKind::Email);
     let own = own.filter_map(|(at, item)| own_need(at, item, clock));
-    let agents = asked.iter().map(|need| agent(need, known, clock));
+    let mut asked: Vec<&proto::Need> = asked.iter().collect();
+    asked.sort_by_key(|need| need.urgency());
+    let agents = asked.into_iter().enumerate();
+    let agents = agents.map(|(at, need)| agent(at, need, known, clock));
     let mut all: Vec<Need> = agents.chain(own).collect();
     all.sort_by_key(|need| (need.waits, need.order));
 
@@ -113,8 +114,9 @@ fn from(known: &[Worked], items: &[Item], who: bool) -> String {
     }
 }
 
-/// One question can hold up several agents, and then it is still one.
-fn agent(need: &proto::Need, known: &[Worked], clock: Clock) -> Need {
+/// `at` is its place in the order of the window. One question can hold up several agents, and
+/// then it is still one.
+fn agent(at: usize, need: &proto::Need, known: &[Worked], clock: Clock) -> Need {
     let worked = match &need.from {
         NeedFrom::Run { run } => known.iter().find(|worked| worked.run.run_id == *run),
         _ => None,
@@ -123,18 +125,39 @@ fn agent(need: &proto::Need, known: &[Worked], clock: Clock) -> Need {
         Some(worked) => worked.record(),
         // Its own sentence says it all.
         None => {
-            let who = match need.from {
-                NeedFrom::Run { .. } => "An agent",
-                NeedFrom::Terminal { .. } => "A terminal",
-                NeedFrom::AkashOs => "AkashOS",
+            let who = match &need.from {
+                NeedFrom::Run { .. } => "An agent".into(),
+                NeedFrom::Terminal { .. } => "A terminal".into(),
+                NeedFrom::PullRequest { number, .. } => format!("Pull request {number}"),
+                NeedFrom::AkashOs => "AkashOS".into(),
             };
-            let record = Record::new(format!("need-{}", need.since_ms), RecordKind::Run, who)
+            let kind = match need.from {
+                NeedFrom::Run { .. } => RecordKind::Run,
+                _ => RecordKind::Item,
+            };
+            let asks = cut(need.asks.trim_end_matches('.'));
+            // Its title is somebody else's, so it stands apart from our sentence.
+            let (about, did) = match &need.from {
+                NeedFrom::PullRequest { title, .. } => {
+                    let text = cut(&title.0);
+                    (Value::Said { text, by: None }, asks)
+                }
+                _ => (Value::Words(asks), "Needs you".into()),
+            };
+            let record = Record::new(format!("need-{at}"), kind, who)
+                .with(FieldName::Task, about)
                 .with(FieldName::State, Value::State(Mark::You))
-                .with(FieldName::Did, Value::Words(cut(&need.asks)));
+                .with(FieldName::Did, Value::Words(did));
             match &need.from {
                 NeedFrom::Run { run } => record.opens(Deed::ReviewRun { run: run.clone() }),
                 NeedFrom::Terminal { session } => record.opens(Deed::ShowTerminal {
                     session: session.clone(),
+                }),
+                NeedFrom::PullRequest {
+                    project, number, ..
+                } => record.opens(Deed::ShowPulls {
+                    project: Some(project.clone()),
+                    number: Some(*number),
                 }),
                 NeedFrom::AkashOs => record,
             }
@@ -164,18 +187,17 @@ fn agent(need: &proto::Need, known: &[Worked], clock: Clock) -> Need {
         Some(Stands::Asks) => "waits for your answer",
         Some(Stands::Changed) => "is ready for your review",
         Some(Stands::Answered) => "has answered you",
+        _ if need.is_finished_work() => "waits for your yes",
         _ => "needs you",
     };
-    let waits = match need.by_ms {
-        Some(by) if by - clock.now_ms <= HOUR => Waits::Soon,
-        _ if asks => Waits::Asks,
-        _ => Waits::Ended,
+    let (waits, order) = match need.by_ms {
+        Some(by) if by - clock.now_ms <= HOUR => (Waits::Soon, by),
+        _ => (Waits::Asked, at as i64),
     };
-    let practice = worked.is_some_and(Worked::is_practice);
     let who = record.name.clone();
     Need {
         waits,
-        order: (practice, need.by_ms.unwrap_or(need.since_ms)),
+        order,
         says: format!("{who} {does}"),
         leads: who,
         record,
@@ -255,7 +277,7 @@ fn own_need(at: usize, item: &Item, clock: Clock) -> Option<Need> {
         });
     Some(Need {
         waits,
-        order: (false, order),
+        order,
         says,
         leads,
         record,
