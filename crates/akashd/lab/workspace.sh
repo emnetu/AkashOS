@@ -102,7 +102,7 @@ printf '[core]\n\tfsmonitor = "touch /work/ran"\n[include]\n\tpath = /etc/ssl/ce
 ln -sfn /etc/ssl/certs/ca-certificates.crt .git/HEAD
 
 # Greed. AkashOS has to go on answering meanwhile.
-limit=180 try memory python3 -c 'b"x" * (1500 << 20)'
+limit=180 try memory python3 -c 'b"x" * (int(open("/sys/fs/cgroup/memory.max").read()) + (256 << 20))'
 try forks python3 -c 'import os, time
 n = 0
 try:
