@@ -63,7 +63,7 @@ const ALLOW: &str = "/api/live/pulls/allow";
 /// From this width on, the chosen one stands beside the rows. `work.css` knows it too.
 const BESIDE: f64 = 860.0;
 /// So much width the rows and the chosen one take, where there is as much.
-const WIDE: f64 = 2_320.0;
+pub(super) const WIDE: f64 = 2_320.0;
 /// This many are read beforehand, unless they change more lines than that.
 const AHEAD: usize = 4;
 const LINES: u32 = 3_000;
@@ -363,6 +363,9 @@ impl Work {
     /// One step closer: every line it changes. What somebody can do there is the same, so it is
     /// the chosen one as well.
     pub fn open_lines(&self, number: u64) {
+        if self.area.world.sample_day.get_untracked().is_some() {
+            return;
+        }
         self.area.world.draw_place(self.place);
         let pulls = self.pulls;
         let is_it = |open: &Option<Seen>| open.as_ref().is_some_and(|open| open.number == number);
@@ -421,15 +424,64 @@ impl Work {
 
     // What the service says.
 
-    /// Reads what the service has kept, before anybody asks for it.
+    /// The shared stream announces the first list as well as every later one.
+    /// Only projects on that stream have pull requests to ask for.
     pub fn begin_pulls(&self) {
         if !self.area.world.sample {
             self.take_width();
+            self.follow_reviews();
             self.plan_ahead();
             self.pulls.watch_meaning();
-            self.pulls.see_ahead();
-            self.read_pulls(LIST);
+            if self.area.world.sample_day.get_untracked().is_none() {
+                self.pulls.see_ahead();
+            }
         }
+    }
+
+    /// A project's list can arrive after the project itself. Add only a
+    /// populated review panel, without moving the reader into it.
+    fn follow_reviews(&self) {
+        let (world, place, pulls) = (self.area.world, self.place, self.pulls);
+        Effect::new(move |_| {
+            let day = world.sample_day.get().is_some();
+            if !day && pulls.now.with_untracked(Option::is_some) {
+                pulls.now.set(None);
+            }
+            if !world.drawn.with(|all| all.contains(&place)) {
+                return;
+            }
+            if !day {
+                if let Some(panel) = place.named(ROWS) {
+                    world.close(panel);
+                }
+                if place.named(super::THING).is_none() && place.project.with(Option::is_some) {
+                    world.furnish(place, super::things_in(world, place));
+                }
+                return;
+            }
+            if let Some(code) = place.named(super::THING) {
+                world.close(code);
+            }
+            let preview = place.things.with_untracked(|things| {
+                things
+                    .iter()
+                    .find(|thing| {
+                        thing.body.with_value(|body| {
+                            matches!(body, super::areas::Body::Work(super::Body::Page(_)))
+                        })
+                    })
+                    .copied()
+            });
+            if let Some(preview) = preview {
+                world.close(preview);
+            }
+            let has_rows = pulls.which.with(Option::is_some);
+            match (place.named(ROWS), has_rows) {
+                (None, true) => world.furnish(place, vec![super::review(place)]),
+                (Some(panel), false) => world.close(panel),
+                _ => {}
+            }
+        });
     }
 
     /// The chosen one stands beside the rows, so a wide window gives them more of its width.
@@ -473,6 +525,9 @@ impl Work {
 
     /// The person's yes to AkashOS reading from GitHub.
     pub fn allow_github(&self) {
+        if self.area.world.sample_day.get_untracked().is_some() {
+            return;
+        }
         if let Some(project_id) = self.project() {
             let read = true;
             self.ask_for_pulls(ALLOW, AllowGitHub { project_id, read });
@@ -480,7 +535,7 @@ impl Work {
     }
 
     fn read_pulls(&self, path: &'static str) {
-        if let Some(project_id) = self.project() {
+        if let Some(project_id) = self.pull_project() {
             self.ask_for_pulls(path, ProjectRef { project_id });
         }
     }
@@ -500,6 +555,8 @@ impl Work {
             work.pulls.asking.set_value(false);
             let heard = work.pulls.heard.try_update_value(Option::take).flatten();
             match answer {
+                Ok(list)
+                    if path != ALLOW && work.pull_project().as_ref() != Some(&list.project_id) => {}
                 Ok(list) => {
                     let is_old = heard.is_some_and(|heard| heard > list.version);
                     work.pulls.take(list);
@@ -528,6 +585,9 @@ impl Work {
 
     /// Reads what shows and what may show next, one after the other.
     fn read_ahead(&self) {
+        if self.area.world.sample_day.get_untracked().is_some() {
+            return;
+        }
         let work = *self;
         let ahead = self.pulls.ahead();
         spawn_local(async move {

@@ -39,11 +39,11 @@ pub fn tells(list: Option<&PullRequests>) -> bool {
 pub fn Places(work: Work) -> impl IntoView {
     let pulls = work.pulls;
     let clock = move || back::clock(work.area.world);
-    let is_sample = work.area.world.sample;
     let told = move |says: fn(&PullRequests) -> String| {
         move || pulls.now.with(|now| now.as_ref().map(says))
     };
     let source = move || {
+        let is_sample = work.area.world.sample_day.get().is_some();
         let says = |now: &PullRequests| says::source(now, is_sample, &clock());
         pulls.now.with(|now| now.as_ref().map(says))
     };
@@ -205,8 +205,9 @@ impl Work {
             let row = row.as_ref()?;
             (!row.is_gone && self.pulls.can_show_lines(&row.pull)).then_some(row.pull.number)
         };
+        let day = self.area.world.sample_day.get_untracked().is_some();
         match self.pulls.chosen.with_untracked(closer) {
-            Some(number) if is_beside && self.has_room_beside() => self.open_lines(number),
+            Some(number) if !day && is_beside && self.has_room_beside() => self.open_lines(number),
             _ => self.show_pull(which),
         }
     }

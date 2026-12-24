@@ -5,7 +5,7 @@ use leptos::{either::Either, html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{FocusOptions, HtmlElement};
 
-use super::{areas, flag, focus, help, keys::Keys, state::World};
+use super::{agents, areas, flag, focus, help, keys::Keys, state::World};
 
 /// What was just done, in one sentence, with the way back beside it.
 #[derive(Clone, Default, PartialEq)]
@@ -77,6 +77,11 @@ impl World {
     /// Takes back what was said last, or else whatever was done last.
     pub fn undo(&self) {
         let undo = self.said.get_untracked().and_then(|said| said.undo);
+        // Alt Z and History come here directly. Without a receipt, an agent's
+        // answer or message may be newer than the latest change in History.
+        if undo.is_none() && self.sample_day.get_untracked().is_some() && agents::take_back(*self) {
+            return;
+        }
         self.said.set(None);
         self.run(undo.unwrap_or(Deed::Undo { change: None }));
     }

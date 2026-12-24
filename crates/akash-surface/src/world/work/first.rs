@@ -29,10 +29,12 @@ pub fn First(work: Work) -> impl IntoView {
     });
     view! {
         <div class="w-work-start">
-            <Show when=move || has_places.get()>
+            <Show when=move || has_places.get() || has_rows.get()>
                 <Places work />
             </Show>
-            <Brief work room part=FIRST />
+            <Show when=move || work.area.world.sample_day.get().is_none()>
+                <Brief work room part=FIRST />
+            </Show>
         </div>
         <Show when=move || has_rows.get()>
             <Change work />
