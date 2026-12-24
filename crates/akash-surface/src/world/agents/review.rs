@@ -65,7 +65,11 @@ pub(super) fn open(crew: Crew, id: &RunId) {
     if super::reader::only_reads(&run) || !available(&run) {
         return crew.follow(id);
     }
-    let title = format!("{} · {}", crew.label(&run), super::task_words(&run, &in_short(&run.task)));
+    let title = format!(
+        "{} · {}",
+        crew.label(&run),
+        super::task_words(&run, &in_short(&run.task))
+    );
     crew.decide(&run, title, Decision::Review(id.clone()));
 }
 
@@ -171,8 +175,10 @@ impl Desk {
             let result = match action {
                 Action::Decide(_, request) => {
                     let (head, result) = futures_util::future::join(
-                        super::messages::head(), live::post("/api/run/apply", &request, None)
-                    ).await;
+                        super::messages::head(),
+                        live::post("/api/run/apply", &request, None),
+                    )
+                    .await;
                     before = Some(head);
                     result
                 }
@@ -301,7 +307,11 @@ pub(super) fn Review(crew: Crew, thing: Thing, id: RunId) -> impl IntoView {
                     true
                 };
                 if !crew.mail.take_back(crew, here) {
-                    if crew.world.said.with_untracked(|said| said.as_ref().is_some_and(|s| s.undo.is_some())) {
+                    if crew
+                        .world
+                        .said
+                        .with_untracked(|said| said.as_ref().is_some_and(|s| s.undo.is_some()))
+                    {
                         crew.world.undo();
                     } else if untrack(|| desk.can_undo()) {
                         desk.send(Action::Undo);

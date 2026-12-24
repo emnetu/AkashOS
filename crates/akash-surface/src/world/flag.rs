@@ -29,7 +29,12 @@ pub struct Flag {
 
 #[derive(Clone)]
 enum Draft {
-    Ask { start: u32, end: u32, direction: String, left: i32 },
+    Ask {
+        start: u32,
+        end: u32,
+        direction: String,
+        left: i32,
+    },
     Message(agents::Interrupted),
 }
 
@@ -58,13 +63,20 @@ impl Flag {
             return false;
         };
         self.draft.set_value(None);
-        if let Why::Opened(key) = why && let Some(thing) = world.thing(key) {
+        if let Why::Opened(key) = why
+            && let Some(thing) = world.thing(key)
+        {
             leave(world, thing);
         } else {
             world.trail.back_to(world, why);
         }
         match draft {
-            Draft::Ask { start, end, direction, left } => {
+            Draft::Ask {
+                start,
+                end,
+                direction,
+                left,
+            } => {
                 world.asking.open(world);
                 if let Some(line) = Self::asking_line() {
                     let _ = line.set_selection_range_with_direction(start, end, &direction);
@@ -155,14 +167,20 @@ pub fn show(world: World, place: Place, need: &Need) {
     // A trip through different kinds of need still has just one way back.
     let current = world.flag.current(world);
     if current.is_none() {
-        let draft = world.asking.is_open().then(Flag::asking_line).flatten().and_then(|line| {
-            Some(Draft::Ask {
-                start: line.selection_start().ok()??,
-                end: line.selection_end().ok()??,
-                direction: line.selection_direction().ok()??,
-                left: line.scroll_left(),
+        let draft = world
+            .asking
+            .is_open()
+            .then(Flag::asking_line)
+            .flatten()
+            .and_then(|line| {
+                Some(Draft::Ask {
+                    start: line.selection_start().ok()??,
+                    end: line.selection_end().ok()??,
+                    direction: line.selection_direction().ok()??,
+                    left: line.scroll_left(),
+                })
             })
-        }).or_else(|| agents::Interrupted::pause(world).map(Draft::Message));
+            .or_else(|| agents::Interrupted::pause(world).map(Draft::Message));
         world.flag.draft.set_value(draft);
     }
     let previous = match current {
@@ -183,8 +201,14 @@ pub fn show(world: World, place: Place, need: &Need) {
     if let Some(thing) = previous {
         leave(world, thing);
     }
-    if let NeedFrom::PullRequest { project, number, .. } = &need.from {
-        if place.project.with_untracked(|id| id.as_ref() != Some(project)) {
+    if let NeedFrom::PullRequest {
+        project, number, ..
+    } = &need.from
+    {
+        if place
+            .project
+            .with_untracked(|id| id.as_ref() != Some(project))
+        {
             world.trouble("That pull request is no longer in this project.");
             return;
         }
@@ -192,7 +216,10 @@ pub fn show(world: World, place: Place, need: &Need) {
             world.trail.back_to(world, Why::Needs);
         }
         super::work::open_pull(world, place, *number);
-        world.flag.at.set_value(Some((need.id.clone(), Why::Within)));
+        world
+            .flag
+            .at
+            .set_value(Some((need.id.clone(), Why::Within)));
         return;
     }
     if matches!(need.from, NeedFrom::Run { .. }) {
@@ -319,7 +346,9 @@ pub fn Standing(place: Place) -> impl IntoView {
             .with(|standing| since(standing, &clock(world)))
     };
     let first = Memo::new(move |_| {
-        needs(world).into_iter().find_map(|(need, at)| (at == place.key).then_some(need))
+        needs(world)
+            .into_iter()
+            .find_map(|(need, at)| (at == place.key).then_some(need))
     });
     view! {
         <p class="w-line">

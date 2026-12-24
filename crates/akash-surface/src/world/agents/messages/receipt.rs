@@ -25,7 +25,9 @@ impl Delivery {
         match self {
             Self::Unconfirmed => "No confirmation yet.".into(),
             Self::Known(MessageState::Queued) => "Queued. Not read yet.".into(),
-            Self::Known(MessageState::Read { at_ms }) => format!("Read at {}.", clock.exact(*at_ms)),
+            Self::Known(MessageState::Read { at_ms }) => {
+                format!("Read at {}.", clock.exact(*at_ms))
+            }
             Self::Known(MessageState::Answered { at_ms, .. }) => {
                 format!("Answered at {}.", clock.exact(*at_ms))
             }
@@ -47,7 +49,10 @@ impl Delivery {
         let advances = matches!(
             (&*self, state),
             (Self::Unconfirmed, _)
-                | (Self::Known(Queued) | Self::AlreadyRead, Read { .. } | Answered { .. })
+                | (
+                    Self::Known(Queued) | Self::AlreadyRead,
+                    Read { .. } | Answered { .. }
+                )
                 | (Self::Known(Read { .. }), Answered { .. })
         );
         if advances {
@@ -75,7 +80,9 @@ pub(in super::super) struct Receipt {
 }
 
 fn sent<'a>(run: &'a Run, id: &MessageId) -> Option<&'a RunMessage> {
-    run.messages.iter().find(|m| m.message_id == *id && m.from.is_none())
+    run.messages
+        .iter()
+        .find(|m| m.message_id == *id && m.from.is_none())
 }
 
 pub(super) fn confirmed(address: &Address, text: &str, said: &RunSaid) -> bool {
@@ -92,18 +99,29 @@ pub(super) fn confirmed(address: &Address, text: &str, said: &RunSaid) -> bool {
 impl Receipt {
     pub(super) fn new(crew: Crew, address: Address, text: String, said: &RunSaid) -> Self {
         let mut people = Vec::new();
-        for id in address.ids.iter().chain(said.runs.iter().map(|r| &r.run_id))
+        for id in address
+            .ids
+            .iter()
+            .chain(said.runs.iter().map(|r| &r.run_id))
             .chain(said.missed.iter().map(|m| &m.run_id))
         {
             if people.iter().any(|person: &Recipient| person.id == *id) {
                 continue;
             }
-            let name = crew.find(id).as_ref()
+            let name = crew
+                .find(id)
+                .as_ref()
                 .or_else(|| said.runs.iter().find(|r| r.run_id == *id))
-                .map(|r| crew.label(r)).unwrap_or_else(|| id.0.clone());
+                .map(|r| crew.label(r))
+                .unwrap_or_else(|| id.0.clone());
             let missed = said.missed.iter().find(|m| m.run_id == *id);
-            let delivery = missed.map_or(Delivery::Unconfirmed, |m| Delivery::Missed(m.why.clone()));
-            people.push(Recipient { id: id.clone(), name, delivery });
+            let delivery =
+                missed.map_or(Delivery::Unconfirmed, |m| Delivery::Missed(m.why.clone()));
+            people.push(Recipient {
+                id: id.clone(),
+                name,
+                delivery,
+            });
         }
         let mut receipt = Self {
             id: said.message_id.clone(),
@@ -184,8 +202,13 @@ impl Receipt {
         }
         let total = self.people.len();
         let mut parts = vec![format!("{read} of {total} have read it")];
-        for (count, label) in [(self.waiting(), "queued"), (answered, "answered"), (back, "taken back"),
-            (missed, "not delivered"), (unknown, "unconfirmed")] {
+        for (count, label) in [
+            (self.waiting(), "queued"),
+            (answered, "answered"),
+            (back, "taken back"),
+            (missed, "not delivered"),
+            (unknown, "unconfirmed"),
+        ] {
             if count > 0 {
                 parts.push(format!("{count} {label}"));
             }
@@ -197,8 +220,8 @@ impl Receipt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use akash_proto::{RunMessage, RunMissed, Said};
     use crate::world::agents::sample;
+    use akash_proto::{RunMessage, RunMissed, Said};
 
     #[test]
     fn a_note_about_a_pull_requires_confirmation_from_its_own_agent() {
@@ -212,10 +235,17 @@ mod tests {
         };
         let message_id = MessageId("reply".into());
         run.messages.push(RunMessage {
-            message_id: message_id.clone(), from: None, text: "Try this".into(),
-            at_ms: 1, state: MessageState::Queued,
+            message_id: message_id.clone(),
+            from: None,
+            text: "Try this".into(),
+            at_ms: 1,
+            state: MessageState::Queued,
         });
-        let mut said = RunSaid { message_id, runs: vec![run], missed: vec![] };
+        let mut said = RunSaid {
+            message_id,
+            runs: vec![run],
+            missed: vec![],
+        };
         assert!(confirmed(&address, "Try this", &said));
         assert!(!confirmed(&address, "Different", &said));
         said.runs[0].run_id = RunId("other".into());
@@ -232,18 +262,30 @@ mod tests {
             at_ms: None,
             who: "both".into(),
             text: "Try this".into(),
-            people: [run.run_id.clone(), RunId("other".into())].into_iter().map(|id| Recipient {
-                name: id.0.clone(), id, delivery: Delivery::Known(MessageState::Queued),
-            }).collect(),
+            people: [run.run_id.clone(), RunId("other".into())]
+                .into_iter()
+                .map(|id| Recipient {
+                    name: id.0.clone(),
+                    id,
+                    delivery: Delivery::Known(MessageState::Queued),
+                })
+                .collect(),
         };
         run.messages.push(RunMessage {
-            message_id: MessageId("another".into()), from: None, text: "Try this".into(),
-            at_ms: 1, state: MessageState::Read { at_ms: 2 },
+            message_id: MessageId("another".into()),
+            from: None,
+            text: "Try this".into(),
+            at_ms: 1,
+            state: MessageState::Read { at_ms: 2 },
         });
         assert!(!receipt.hear(std::slice::from_ref(&run)));
         run.messages[0].message_id = id.clone();
         assert!(receipt.hear(std::slice::from_ref(&run)));
-        run.messages[0].state = MessageState::Answered { read_ms: 2, at_ms: 3, answer: Said("Done".into()) };
+        run.messages[0].state = MessageState::Answered {
+            read_ms: 2,
+            at_ms: 3,
+            answer: Said("Done".into()),
+        };
         assert!(receipt.hear(std::slice::from_ref(&run)));
         assert_eq!(receipt.waiting(), 1);
         let mut other = run.clone();
@@ -251,11 +293,17 @@ mod tests {
         receipt.withdrew(&RunSaid {
             message_id: id,
             runs: vec![other.clone()],
-            missed: vec![RunMissed { run_id: run.run_id.clone(), why: "Already read.".into() }],
+            missed: vec![RunMissed {
+                run_id: run.run_id.clone(),
+                why: "Already read.".into(),
+            }],
         });
         run.messages[0].state = MessageState::Queued;
         assert!(!receipt.hear(&[run, other]));
         assert_eq!(receipt.waiting(), 0);
-        assert_eq!(receipt.line(sample::CLOCK), "1 of 2 have read it, 1 answered, 1 taken back.");
+        assert_eq!(
+            receipt.line(sample::CLOCK),
+            "1 of 2 have read it, 1 answered, 1 taken back."
+        );
     }
 }

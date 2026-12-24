@@ -16,11 +16,11 @@ use web_sys::{Element, FocusOptions, KeyboardEvent};
 
 use super::{Crew, World, focus, keys, question};
 use crate::live;
-use address::{Address, members, one};
 pub(super) use address::waiting;
+use address::{Address, members, one};
 pub use field::Messages;
-use order::{Action, Last};
 pub(super) use order::head;
+use order::{Action, Last};
 pub(super) use receipt::Delivery;
 use receipt::Receipt;
 
@@ -64,7 +64,11 @@ impl Interrupted {
         let target = mail.target.get_untracked()?;
         let in_field = mail.at_field();
         mail.leave();
-        (!mail.busy.get_untracked()).then_some(Self { target, in_field, store: mail.store.get_value() })
+        (!mail.busy.get_untracked()).then_some(Self {
+            target,
+            in_field,
+            store: mail.store.get_value(),
+        })
     }
 
     pub(crate) fn restore(self, world: World) {
@@ -75,7 +79,8 @@ impl Interrupted {
         if self.in_field {
             world.trail.taken();
         }
-        crew.mail.write(crew, self.target, String::new(), self.in_field);
+        crew.mail
+            .write(crew, self.target, String::new(), self.in_field);
     }
 }
 
@@ -142,19 +147,26 @@ impl Mail {
         self.expanded.set(expanded);
         if !expanded {
             let store = self.store.get_value();
-            set_timeout(move || {
-                if self.store.get_value() == store && !self.expanded.get_untracked()
-                    && self.shown.with_untracked(|shown| shown.as_ref() == Some(&id))
-                {
-                    self.shown.set(None);
-                }
-            }, Duration::from_secs(10));
+            set_timeout(
+                move || {
+                    if self.store.get_value() == store
+                        && !self.expanded.get_untracked()
+                        && self
+                            .shown
+                            .with_untracked(|shown| shown.as_ref() == Some(&id))
+                    {
+                        self.shown.set(None);
+                    }
+                },
+                Duration::from_secs(10),
+            );
         }
     }
 
     fn current<T>(self, find: impl FnOnce(&Receipt) -> Option<T>) -> Option<T> {
         let id = self.shown.get()?;
-        self.receipts.with(|all| find(all.iter().find(|entry| entry.id == id)?))
+        self.receipts
+            .with(|all| find(all.iter().find(|entry| entry.id == id)?))
     }
 
     fn focus(self, selection: Option<Selection>) {
@@ -167,7 +179,13 @@ impl Mail {
                 let options = FocusOptions::new();
                 options.set_prevent_scroll(true);
                 let _ = field.focus_with_options(&options);
-                if let Some(Selection { start, end, direction, top }) = selection {
+                if let Some(Selection {
+                    start,
+                    end,
+                    direction,
+                    top,
+                }) = selection
+                {
                     let _ = field.set_selection_range_with_direction(start, end, &direction);
                     field.set_scroll_top(top);
                 }
@@ -177,14 +195,18 @@ impl Mail {
 
     // A private note, a named group and a project can all start with the same agent.
     fn take_draft(self, address: &Address) -> Option<Draft> {
-        self.drafts.try_update_value(|drafts| {
-            let at = drafts.iter().position(|d| d.address.same_as(address))?;
-            Some(drafts.swap_remove(at))
-        }).flatten()
+        self.drafts
+            .try_update_value(|drafts| {
+                let at = drafts.iter().position(|d| d.address.same_as(address))?;
+                Some(drafts.swap_remove(at))
+            })
+            .flatten()
     }
 
     fn leave(self) {
-        let Some(target) = self.target.get_untracked() else { return };
+        let Some(target) = self.target.get_untracked() else {
+            return;
+        };
         let words = self.words.get_untracked();
         let selection = self.field.get_untracked().and_then(|field| {
             Some(Selection {
@@ -198,7 +220,12 @@ impl Mail {
             let problem = self.problem.get_untracked();
             self.take_draft(&target.address);
             self.drafts.update_value(|drafts| {
-                drafts.push(Draft { address: target.address, words, selection, problem });
+                drafts.push(Draft {
+                    address: target.address,
+                    words,
+                    selection,
+                    problem,
+                });
             });
         }
         self.target.set(None);
@@ -206,7 +233,9 @@ impl Mail {
 
     fn write(self, crew: Crew, target: Target, initial: String, focus_field: bool) {
         if crew.world.sample {
-            return crew.world.trouble("These sample agents cannot receive messages.");
+            return crew
+                .world
+                .trouble("These sample agents cannot receive messages.");
         }
         if self.busy.get_untracked() {
             return crew.world.trouble("Still waiting for the message receipt.");
@@ -237,7 +266,9 @@ impl Mail {
     fn change_to(self, target: Target, focus_field: bool) {
         // Space and Ctrl K edit this message's audience. Never overwrite a different saved draft.
         if self.words.with_untracked(String::is_empty)
-            || self.drafts.with_value(|drafts| drafts.iter().any(|d| d.address.same_as(&target.address)))
+            || self
+                .drafts
+                .with_value(|drafts| drafts.iter().any(|d| d.address.same_as(&target.address)))
         {
             self.leave();
             return self.address(target, String::new(), focus_field);
@@ -249,7 +280,9 @@ impl Mail {
     }
 
     fn widen(self, crew: Crew) {
-        let Some(mut target) = self.target.get_untracked() else { return };
+        let Some(mut target) = self.target.get_untracked() else {
+            return;
+        };
         if self.busy.get_untracked() || target.fixed() {
             return;
         }
@@ -275,9 +308,13 @@ impl Mail {
         if self.busy.get_untracked() {
             return;
         }
-        let Some(target) = self.target.get_untracked() else { return };
+        let Some(target) = self.target.get_untracked() else {
+            return;
+        };
         let text = self.words.get_untracked();
-        let request = crew.runs.with_untracked(|runs| target.address.request(runs, &text));
+        let request = crew
+            .runs
+            .with_untracked(|runs| target.address.request(runs, &text));
         let request = match request {
             Ok(request) => request,
             Err(why) => return self.problem.set(Some(why.into())),
@@ -288,7 +325,11 @@ impl Mail {
         let turn = crew.world.key();
         let before = crew.world.said.get_untracked();
         spawn_local(async move {
-            let (head, reply) = join(head(), live::post::<RunSaid>("/api/run/say", &request, None)).await;
+            let (head, reply) = join(
+                head(),
+                live::post::<RunSaid>("/api/run/say", &request, None),
+            )
+            .await;
             if self.store.get_value() != store {
                 return;
             }
@@ -302,7 +343,8 @@ impl Mail {
                 }
                 Err(e) => {
                     let why = if e.status.is_none() {
-                        "Delivery wasn’t confirmed. Check the agents’ steps before sending again.".into()
+                        "Delivery wasn’t confirmed. Check the agents’ steps before sending again."
+                            .into()
                     } else {
                         e.message
                     };
@@ -339,9 +381,9 @@ impl Mail {
     }
 
     pub(super) fn at_field(self) -> bool {
-        document().active_element().is_some_and(|at| {
-            at.closest("[data-agent-message]").ok().flatten().is_some()
-        })
+        document()
+            .active_element()
+            .is_some_and(|at| at.closest("[data-agent-message]").ok().flatten().is_some())
     }
 
     fn failed(self, crew: Crew, why: String) {
@@ -357,10 +399,14 @@ impl Mail {
             return;
         }
         let waiting = self.receipts.with_untracked(|all| {
-            all.iter().find(|r| r.id == message_id).map(Receipt::waiting)
+            all.iter()
+                .find(|r| r.id == message_id)
+                .map(Receipt::waiting)
         });
         let Some(waiting) = waiting else {
-            return crew.world.trouble("That message receipt isn’t here any more.");
+            return crew
+                .world
+                .trouble("That message receipt isn’t here any more.");
         };
         if waiting == 0 {
             self.forget(&Action::Words(message_id.clone()));
@@ -390,7 +436,9 @@ impl Mail {
                     self.forget(&Action::Words(said.message_id.clone()));
                     self.show(said.message_id, false);
                 }
-                Ok(_) => crew.world.trouble("The receipt was for a different message."),
+                Ok(_) => crew
+                    .world
+                    .trouble("The receipt was for a different message."),
                 Err(e) => crew.world.trouble(e.message),
             }
         });
@@ -402,33 +450,63 @@ pub fn say_to(world: World, run: RunId, pull: u64) -> ReadSignal<Option<RunSaid>
     let crew = Crew::of(world);
     let (read, accepted) = signal(None);
     let address = Address::new(crew, run.clone(), one(run), Some(pull));
-    crew.mail.write(crew, Target { address, accepted: Some(accepted) }, String::new(), true);
+    crew.mail.write(
+        crew,
+        Target {
+            address,
+            accepted: Some(accepted),
+        },
+        String::new(),
+        true,
+    );
     read
 }
 
 pub fn receipt_for(world: World, run: &RunId, pull: u64) -> Option<String> {
     let crew = Crew::of(world);
     crew.mail.receipts.with(|all| {
-        let person = all.iter().rev().filter(|r| r.pull == Some(pull)).find_map(|r| r.for_run(run))?;
-        Some(format!("{}: {}", person.name, person.delivery.line(crew.clock())))
+        let person = all
+            .iter()
+            .rev()
+            .filter(|r| r.pull == Some(pull))
+            .find_map(|r| r.for_run(run))?;
+        Some(format!(
+            "{}: {}",
+            person.name,
+            person.delivery.line(crew.clock())
+        ))
     })
 }
 
 pub(super) fn tell(crew: Crew, to: RunAudience, text: String) {
-    let anchor = crew.runs.with_untracked(|all| {
-        members(all, &to).first().map(|run| run.run_id.clone())
-    });
+    let anchor = crew
+        .runs
+        .with_untracked(|all| members(all, &to).first().map(|run| run.run_id.clone()));
     let Some(anchor) = anchor else {
-        return crew.world.trouble("None of those agents is here to receive a message.");
+        return crew
+            .world
+            .trouble("None of those agents is here to receive a message.");
     };
     let address = Address::new(crew, anchor, to, None);
-    crew.mail.write(crew, Target { address, accepted: None }, text, true);
+    crew.mail.write(
+        crew,
+        Target {
+            address,
+            accepted: None,
+        },
+        text,
+        true,
+    );
 }
 
 /// Only an agent in the row with the focus gets the first letter or Ctrl K.
 fn at(event: &KeyboardEvent) -> Option<RunId> {
     let element = event.target()?.dyn_into::<Element>().ok()?;
-    if element.closest("input, textarea, select, [contenteditable], [data-terminal], [data-keys='own']").ok()?.is_some() {
+    if element
+        .closest("input, textarea, select, [contenteditable], [data-terminal], [data-keys='own']")
+        .ok()?
+        .is_some()
+    {
         return None;
     }
     let row = element.closest("[data-message-run]").ok()??;
@@ -440,7 +518,9 @@ pub fn address_key(world: World, event: &KeyboardEvent) -> bool {
         return false;
     }
     let crew = Crew::of(world);
-    if crew.mail.target.with_untracked(Option::is_some) && (crew.mail.at_field() || at(event).is_some()) {
+    if crew.mail.target.with_untracked(Option::is_some)
+        && (crew.mail.at_field() || at(event).is_some())
+    {
         if !event.repeat() {
             crew.mail.widen(crew);
         }
@@ -455,8 +535,11 @@ pub fn address_key(world: World, event: &KeyboardEvent) -> bool {
 
 pub(super) fn type_here(crew: Crew, event: &KeyboardEvent) -> bool {
     let key = event.key();
-    if crew.world.sample || !question::plain(event) || event.default_prevented()
-        || key.chars().count() != 1 || !key.starts_with(char::is_alphabetic)
+    if crew.world.sample
+        || !question::plain(event)
+        || event.default_prevented()
+        || key.chars().count() != 1
+        || !key.starts_with(char::is_alphabetic)
     {
         return false;
     }
@@ -465,14 +548,24 @@ pub(super) fn type_here(crew: Crew, event: &KeyboardEvent) -> bool {
     if crew.mail.target.with_untracked(Option::is_none) {
         direct(crew, id);
     } else if !untrack(|| selected(crew, &id)).unwrap_or(false) {
-        crew.mail.problem.set(Some("Choose this agent first, or go back to your message.".into()));
+        crew.mail.problem.set(Some(
+            "Choose this agent first, or go back to your message.".into(),
+        ));
         return true;
     }
     if !crew.mail.busy.get_untracked() && crew.mail.target.with_untracked(Option::is_some) {
         crew.mail.words.update(|text| text.push_str(&key));
-        let end = crew.mail.words.with_untracked(|text| text.encode_utf16().count() as u32);
+        let end = crew
+            .mail
+            .words
+            .with_untracked(|text| text.encode_utf16().count() as u32);
         crew.mail.problem.set(None);
-        crew.mail.focus(Some(Selection { start: end, end, direction: "none".into(), top: i32::MAX }));
+        crew.mail.focus(Some(Selection {
+            start: end,
+            end,
+            direction: "none".into(),
+            top: i32::MAX,
+        }));
     }
     true
 }
@@ -490,8 +583,10 @@ pub(super) fn row_key(crew: Crew, event: &KeyboardEvent, id: &RunId) -> bool {
                 select(crew, id.clone());
             }
         }
-        "Enter" if event_target::<Element>(event).has_attribute("data-agent-name")
-            && crew.mail.target.with_untracked(Option::is_some) => {
+        "Enter"
+            if event_target::<Element>(event).has_attribute("data-agent-name")
+                && crew.mail.target.with_untracked(Option::is_some) =>
+        {
             if !event.repeat() {
                 crew.mail.focus(None);
             }
@@ -514,14 +609,24 @@ pub(super) fn select(crew: Crew, id: RunId) {
     }
     if let Some(mut target) = mail.target.get_untracked() {
         if target.fixed() {
-            return mail.problem.set(Some("This note is for one agent only.".into()));
+            return mail
+                .problem
+                .set(Some("This note is for one agent only.".into()));
         }
         target.address = target.address.toggled(crew, id);
         mail.change_to(target, false);
     } else {
         // Keep the row under the arrow keys for the next Space. Enter goes to the line.
         let address = Address::new(crew, id.clone(), one(id), None);
-        mail.write(crew, Target { address, accepted: None }, String::new(), false);
+        mail.write(
+            crew,
+            Target {
+                address,
+                accepted: None,
+            },
+            String::new(),
+            false,
+        );
     }
 }
 
@@ -531,7 +636,9 @@ pub fn take_back(world: World) -> bool {
 }
 
 pub(super) fn selected(crew: Crew, id: &RunId) -> Option<bool> {
-    crew.mail.target.with(|target| Some(target.as_ref()?.address.ids.contains(id)))
+    crew.mail
+        .target
+        .with(|target| Some(target.as_ref()?.address.ids.contains(id)))
 }
 
 pub(super) fn delivery(crew: Crew, id: &RunId) -> Option<Delivery> {
@@ -542,7 +649,9 @@ pub(super) fn later(crew: Crew, run: &Run) -> Option<&'static str> {
     crew.mail.target.with(|target| {
         let to = &target.as_ref()?.address;
         let named = matches!(to.to, RunAudience::Runs { .. });
-        (to.ids.contains(&run.run_id) && to.ids.len() > 1 && run.state != akash_proto::RunState::Working)
+        (to.ids.contains(&run.run_id)
+            && to.ids.len() > 1
+            && run.state != akash_proto::RunState::Working)
             .then(|| address::when(run, named))
     })
 }
