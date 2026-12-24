@@ -430,8 +430,8 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
     return `${Math.round(x)} ${Math.round(y)}`;
   }));
   const [said, stood] = [await words(), await places()];
-  // One more is due at five in the afternoon.
-  assert.match(said[1], /^Six tasks with (one|two) overdue, /);
+  // One more is due at five in the afternoon, and another at six.
+  assert.match(said[1], /^Six tasks with (one|two|three) overdue, /);
 
   const boxes = page.locator(`${answer} [role=checkbox]`);
   const now = checked => page.waitForFunction(([boxes, checked]) => {
@@ -446,7 +446,7 @@ test("A task is ticked off and taken back with the keys, and nothing moves for i
     await now("true");
     const after = await words();
     assert.equal(after[0], `\u201c${name}\u201d is done.`);
-    assert.match(after[1], /^Five tasks(,| with one overdue,) /);
+    assert.match(after[1], /^Five tasks(,| with (one|two) overdue,) /);
     assert.deepEqual(await places(), stood);
     await page.keyboard.press(back);
     await now("false");

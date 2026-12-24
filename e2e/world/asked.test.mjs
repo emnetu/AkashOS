@@ -1,5 +1,6 @@
-// What was asked never leaves the window. It stands in the field, goes to the top of its
-// answer and stays there. Only a hand is faster. Needs a service with the sample's mail.
+// What was asked never leaves the window. It stands in the field until it stands above its
+// answer, and nothing crosses the window in between. Needs a service with the sample's mail
+// and a project called lighthouse.
 //
 //   node --test e2e/world/asked.test.mjs
 import assert from "node:assert/strict";
@@ -34,30 +35,22 @@ function watch(page, words) {
     const older = new Set(document.querySelectorAll("[data-asked]"));
     const { port1, port2 } = new MessageChannel();
     const next = () => requestAnimationFrame(() => port2.postMessage(0));
-    const line = (kind, one) => {
-      const range = document.createRange();
-      range.selectNodeContents(one);
-      const { x, y, height } = range.getClientRects()[0];
-      return { kind, x, y: y + height / 2 };
-    };
     const readable = one => {
       const { x, y } = one.getBoundingClientRect();
       const shown = one.checkVisibility({ opacityProperty: true, visibilityProperty: true });
       return shown && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
     };
     port1.onmessage = () => {
-      const seen = [];
       const field = document.querySelector("[data-testid=ask]");
-      if (field.value === words) {
-        const { x, y, height } = field.getBoundingClientRect();
-        seen.push({ kind: "field", x: x + parseFloat(getComputedStyle(field).paddingLeft), y: y + height / 2 });
+      const seen = field.value === words ? ["field"] : [];
+      // Whatever carries the words counts, so a copy under way would be found too. Only the
+      // list above the field may offer them again.
+      for (const one of document.querySelectorAll("body *")) {
+        if (one.closest(".w-ask-more")) continue;
+        const says = [...one.childNodes].some(node => node.nodeType === 3 && plain(node.data) === words);
+        if (says && !older.has(one) && readable(one)) seen.push(one.matches("[data-asked]") ? "answer" : "copy");
       }
-      for (const [kind, name] of [["line", ".w-ask-sent"], ["answer", "[data-asked]"]]) {
-        for (const one of document.querySelectorAll(name)) {
-          if (!older.has(one) && plain(one.textContent) === words && readable(one)) seen.push(line(kind, one));
-        }
-      }
-      frames.push({ at: performance.now(), seen });
+      frames.push(seen);
       if (window.frames_seen === frames) next();
     };
     next();
@@ -69,9 +62,6 @@ const seen = page => page.evaluate(() => {
   window.frames_seen = null;
   return frames;
 });
-
-const kinds = frames => frames.map(({ seen }) => seen.map(({ kind }) => kind).join("+") || "nothing");
-const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /// Types a question, and gives every frame from `Enter` until the answer rests.
 async function ask(page, words) {
@@ -88,27 +78,14 @@ async function ask(page, words) {
   return seen(page);
 }
 
-/// The words are there once in every frame, and on their way they only come closer.
+/// The words are there once in every frame, first in the field and then above their answer.
 function staysOnce(frames) {
-  const told = kinds(frames).join(" ");
-  assert.ok(frames.every(({ seen }) => seen.length === 1), told);
-  const way = frames.map(({ seen: [one] }) => one);
-  const end = way.at(-1);
-  assert.equal(end.kind, "answer", told);
-  const last = way.findLastIndex(({ kind }) => kind === "field");
-  const line = way.slice(last + 1).filter(({ kind }) => kind === "line");
-  assert.ok(line.length > 2, `It goes there: ${told}`);
-  assert.ok(apart(way[last], line[0]) < 80, `It sets off ${apart(way[last], line[0])} away from the field`);
-  let left = Infinity;
-  for (const one of line) {
-    assert.ok(apart(one, end) <= left + 1, `It went back: ${JSON.stringify(way)}`);
-    left = apart(one, end);
-  }
-  assert.ok(left < 12, `It stops ${left} before the answer`);
+  const told = frames.map(seen => seen.join("+") || "nothing").join(" ");
+  assert.match(told, /^(field )+answer( answer)*$/);
 }
 
 for (const [width, height] of [[1280, 720], [1920, 1080], [3440, 1440]]) {
-  test(`What was asked goes to its answer, from everywhere: ${width} by ${height}`, async () => {
+  test(`What was asked stands in the field until it stands above its answer, from everywhere: ${width} by ${height}`, async () => {
     const page = await overview({ width, height });
     staysOnce(await ask(page, words));
     staysOnce(await ask(page, words));
@@ -130,14 +107,12 @@ test("Who writes on isn't kept waiting by what they asked", async () => {
   await page.locator("[data-asked]").first().waitFor({ state: "attached" });
   await page.keyboard.type("tasks");
   assert.equal(await page.getByTestId("ask").inputValue(), "tasks");
-  assert.equal(await page.locator(".w-ask-sent, [data-comes]").count(), 0);
   assert.ok(await page.locator("[data-asked]").first().isVisible());
   clean(page);
 });
 
 test("Without movement the words are there at once", async () => {
   const page = await overview({ calm: true });
-  const frames = await ask(page, words);
-  assert.ok(frames.every(({ seen }) => seen.length === 1 && seen[0].kind !== "line"), kinds(frames).join(" "));
+  staysOnce(await ask(page, words));
   clean(page);
 });

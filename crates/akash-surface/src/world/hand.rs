@@ -59,7 +59,6 @@ impl Hand {
     /// The hand has gone this far, and what it moves with it.
     pub fn moves(self, dx: f64, dy: f64) {
         let Self { world, .. } = self;
-        world.asking.sent.arrive();
         let (screen, there) = (world.view.screen(), self.sees());
         let along = |camera: Camera| {
             camera
@@ -75,7 +74,6 @@ impl Hand {
     /// Goes closer to what the hand points at, or farther from it.
     pub fn zooms(self, pointer: Point, factor: f64) {
         let view = self.world.view;
-        self.world.asking.sent.arrive();
         if view.is_flying() {
             // From where the flight has got to.
             view.zoom_about(pointer, |camera| camera);
