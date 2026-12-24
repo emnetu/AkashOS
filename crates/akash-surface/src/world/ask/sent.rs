@@ -72,7 +72,8 @@ impl Sent {
         let now = now();
         let since = way.since.unwrap_or(now);
         let share = ((now - since + FRAME_MS) / LASTS_MS).min(1.0);
-        let (Some(line), Some(rests)) = (self.line.get_untracked(), rests(&way.answer)) else {
+        let rests = rests(&way.answer).filter(|rests| rests.is_connected());
+        let (Some(line), Some(rests)) = (self.line.get_untracked(), rests) else {
             return self.arrive();
         };
         if share >= 1.0 {
@@ -128,7 +129,12 @@ impl Asking {
             // By then the page has it as well.
             tick().await;
             let answer = document().get_element_by_id(&format!("thing-{}", thing.key));
-            if let Some(answer) = answer.filter(|answer| rests(answer).is_some())
+            let words = asking.text.get_untracked();
+            let is_said = |answer: &Element| {
+                let said = rests(answer).and_then(|rests| rests.text_content());
+                said.is_some_and(|said| said.trim() == words.trim())
+            };
+            if let Some(answer) = answer.filter(is_said)
                 && asking.sent.waits.get_untracked()
             {
                 asking.go(world, answer);
