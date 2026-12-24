@@ -13,7 +13,7 @@ use web_sys::{
 };
 
 use super::{
-    areas, flag, focus,
+    agents, areas, flag, focus,
     focus::Why,
     hand::Hand,
     help, keys,
@@ -434,6 +434,9 @@ fn leads_out(world: World, event: &KeyboardEvent) -> bool {
     } else if is("Shift F8") {
         |world| flag::next(world, true)
     } else if is("Ctrl K") {
+        if agents::address(world, event) {
+            return true;
+        }
         |world| world.asking.begin_again(world)
     } else if is("Shift Esc") {
         |world| world.escape()
@@ -478,13 +481,17 @@ fn press(
     let writing = inside(TEXTS);
     match key.as_str() {
         "Escape" => {
-            world.escape();
+            if !world.flag.back_to_draft(world) {
+                world.escape();
+            }
             return true;
         }
         // In a text, Ctrl+Z takes back what was typed.
         "z" | "Z" if !event.shift_key() && (event.alt_key() != command) => {
             if event.alt_key() || !writing {
-                world.undo();
+                if event.alt_key() || !agents::take_back(world) {
+                    world.undo();
+                }
                 return true;
             }
             return false;
