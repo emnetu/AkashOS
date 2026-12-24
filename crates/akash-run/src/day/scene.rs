@@ -20,6 +20,7 @@ use super::{
 };
 use crate::question;
 
+#[derive(Clone)]
 pub struct Scene {
     pub story: Arc<Story>,
     versions: Vec<Version>,
@@ -29,7 +30,7 @@ pub struct Scene {
     made: Vec<Made>,
     pub pulls: Pulls,
     cursor: u64,
-    /// The cursor when an agent was last removed.
+    /// The last removal or restore. Earlier windows need the complete list of ids.
     gone: u64,
 }
 
@@ -76,6 +77,44 @@ impl Scene {
         agent.cursor = self.cursor;
         agent.apply(&event.what, at_ms, &self.story.clock);
         self.pulls.may_come_back(&event.who, &event.what, at_ms);
+    }
+
+    /// A later decision retires the receipt even when it was about another agent.
+    pub fn forget_answer(&mut self, who: &RunId) {
+        let Some(agent) = self.agents.iter_mut().find(|it| it.run.run_id == *who) else {
+            return;
+        };
+        if let Some(QuestionState::Answered { seen, .. }) =
+            agent.run.question.as_mut().map(|q| &mut q.state)
+            && seen.take().is_some()
+        {
+            self.cursor += 1;
+            agent.cursor = self.cursor;
+        }
+    }
+
+    /// Publish the whole restored scene, even agents that now have fewer steps. Keep
+    /// acknowledgements of reports that still stand and retire the old answer buttons.
+    pub fn restored(&mut self, answered: &Self, who: &RunId) {
+        self.cursor = self.cursor.max(answered.cursor) + 1;
+        self.gone = self.cursor;
+        for agent in &mut self.agents {
+            agent.cursor = self.cursor;
+            let run = &mut agent.run;
+            if run.run_id == *who
+                && let Some(question) = &mut run.question
+            {
+                question.question_id = next_question(Some(question));
+            }
+            if run.state == RunState::Reported
+                && let Some(old) = answered.actor(&run.run_id)
+                && old.run.state == RunState::Reported
+                && old.run.since_ms == run.since_ms
+                && old.run.report == run.report
+            {
+                run.seen |= old.run.seen;
+            }
+        }
     }
 
     /// These agents go, with everything they made.
@@ -193,8 +232,7 @@ impl Scene {
         let before = self
             .actor(who)
             .and_then(|agent| agent.run.question.as_ref());
-        let times = before.and_then(|before| before.question_id.0.parse().ok());
-        let id = QuestionId(times.map_or(1, |times: u32| times + 1).to_string());
+        let id = next_question(before);
         let mut question = RunQuestion {
             question_id: id.clone(),
             first: before.map_or(id, |before| before.first.clone()),
@@ -214,4 +252,9 @@ impl Scene {
         question.cause = question::cause(&agent.project, &question);
         Some(question)
     }
+}
+
+fn next_question(before: Option<&RunQuestion>) -> QuestionId {
+    let times = before.and_then(|before| before.question_id.0.parse().ok());
+    QuestionId(times.map_or(1, |times: u64| times + 1).to_string())
 }

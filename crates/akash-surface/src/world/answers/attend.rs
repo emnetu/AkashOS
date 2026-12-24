@@ -75,7 +75,7 @@ impl Body {
     /// have it in front of them, the service knows that they have seen it.
     pub(super) fn attend(self, world: World, thing: Thing) {
         let here = Memo::new(move |_| {
-            if !is_in_sight(world, thing) {
+            if world.sample_day.get().is_some() || !is_in_sight(world, thing) {
                 return None;
             }
             self.state.with(|state| match state {
@@ -96,6 +96,9 @@ impl Body {
             });
             if let Some((run_id, true)) = here {
                 spawn_local(async move {
+                    if world.sample_day.get_untracked().is_some() {
+                        return;
+                    }
                     // The stream tells that it's seen. If this fails, the flag leads here.
                     let _ = live::post::<Run>("/api/run/seen", &RunRef { run_id }, None).await;
                 });

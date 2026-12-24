@@ -2,9 +2,9 @@
 
 use akash_proto::{
     ChangeRules, MadeList, MadePage, MadeQuery, PageOf, PictureOf, ProjectRef, Run, RunAnswer,
-    RunApply, RunCursor, RunDetail, RunFile, RunNews, RunPath, RunPlan, RunPreview, RunRef,
-    RunResult, RunResume, RunReview, RunRules, RunSaid, RunSay, RunSince, RunStart, RunUnsay,
-    RunUpdates, StreamEvent, ViewSpec,
+    RunAnswerUndo, RunApply, RunCursor, RunDetail, RunFile, RunNews, RunPath, RunPlan, RunPreview,
+    RunRef, RunResult, RunResume, RunReview, RunRules, RunSaid, RunSay, RunSince, RunStart,
+    RunUnsay, RunUpdates, StreamEvent, ViewSpec,
 };
 use akash_run::Error;
 use axum::{
@@ -38,6 +38,7 @@ pub(super) fn routes(api: Routes) -> Routes {
         .route("/api/run/updates", post(updates).layer(SMALL))
         .route("/api/run/get", post(get).layer(SMALL))
         .route("/api/run/answer", post(answer).layer(SMALL))
+        .route("/api/run/answer/undo", post(undo_answer).layer(SMALL))
         .route("/api/run/stop", post(stop).layer(SMALL))
         .route("/api/run/seen", post(seen).layer(SMALL))
         .route("/api/run/resume", post(resume).layer(SMALL))
@@ -97,6 +98,19 @@ async fn get(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<RunDetail>
 
 async fn answer(State(s): Shared, Body(request): Body<RunAnswer>) -> Reply<Json<Run>> {
     wait(s, move |s| Ok(Json(s.runs.answer(request)?))).await
+}
+
+async fn undo_answer(
+    State(s): Shared,
+    Body(request): Body<RunAnswerUndo>,
+) -> Reply<Json<RunUpdates>> {
+    wait(s, move |s| {
+        let day = s.runs.day().ok_or(Error::Invalid(
+            "You can only take back an answer in the sample day.",
+        ))?;
+        Ok(Json(day.undo_answer(request)?))
+    })
+    .await
 }
 
 async fn stop(State(s): Shared, Body(run): Body<RunRef>) -> Reply<Json<Run>> {

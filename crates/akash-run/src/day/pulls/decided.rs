@@ -1,7 +1,10 @@
 //! What the person decides about a pull request of the day, and how to take it back. A yes only
 //! counts for exactly what they have read before it.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use akash_proto::{
     DoPull, MergeWay, PlanPull, ProjectId, PullAction, PullBack, PullCheckState, PullDone,
@@ -9,7 +12,7 @@ use akash_proto::{
     RunState, SetPullPlaces,
 };
 
-use super::{Change, Pulls, UNDO, told::Stands};
+use super::{Change, UNDO, told::Stands};
 use crate::{
     Error, Result,
     day::{
@@ -30,8 +33,16 @@ const CHANGED: &str = "Something has changed since you read this.";
 const TAKEN: &str = "Its place is taken.";
 const NO_LIMITS: Error = Error::Invalid("This is the sample day, so its limits stay as they are.");
 
-/// What a yes can name.
-pub enum Kept {
+/// What windows have seen stays current even when the person takes back an answer.
+#[derive(Default)]
+pub struct Plans {
+    /// What a yes can name, the newest last.
+    kept: Vec<(String, Kept)>,
+    /// How each project's list read last, and its version.
+    versions: HashMap<ProjectId, (u64, u64)>,
+}
+
+enum Kept {
     Plan(Box<Planned>),
     /// The way back from what the person has done.
     Back {
@@ -40,7 +51,7 @@ pub enum Kept {
     },
 }
 
-pub struct Planned {
+struct Planned {
     asked: PlanPull,
     /// As it was then.
     pull: PullRequest,
@@ -54,7 +65,7 @@ pub struct Back {
     beside: bool,
 }
 
-impl Pulls {
+impl Plans {
     fn keeps(&mut self, seen: String, kept: Kept) {
         self.kept.push((seen, kept));
         let is_plan = |(_, kept): &(String, Kept)| matches!(kept, Kept::Plan(_));
@@ -101,7 +112,7 @@ impl Day {
         let lists = now.projects().into_iter().map(|(project, _)| {
             let list = now.scene.pull_requests(&project);
             PullRequests {
-                version: now.scene.pulls.version(&list, now_ms),
+                version: now.plans.version(&list, now_ms),
                 as_of_ms: Some(now_ms),
                 ..list
             }
@@ -118,7 +129,7 @@ impl Day {
             ..plan.clone()
         };
         let planned = Planned { asked, pull, plan };
-        now.scene.pulls.keeps(seen, Kept::Plan(Box::new(planned)));
+        now.plans.keeps(seen, Kept::Plan(Box::new(planned)));
         Ok(shown)
     }
 
@@ -126,7 +137,7 @@ impl Day {
         let back = random_id(&*self.0.kernel)?;
         self.acts(|now, at| {
             let changed = || Error::Conflict(CHANGED.into());
-            let (number, action) = match now.scene.pulls.takes(&yes.seen).ok_or_else(changed)? {
+            let (number, action) = match now.plans.takes(&yes.seen).ok_or_else(changed)? {
                 Kept::Plan(kept) => {
                     let (pull, plan) = now.planned(&kept.asked)?;
                     if pull != kept.pull || plan != kept.plan {
@@ -143,7 +154,9 @@ impl Day {
             if pull.is_none_or(|pull| pull.project != yes.project_id.0) {
                 return Err(changed());
             }
-            now.decides(at, number, action, back)
+            let done = now.decides(at, number, action, back)?;
+            now.forget_answer();
+            Ok(done)
         })
     }
 
@@ -294,7 +307,7 @@ impl Now {
                 number,
                 does: does.clone(),
             };
-            self.scene.pulls.keeps(seen.clone(), kept);
+            self.plans.keeps(seen.clone(), kept);
             PullBack {
                 seen,
                 does,
