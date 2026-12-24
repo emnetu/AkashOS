@@ -303,6 +303,37 @@ fn a_power_cut_leaves_a_whole_project_or_none() {
     assert!(missing > 50, "{missing}");
 }
 
+/// A failed final sync can leave a complete second row visible. It must never
+/// replace the original, describe only part of the project or appear twice.
+fn check_versions(
+    folder: &Folder,
+    checkpoints: &Checkpoints,
+    first: &Checkpoint,
+    files: &Files,
+) -> Option<Checkpoint> {
+    let mut list = checkpoints.list(&*folder.project).unwrap();
+    assert_eq!(list.pop().as_ref(), Some(first));
+    assert_eq!(
+        data(checkpoints.version(&first.id, "small").unwrap()).as_deref(),
+        Some(&b"one"[..])
+    );
+    assert!(checkpoints.version(&first.id, "large").unwrap().is_none());
+    let newer = list.pop()?;
+    assert!(list.is_empty());
+    assert_ne!(newer.id, first.id);
+    assert_eq!(
+        newer.covers,
+        Covers::Project {
+            files: files.len() as u64,
+            bytes: files.values().map(|bytes| bytes.len() as u64).sum(),
+            not_saved: vec![],
+            not_saved_count: 0,
+        }
+    );
+    assert_covers(checkpoints, &newer, files);
+    Some(newer)
+}
+
 /// Large enough that it is written in several parts.
 #[test]
 fn a_disk_error_leaves_no_half_project() {
@@ -315,24 +346,87 @@ fn a_disk_error_leaves_no_half_project() {
         part[0] = at as u8;
         part[1] = (at >> 8) as u8;
     }
-    folder.write("large", &large);
+    let files = Files::from([("small", b"two".to_vec()), ("large", large)]);
+    folder.write_all(&files);
     for tried in 0.. {
         let step = 3_usize.pow(tried) - 1;
         machine.fail_from(Some(step));
         let saved = checkpoints.save(&*folder.project, "Too much");
+        let late = machine.failed_commit_sync();
         machine.fail_from(None);
-        let version = checkpoints.version(&first.id, "small").unwrap();
-        assert!(data(version) == Some(b"one".to_vec()));
-        let list = checkpoints.list(&*folder.project).unwrap();
+        let visible = check_versions(&folder, &checkpoints, &first, &files);
         match saved {
-            Err(Error::Full) => assert_eq!(list, std::slice::from_ref(&first)),
+            Err(Error::Full) if late => {
+                let retry = folder.save_all(&checkpoints);
+                assert_eq!(visible.as_ref(), Some(&retry));
+                assert_eq!(
+                    check_versions(&folder, &checkpoints, &first, &files),
+                    Some(retry)
+                );
+            }
+            Err(Error::Full) => assert_eq!(visible, None, "failed at step {step}"),
             Err(e) => panic!("{e}"),
             Ok(saved) => {
                 assert!(step > 20, "{step}");
-                assert_eq!(list, [saved.clone(), first]);
-                assert!(data(checkpoints.version(&saved.id, "large").unwrap()) == Some(large));
+                assert_eq!(visible, Some(saved));
                 break;
             }
+        }
+    }
+}
+
+#[test]
+fn retry_after_a_failed_write_or_sync_keeps_one_complete_checkpoint() {
+    for late in [false, true] {
+        let folder = Folder::new();
+        let (checkpoints, machine) = folder.whole();
+        folder.write("small", "one");
+        let first = folder.save_all(&checkpoints);
+        let files = Files::from([("small", b"two".to_vec()), ("large", noise((1 << 20) + 17))]);
+        folder.write_all(&files);
+        if late {
+            machine.fail_commit_sync();
+        } else {
+            machine.fail_from(Some(0));
+        }
+        let saved = checkpoints.save(&*folder.project, "Second");
+        assert!(matches!(saved, Err(Error::Full)), "{saved:?}");
+        assert_eq!(machine.failed_commit_sync(), late);
+
+        // Even listing checkpoints reopens the failed store and syncs it. Cut
+        // power first, while the unconfirmed writes can still be lost.
+        let cuts = machine.without_power();
+        assert_eq!(cuts.len(), 8);
+        machine.fail_from(None);
+        let check = |db: &Checkpoints| check_versions(&folder, db, &first, &files);
+        let retry = |db: &Checkpoints, visible: Option<Checkpoint>| {
+            let saved = db.save(&*folder.project, "Second").unwrap();
+            if let Some(visible) = visible {
+                assert_eq!(saved, visible);
+            }
+            assert_eq!(check(db).as_ref(), Some(&saved));
+            saved
+        };
+        let mut original_only = 0;
+        for cut in cuts {
+            let recovered = Checkpoints::new(cut);
+            let visible = check(&recovered);
+            if visible.is_none() {
+                original_only += 1;
+            }
+            retry(&recovered, visible);
+        }
+        if late {
+            // At least one cut loses what reopening on the live disk will see.
+            assert!(original_only > 0);
+        } else {
+            assert_eq!(original_only, 8);
+        }
+        let visible = check(&checkpoints);
+        assert_eq!(visible.is_some(), late);
+        let confirmed = retry(&checkpoints, visible);
+        for cut in machine.without_power() {
+            assert_eq!(check(&Checkpoints::new(cut)).as_ref(), Some(&confirmed));
         }
     }
 }

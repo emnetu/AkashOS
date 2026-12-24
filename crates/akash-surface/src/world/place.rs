@@ -37,16 +37,18 @@ pub fn Ground(place: Place) -> impl IntoView {
     });
     let style = move || {
         let spot = place.spot.get();
-        let frame = world.room.with(|room| room.frame(spot));
+        let room = world.room.get();
+        let frame = room.frame(spot);
+        let table = place.table.get();
         format!(
             "left:{}px;top:{}px;width:{}px;height:{}px;--head:{}px;--foot:{}px;--asks:{}px",
             frame.x,
             frame.y,
             frame.w,
             frame.h,
-            place.table.with(|table| table.head) - GAP,
+            table.head - GAP,
             place.foot(),
-            place.asks_across(),
+            room.asks_across(&table),
         )
     };
     let open = move || {
@@ -54,7 +56,12 @@ pub fn Ground(place: Place) -> impl IntoView {
             .loose
             .with(|loose| loose.iter().any(|thing| thing.place == Some(place.key)))
     };
-    let empty = move || !place.desk && place.things.with(Vec::is_empty) && !open();
+    let empty = move || {
+        !place.desk
+            && world.sample_day.get().is_none()
+            && place.things.with(Vec::is_empty)
+            && !open()
+    };
     view! {
         <section
             class="w-place"

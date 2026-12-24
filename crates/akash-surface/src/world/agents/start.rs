@@ -22,24 +22,38 @@ use crate::{
 
 const START: &str = "Start a practice agent";
 const WAY: &str = "Have an agent do something";
+const NO_START: &str = "You can’t start an agent in the sample day.";
+
+fn refused(world: World) -> bool {
+    if world.sample_day.get_untracked().is_some() {
+        world.trouble(NO_START);
+        return true;
+    }
+    false
+}
 
 #[component]
 pub fn StartWay(place: Place) -> impl IntoView {
     let world = World::expect();
     view! {
-        <button class="link" aria-keyshortcuts=keys::spoken("Ctrl Shift Enter")
-            title="Choose an agent and see what it may do before it starts"
-            on:mousedown=|event| event.prevent_default()
-            on:keydown=|event| if super::held_enter(&event) { event.prevent_default(); }
-            on:click=move |event| if event.is_trusted() && event.detail() < 2 {
-                begin(world, Some(place));
-            }>
-            {WAY} " " <Keys of="Ctrl Shift Enter" attr:aria-hidden="true" />
-        </button>
+        <Show when=move || world.sample_day.get().is_none()>
+            <button class="link" aria-keyshortcuts=keys::spoken("Ctrl Shift Enter")
+                title="Choose an agent and see what it may do before it starts"
+                on:mousedown=|event| event.prevent_default()
+                on:keydown=|event| if super::held_enter(&event) { event.prevent_default(); }
+                on:click=move |event| if event.is_trusted() && event.detail() < 2 {
+                    begin(world, Some(place));
+                }>
+                {WAY} " " <Keys of="Ctrl Shift Enter" attr:aria-hidden="true" />
+            </button>
+        </Show>
     }
 }
 
 pub(super) fn begin(world: World, place: Option<Place>) {
+    if refused(world) {
+        return;
+    }
     world.run(Deed::PrepareRun {
         project: place.and_then(|p| p.project.get_untracked()),
         task: String::new(),
@@ -102,7 +116,7 @@ fn task(words: &Words) -> Option<(&str, bool)> {
 }
 
 pub(super) fn offer(crew: Crew, words: &Words) -> Option<Offer> {
-    if crew.world.sample && crew.sample.is_none() {
+    if crew.world.sample_day.get().is_some() || (crew.world.sample && crew.sample.is_none()) {
         return None;
     }
     let (task, practice) = task(words)?;
@@ -142,6 +156,9 @@ pub(super) fn stand_in(agent: &RunAgent) -> bool {
 
 pub(super) fn prepare(crew: Crew, project: Option<ProjectId>, task: String, practice: bool) {
     let world = crew.world;
+    if refused(world) {
+        return;
+    }
     if world.sample && crew.sample.is_none() {
         world.trouble("You can’t start an agent in these sample projects.");
         return;
@@ -268,6 +285,21 @@ fn confirmed(with: &RunWith, by: &RunAgent) -> bool {
 
 #[component]
 pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
+    // A refresh can replace the project while its preview or confirmation is open.
+    // Dispose the preview with the form so its reply cannot authorize a later start.
+    let world = crew.world;
+    view! {
+        <Show when=move || world.sample_day.get().is_none() fallback=move || view! {
+            <p role="status">{NO_START}</p>
+            <button class="secondary" on:click=move |_| world.close(thing)>"Back"</button>
+        }>
+            <Confirmation crew thing form />
+        </Show>
+    }
+}
+
+#[component]
+fn Confirmation(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
     let world = crew.world;
     let Form {
         project,
@@ -307,9 +339,12 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
         let (_, _, id) = target.get()?;
         Some(form.plan(id))
     });
-    let (ready, reconnect, details) = preview::check(plan, world.sample);
+    let (ready, reconnect, details) = preview::check(plan, world);
     let missing = move || !ready.get() || task.with(|s| s.trim().is_empty());
     let choose = move |event| {
+        if refused(world) {
+            return;
+        }
         let selected = event_target_value(&event).parse().ok();
         if selected != project && !pending.get_untracked() {
             form.about.set_value(None);
@@ -322,7 +357,7 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
         }
     };
     let press = move || {
-        if pending.get_untracked() || !ready.get_untracked() {
+        if refused(world) || pending.get_untracked() || !ready.get_untracked() {
             return;
         }
         let Some((_, name, _)) = target.get_untracked() else {
@@ -355,6 +390,10 @@ pub(super) fn Prepare(crew: Crew, thing: Thing, form: Form) -> impl IntoView {
         };
         pending.set(true);
         spawn_local(async move {
+            if refused(world) {
+                pending.try_set(false);
+                return;
+            }
             let run = if let Some(sample) = crew.sample {
                 sample.start(crew, name, request)
             } else {

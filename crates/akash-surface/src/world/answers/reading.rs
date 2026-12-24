@@ -81,13 +81,22 @@ pub fn Reading(body: Body) -> impl IntoView {
         })
     });
     Effect::new(move |_| {
+        if world.sample_day.get().is_some() {
+            body.state.set(State::Nothing(project::no_files()));
+            return;
+        }
         let Some(at) = ready.get() else {
             return;
         };
         spawn_local(async move {
+            if world.sample_day.get_untracked().is_some() {
+                return;
+            }
             let answer = project::answer(at.0.clone()).await;
             // It was closed in the meantime, or they already read on.
-            if ready.try_get_untracked().flatten() != Some(at) {
+            if world.sample_day.get_untracked().is_some()
+                || ready.try_get_untracked().flatten() != Some(at)
+            {
                 return;
             }
             body.state.set(match answer {
@@ -99,7 +108,9 @@ pub fn Reading(body: Body) -> impl IntoView {
 
     let cut = move || matches!(state.get(), RunState::Stopped | RunState::Failed);
     let turn = move |_| {
-        if let Some(id) = body.reads() {
+        if !project::unavailable(world)
+            && let Some(id) = body.reads()
+        {
             reader::turn(world, &id);
         }
     };

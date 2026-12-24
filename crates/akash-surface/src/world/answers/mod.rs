@@ -68,7 +68,7 @@ use crate::{
     live::{self, Answer, Heard},
 };
 use along::Along;
-pub use kept::{on_desk, refresh_kept, restore};
+pub use kept::{on_desk, refresh_kept};
 pub use prepared::Prepared;
 pub use project::{follow, needs};
 pub use question::{found, offer, related, run};
@@ -80,6 +80,12 @@ const NARROW: f64 = 460.0;
 /// The name of the whole of it, and of everything in it that goes once the answer comes.
 /// Whoever pressed that finds themselves in the answer, and not nowhere.
 const WHOLE: &str = "answer";
+
+/// Set up the window's answers once. The service can change the day on refresh.
+pub fn restore(world: World) {
+    kept::restore(world);
+    world.lasting(|| miss::watch(world));
+}
 
 /// What all answers in the window share.
 #[derive(Clone, Copy)]
@@ -454,6 +460,12 @@ impl Body {
                     view! { <recalled::Recalled body=self notice from /> }.into_any()
                 }
                 State::Nothing(notice) => {
+                    let project = self.asks.with_value(|asks| matches!(asks, Asks::Reader(_)));
+                    let notice = if project && world.sample_day.get().is_some() {
+                        project::no_files()
+                    } else {
+                        notice
+                    };
                     view! { <waiting::Nothing body=self notice /> }.into_any()
                 }
                 State::There(view) => {

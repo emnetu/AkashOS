@@ -14,6 +14,7 @@ use crate::{
     question::choice_of,
 };
 
+#[derive(Clone)]
 pub struct Actor {
     /// What it counts and lists is worked out when somebody looks.
     pub run: Run,
@@ -119,7 +120,7 @@ impl Actor {
                 self.run.report = report.clone().map(Said);
                 self.run.seen = *seen;
             }
-            What::Decided(answer) => self.decided(answer, at_ms),
+            What::Decided { answer, seen } => self.decided(answer, seen, at_ms),
             What::Learns => {
                 let question = self.run.question.as_mut();
                 if let Some(QuestionState::Answered { read_ms, .. }) =
@@ -162,7 +163,7 @@ impl Actor {
         }
     }
 
-    fn decided(&mut self, answer: &RunReply, at_ms: i64) {
+    fn decided(&mut self, answer: &RunReply, seen: &str, at_ms: i64) {
         let text = match answer {
             RunReply::Agent => "You left it to the agent, so its first answer counts.",
             _ => "You chose this answer.",
@@ -176,6 +177,7 @@ impl Actor {
                 answer: answer.clone(),
                 read_ms: None,
                 used: None,
+                seen: Some(seen.into()),
             };
         }
         self.does(&step, at_ms);

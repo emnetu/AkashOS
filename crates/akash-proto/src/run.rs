@@ -378,6 +378,10 @@ pub enum QuestionState {
         read_ms: Option<i64>,
         /// Where the agent's copy is different because of it.
         used: Option<RunPlace>,
+        /// Only in the sample day, while [`RunAnswerUndo`](crate::RunAnswerUndo) can take
+        /// this answer back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
     },
     /// The place had changed, and the project has the answer by now. The agent goes on with it.
     /// The person can still decide otherwise.

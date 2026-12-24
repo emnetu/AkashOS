@@ -1,5 +1,7 @@
 //! The sample day behind the same doors as real agents.
 
+mod answer_undo;
+
 use akash_proto::{MadeList, MessageState, PullDone, PullPlan, PullRequests, RunNews, RunSaid};
 use akashd::sample_app;
 
@@ -7,12 +9,16 @@ use super::*;
 
 /// The moment is now, and the clock stands still.
 async fn day(moment: &str) -> Router {
+    day_with_clock(moment).await.0
+}
+
+async fn day_with_clock(moment: &str) -> (Router, Arc<MemoryKernel>) {
     let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
     let moment = moment.parse().unwrap();
     let app = sample_app(kernel.clone(), Surface::Bundled(SURFACE), moment).unwrap();
     let app = window::opened(app, &kernel.window_ticket().unwrap()).await;
     assert!(boot(&app).await.live.projects.is_empty());
-    app
+    (app, kernel)
 }
 
 #[tokio::test]

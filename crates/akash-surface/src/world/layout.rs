@@ -102,6 +102,13 @@ impl Room {
         Rect::new(x, y, w, h)
     }
 
+    /// A place can extend past a small window at its minimum zoom. Keep the answers
+    /// at the end of a question inside the same margins as the start of the place.
+    pub fn asks_across(&self, table: &Table) -> f64 {
+        let visible = (self.sky.w - 2.0 * self.margin().w).max(1.0) / PLACE_LEAST;
+        table.most.min(table.width).min(visible.floor())
+    }
+
     /// How the things in a place share it. The work gets whatever is left of what is seen
     /// at once, and never so little that nobody could work in it.
     pub fn table(&self, takes: Takes, things: usize) -> Table {
@@ -339,6 +346,25 @@ mod tests {
             part.eye(room.sky)
                 .holds(&Rect::new(frame.x, frame.y, 100.0, 100.0))
         );
+    }
+
+    #[test]
+    fn questions_keep_their_width_until_the_answers_would_leave_the_window() {
+        for width in [720.0, 840.0, 1024.0, 1280.0, 1920.0] {
+            let room = Room {
+                sky: Size { w: width, h: 560.0 },
+                code_size: 15.0,
+            };
+            let table = room.table(Takes::GUESS, 1);
+            let across = room.asks_across(&table);
+            let available = width - 2.0 * room.margin().w;
+            assert!(across * room.zoom() <= available + 0.001);
+            if width >= 1024.0 {
+                assert_eq!(across, table.width.min(table.most));
+            } else {
+                assert!((across + 1.0) * room.zoom() > available);
+            }
+        }
     }
 
     #[test]

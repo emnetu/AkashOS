@@ -74,6 +74,7 @@ impl Sample {
                     answer: RunReply::Choice { choice: 0 },
                     read_ms: Some(LATER),
                     used: None,
+                    seen: None,
                 };
             }
             run.changed = 4;
@@ -711,6 +712,7 @@ impl Sample {
                         answer: answer.answer,
                         read_ms: None,
                         used: None,
+                        seen: None,
                     };
                 }
             }

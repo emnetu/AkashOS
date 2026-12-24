@@ -4,8 +4,8 @@ use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 use akash_proto::{
     BlockStanding, Deed, FileOutcome, Need, NeedFrom, ProjectId, Run, RunAgent, RunDetail,
-    RunPreview, RunResult, RunReview, RunRules, RunState, RunStepKind, Standing, StreamEvent,
-    World,
+    RunPreview, RunResult, RunReview, RunRules, RunState, RunStepKind, RunUpdates, Standing,
+    StreamEvent, World,
 };
 use axum::body::BodyDataStream;
 use futures_util::StreamExt;
@@ -37,19 +37,20 @@ impl Window {
         window
     }
 
-    async fn next(&mut self) {
+    async fn next(&mut self) -> RunUpdates {
         let line = timeout(Duration::from_secs(10), self.stream.next()).await;
         let line = line.expect("nothing new").unwrap().unwrap();
         let StreamEvent::Runs(updates) = serde_json::from_slice(&line).unwrap() else {
             panic!("only runs were asked for")
         };
-        for run in updates.runs {
-            self.runs.insert(run.run_id.0.clone(), run);
+        for run in &updates.runs {
+            self.runs.insert(run.run_id.0.clone(), run.clone());
         }
-        if let Some(present) = updates.present {
+        if let Some(present) = &updates.present {
             self.runs
                 .retain(|id, _| present.iter().any(|run| run.0 == *id));
         }
+        updates
     }
 
     async fn until(&mut self, run: &Run, wanted: impl Fn(&Run) -> bool) -> Run {

@@ -198,6 +198,7 @@ impl Draft {
             answer,
             read_ms: None,
             used: written(&question, effects),
+            seen: None,
         };
         self.keep(Told {
             question: question.question_id.clone(),

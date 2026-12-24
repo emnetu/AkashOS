@@ -4,7 +4,7 @@
 use akash_proto::ProviderId;
 use leptos::prelude::*;
 
-use super::{Asks, Body, Here, WHOLE, question::name, waiting::Connect};
+use super::{Asks, Body, Here, WHOLE, project, question::name, waiting::Connect};
 use crate::world::{
     state::World,
     system::connect::{self, Composer},
@@ -63,6 +63,9 @@ pub fn Let(body: Body) -> impl IntoView {
     let Here { world, .. } = Here::expect();
     let there = Memo::new(move |_| connect::connected(world, OTHER).is_some());
     let ask = move |_| {
+        if project::unavailable(world) {
+            return;
+        }
         body.asks.update_value(|asks| {
             if let Asks::Reader(asked) = asks {
                 asked.allowed = Some(OTHER);

@@ -221,8 +221,8 @@ impl Store {
         Ok(rows.len()?)
     }
 
-    /// Runs `work` as one change: afterwards all of it is on disk, or none of it. It fails
-    /// before it takes the last room of the drive.
+    /// Runs `work` as one atomic change. A failed final sync leaves durability
+    /// unknown even if reopening the database shows the complete change.
     pub fn write<T>(&self, work: impl FnOnce(&Change) -> Result<T>) -> Result<T> {
         self.change(Durability::Immediate, work)
     }

@@ -14,6 +14,7 @@ use crate::{
     Error, Result,
     handover::in_its_copy,
     office::{GONE, active},
+    random_id,
     runs::{WORDLESS, WORDS, checked, open_question, words},
 };
 
@@ -59,7 +60,9 @@ impl Day {
                 }
                 answer => answer,
             };
-            now.does(at, who, What::Decided(answer));
+            let seen = random_id(&*self.0.kernel)?;
+            now.remember_answer(who);
+            now.does(at, who, What::Decided { answer, seen });
             now.plan(at, NOTICES, who, What::Learns);
             now.run(who)
         })
@@ -84,7 +87,7 @@ impl Day {
                         false => format!("You stopped {}, and so it stopped too.", stopped.name),
                     };
                     let because = format!("{text} {}", in_its_copy(it.changed as usize));
-                    now.does(at, &who, What::Stops { text, because });
+                    now.changes(at, &who, What::Stops { text, because });
                 }
                 now.hold(&who, at, (!own).then(|| run.clone()));
             }
@@ -214,7 +217,7 @@ impl Day {
                 return Err(Error::Missing("These words aren't there any more."));
             }
             for who in &spared {
-                now.does(at, who, What::Forgets { id: id.clone() });
+                now.changes(at, who, What::Forgets { id: id.clone() });
             }
             Ok(now.said_to(id, &spared, missed))
         })
@@ -222,6 +225,13 @@ impl Day {
 }
 
 impl Now {
+    /// Only a change by the person supersedes an answer. Looking at a report,
+    /// a refused request and the agents' own steps leave it possible to undo.
+    fn changes(&mut self, at: Time, who: &RunId, what: What) {
+        self.forget_answer();
+        self.does(at, who, what);
+    }
+
     fn run(&self, who: &RunId) -> Result<Run> {
         self.scene.run(who).ok_or(GONE)
     }
@@ -239,7 +249,7 @@ impl Now {
             text: text.into(),
             wakes,
         };
-        self.does(at, who, hears);
+        self.changes(at, who, hears);
     }
 
     /// Why words to its whole tree don't reach it any more.
@@ -318,7 +328,7 @@ impl Now {
     fn starts_again(&mut self, at: Time, who: &RunId, text: String) -> Result<()> {
         let question = self.run(who)?.question;
         self.release(who, at);
-        self.does(at, who, What::GoesOn { text });
+        self.changes(at, who, What::GoesOn { text });
         self.plan(at, NOTICES, who, What::Listens);
         let taken_back = |state: &QuestionState| matches!(state, QuestionState::Withdrawn { .. });
         if let Some(question) = question.filter(|question| taken_back(&question.state)) {

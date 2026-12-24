@@ -11,6 +11,25 @@ use crate::{
     world::{areas, ask::words::Words, deeds::Said, state::World},
 };
 
+/// A file search offered before a refresh can outlive the project. Keep the
+/// sentence, any other actions and the person's draft.
+pub(super) fn watch(world: World) {
+    Effect::new(move |_| {
+        if world.sample_day.get().is_some() {
+            for status in [world.asking.sent.missed, world.said] {
+                status.maybe_update(|line| line.as_mut().is_some_and(remove_find));
+            }
+        }
+    });
+}
+
+fn remove_find(line: &mut Said) -> bool {
+    let count = line.more.len();
+    line.more
+        .retain(|(_, deed)| !matches!(deed, Deed::Find { .. }));
+    count != line.more.len()
+}
+
 impl Body {
     /// The question, and the line that answers it, if a line is all there is.
     pub(super) fn miss(self, world: World) -> Option<(String, Said)> {
@@ -109,7 +128,9 @@ fn useful(offer: &Offer, asked: &str) -> bool {
 fn placed(world: World, (label, deed): (String, Deed)) -> Option<(String, Deed)> {
     match deed {
         Deed::Ask { .. } => Some((label, deed)),
-        Deed::Find { project, words } if !world.sample => {
+        Deed::Find { project, words }
+            if !world.sample && world.sample_day.get_untracked().is_none() =>
+        {
             let project = project.or_else(|| {
                 let offers = untrack(|| areas::offers(world, &Words::default()));
                 offers.into_iter().find_map(|offer| match offer.deed {
@@ -193,6 +214,26 @@ mod tests {
         let mut proven = known;
         proven["evidence"]["records"] = json!([{"id": "r1", "kind": "item", "name": "Larch"}]);
         assert!(sentence(&view(proven), 0).is_none());
+    }
+
+    #[test]
+    fn a_change_of_day_retires_only_the_file_search() {
+        let find = Deed::Find {
+            project: None,
+            words: "bridge".into(),
+        };
+        let next = ("Show mail".into(), ask("Show my mail"));
+        let mut line = Said {
+            text: "Nothing in the notes.".into(),
+            more: vec![("Look in files".into(), find), next.clone()],
+            undo: Some(Deed::Undo { change: Some(1) }),
+            ..Said::default()
+        };
+        assert!(remove_find(&mut line));
+        assert_eq!(line.text, "Nothing in the notes.");
+        assert_eq!(line.more, [next]);
+        assert_eq!(line.undo, Some(Deed::Undo { change: Some(1) }));
+        assert!(!remove_find(&mut line));
     }
 
     #[test]

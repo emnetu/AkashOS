@@ -416,7 +416,7 @@ fn ResultOf(
         {move || question.get().map(|(sentence, suggestion, waiting, asked, pair)| {
             view! {
                 <h2 class="w-agents-sentence"><q class="w-agents-inline" dir="auto">{typeset(&sentence)}</q></h2>
-                {suggestion.map(|why| view! {
+                {suggestion.filter(|_| pair.is_none()).map(|why| view! {
                     <p>{move || if asking() {
                         view! { <q class="w-agents-inline" dir="auto">{why.0.clone()}</q> }.into_any()
                     } else {
