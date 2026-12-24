@@ -354,6 +354,59 @@ test("What is kept is still there after a reload, until it isn't kept any more",
   await page.context().close();
 });
 
+/// Return by keyboard, without assuming where the restored answer was placed.
+async function returnToKept(page) {
+  await pin(page);
+  await page.locator(kept).waitFor();
+  await noted(page);
+  await page.reload();
+  await ready(page);
+  await page.locator(kept).waitFor();
+  await still(page);
+  const inside = page.locator(`${answer}:focus-within`);
+  for (let step = 0; step < 40 && !await inside.count(); step++) await page.keyboard.press("Tab");
+  assert.equal(await inside.count(), 1, "Tab reaches the restored answer");
+  await still(page);
+}
+
+test("A restored question is visible once, and returns above the answer during another draft", async () => {
+  const page = await desk();
+  const question = "What needs a reply?";
+  await ask(page, question);
+  await returnToKept(page);
+  const field = page.getByTestId("ask");
+  const heading = page.locator(`${answer} .w-answer-asked`);
+  assert.equal(await field.inputValue(), question);
+  assert.equal(await heading.textContent(), question);
+  assert.equal(await heading.isVisible(), false);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("A different question");
+  assert.equal(await field.inputValue(), "A different question");
+  assert.ok(await heading.isVisible());
+  await page.keyboard.press("Escape");
+  await still(page);
+  assert.equal(await field.inputValue(), question);
+  assert.equal(await heading.isVisible(), false);
+  await pin(page);
+  fine(page);
+  await page.context().close();
+});
+
+test("A restored opened item keeps its title and has no question to put in the field", async () => {
+  const page = await desk();
+  const title = "Moth launch at Kura Hall";
+  await ask(page, `Open ${title}`);
+  await returnToKept(page);
+  const heading = page.locator(`${answer} h1`);
+  assert.equal(await heading.innerText(), title);
+  assert.ok(await heading.isVisible());
+  assert.equal(await page.getByTestId("ask").inputValue(), "");
+  assert.equal(await page.locator(`${answer} [data-asked]`).count(), 0);
+  await pin(page);
+  fine(page);
+  await page.context().close();
+});
+
 test("A question about the work is never answered from the mail", async () => {
   const page = await desk();
   for (const words of ["What did the agents do last night?", "Where did I stop yesterday?"]) {
