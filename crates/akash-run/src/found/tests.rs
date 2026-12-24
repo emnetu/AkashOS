@@ -3,7 +3,7 @@ use std::fs;
 use akash_proto::{PracticeStep, QuestionState, Run, RunState, RunStepKind};
 use serde_json::json;
 
-use crate::{Runs, lab::*};
+use crate::{lab::*, runs::Runs};
 
 mod decided;
 

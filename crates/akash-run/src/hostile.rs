@@ -15,7 +15,7 @@ use akash_proto::{
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::{Agent, Agents, Answer, Brief, Desk, Place, Runs, lab::*};
+use crate::{Agent, Agents, Answer, Brief, Desk, Place, lab::*, runs::Runs};
 
 /// It is in every file that no agent gets.
 const SECRET: &str = "the heron sleeps at four";

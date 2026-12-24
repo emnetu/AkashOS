@@ -205,7 +205,12 @@ impl Now {
     /// Those that were there when the day was opened, by name.
     pub fn projects(&self) -> Vec<(ProjectId, String)> {
         let at = self.story.clock.moment.at;
-        let there = self.story.told.projects.iter().filter(|it| it.started <= at);
+        let there = self
+            .story
+            .told
+            .projects
+            .iter()
+            .filter(|it| it.started <= at);
         let mut projects: Vec<_> = there
             .map(|it| (ProjectId(it.id.clone()), it.name.clone()))
             .collect();

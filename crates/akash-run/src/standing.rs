@@ -5,7 +5,7 @@ use akash_proto::{
     RunQuestion, RunState, RunStepKind, Standing, in_short,
 };
 
-use crate::{Runs, news::way};
+use crate::{news::way, runs::Runs};
 
 const ANSWER: usize = 160;
 

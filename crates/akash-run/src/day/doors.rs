@@ -2,8 +2,8 @@
 
 use akash_proto::{
     ChangeRules, MadeId, MadeList, MadePage, MadeQuery, MadeWhat, PictureOf, PictureSize,
-    ProjectId, Run, RunApply, RunDetail, RunFile, RunGap, RunHurdle, RunId, RunNews, RunPath, RunPlan,
-    RunPreview, RunResult, RunReview, RunRules, RunSince, RunStart, RunUpdates, Standing,
+    ProjectId, Run, RunApply, RunDetail, RunFile, RunGap, RunHurdle, RunId, RunNews, RunPath,
+    RunPlan, RunPreview, RunResult, RunReview, RunRules, RunSince, RunStart, RunUpdates, Standing,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 

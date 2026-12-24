@@ -16,6 +16,7 @@ mod copy;
 mod day;
 mod desk;
 mod found;
+mod front;
 mod given;
 mod handover;
 #[cfg(test)]
@@ -37,6 +38,7 @@ mod rules;
 mod runs;
 mod standing;
 mod store;
+mod team;
 mod tools;
 mod unseen;
 mod walk;
@@ -46,9 +48,10 @@ use akash_kernel::Kernel;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 pub use agent::{Agent, Agents, Answer, Before, Brief, INSTRUCTIONS, REMINDER};
+pub use day::{Day, Moment};
 pub use desk::Desk;
+pub use front::{Drawn, Runs};
 pub use office::Place;
-pub use runs::Runs;
 pub use tools::{Tool, tools};
 
 /// What went wrong, as a sentence for the person.
