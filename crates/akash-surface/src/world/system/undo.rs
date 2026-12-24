@@ -9,7 +9,7 @@ use akash_proto::{Deed, HistoryTarget, ItemId, PastChange, UndoOutcome};
 use super::{bin::Bin, past, recall::SEE, saving::Saving};
 use crate::{
     live::{self, Refused},
-    world::deeds::Said,
+    world::{agents, deeds::Said, state::World},
 };
 
 const NEWEST: &str = "/api/history/next";
@@ -65,7 +65,7 @@ impl Which {
 }
 
 /// Does it, and says what is so now.
-pub async fn take_back(saving: Saving, which: Which) -> Said {
+pub async fn take_back(world: World, saving: Saving, which: Which) -> Said {
     if live::preview() {
         return nothing(which);
     }
@@ -83,11 +83,20 @@ pub async fn take_back(saving: Saving, which: Which) -> Said {
         }) => {
             saving.take_over(&change, now);
             // Whoever presses the key several times quickly only reads the last line.
-            let next = match saving.is_waiting() || undone.undoes.is_some() {
-                true => None,
-                false => live::get(NEWEST).await.ok().flatten(),
+            let said = if !saving.is_waiting()
+                && undone.undoes.is_none()
+                && let Ok(next) = live::get::<Option<PastChange>>(NEWEST).await
+            {
+                let mut said = told(&change, &undone, next.as_ref());
+                if let Some((name, deed)) = agents::next_answer(world, next.as_ref()) {
+                    said.before = Some(format!("Before that, you answered {name}."));
+                    said.undo = Some(deed);
+                }
+                said
+            } else {
+                // An unavailable history cannot establish whether an answer comes next.
+                told(&change, &undone, None)
             };
-            let said = told(&change, &undone, next.as_ref());
             match &change.target {
                 HistoryTarget::Item { id, .. } if change.removed || undone.removed => {
                     saving.after_deletion(id, said).await

@@ -43,6 +43,7 @@ pub(crate) use messages::Interrupted;
 pub use messages::{Messages, address_key as address, take_back};
 use question::{Draft, Question};
 pub use record::open_agent;
+pub(crate) use sample_answer::next_answer;
 pub use start::StartWay;
 use together::Group;
 pub use tree::open_tree;

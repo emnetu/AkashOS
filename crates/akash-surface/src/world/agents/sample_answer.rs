@@ -1,13 +1,14 @@
 //! Only a successful answer from this window can create an Undo. The shared stream
 //! can retire that receipt or show a restore performed in another window.
 use akash_proto::{
-    Deed, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunAnswerUndo, RunId, RunUpdates,
+    Deed, PastChange, QuestionId, QuestionState, Run, RunAgent, RunAnswer, RunAnswerUndo, RunId,
+    RunUpdates,
 };
 use futures_util::future::join;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::{Crew, live, messages, question};
+use super::{Crew, World, live, messages, question};
 
 const STALE: &str = "This answer can’t be taken back any more.";
 
@@ -47,6 +48,16 @@ fn deed(receipt: &RunAnswerUndo) -> Deed {
         run: receipt.run_id.clone(),
         question: receipt.question_id.clone(),
     }
+}
+
+/// A streamed answer from another window has no place in this window's Undo order.
+pub(crate) fn next_answer(world: World, history: Option<&PastChange>) -> Option<(String, Deed)> {
+    world.sample_day.get_untracked()?;
+    let crew = Crew::of(world);
+    let local = crew.answer_undo.get_untracked()?;
+    let run = crew.find(&local.run_id)?;
+    (matches(&local, &run) && crew.mail.answer_is_next(&local, history))
+        .then(|| (run.name, deed(&local)))
 }
 
 pub(super) fn full_day(updates: &RunUpdates) -> bool {
@@ -89,11 +100,19 @@ pub(super) fn watch(crew: Crew) {
 
 fn clear_line(crew: Crew, local: &RunAnswerUndo) {
     crew.world.said.maybe_update(|line| {
-        if line.as_ref().and_then(|s| s.undo.as_ref()) == Some(&deed(local)) {
+        let Some(said) = line
+            .as_mut()
+            .filter(|s| s.undo.as_ref() == Some(&deed(local)))
+        else {
+            return false;
+        };
+        if said.before.take().is_some() {
+            // History owns the rest of this receipt, including "Bring it back".
+            said.undo = None;
+        } else {
             *line = None;
-            return true;
         }
-        false
+        true
     });
 }
 

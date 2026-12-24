@@ -138,6 +138,25 @@ impl Mail {
         })
     }
 
+    /// Use exactly the same ordering as Ctrl Z when naming the next Undo in History.
+    pub(in super::super) fn answer_is_next(
+        self,
+        receipt: &RunAnswerUndo,
+        history: Option<&PastChange>,
+    ) -> bool {
+        let Some(Ok(before)) = self.last_answer(receipt) else {
+            return false;
+        };
+        self.order.with_value(|all| {
+            all.last().is_some_and(|last| {
+                matches!(
+                    next(&last.action, before, history, None),
+                    Ok(Next::Local(_))
+                )
+            })
+        })
+    }
+
     pub(in super::super) fn undid_answer(self, receipt: &RunAnswerUndo) {
         self.forget(&Action::Answer {
             run: receipt.run_id.clone(),
@@ -350,6 +369,34 @@ mod tests {
             );
             assert_eq!(next(&answer, 7, None, line), Ok(Next::Local(&answer)));
         }
+    }
+
+    #[test]
+    fn only_a_confirmed_answer_ahead_of_history_and_other_actions_is_next() {
+        let owner = Owner::new();
+        owner.set();
+        let mail = Mail::new();
+        let local = RunAnswerUndo {
+            run_id: RunId("larch".into()),
+            question_id: QuestionId("1".into()),
+            seen: "choice".into(),
+        };
+        assert!(!mail.answer_is_next(&local, None));
+        mail.answered(1, Err("History unavailable".into()), &local);
+        assert!(!mail.answer_is_next(&local, None));
+        mail.answered(2, Ok(7), &local);
+        assert!(mail.answer_is_next(&local, None));
+        assert!(mail.answer_is_next(&local, Some(&tick(7))));
+        assert!(!mail.answer_is_next(&local, Some(&tick(8))));
+        let mut revised = local.clone();
+        revised.question_id = QuestionId("2".into());
+        assert!(!mail.answer_is_next(&revised, None));
+        mail.remember(Last {
+            turn: 3,
+            head: Some(Ok(7)),
+            action: Action::Words(MessageId("later".into())),
+        });
+        assert!(!mail.answer_is_next(&local, Some(&tick(7))));
     }
 
     #[test]

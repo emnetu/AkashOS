@@ -208,7 +208,7 @@ impl Saving {
                 match wish {
                     Wish::Set { to, visit } => self.save(to, &visit).await,
                     Wish::Undo(which) => {
-                        let said = undo::take_back(self, which).await;
+                        let said = undo::take_back(self.world, self, which).await;
                         self.world.said.set(Some(said));
                     }
                     Wish::Delete(id) => {
