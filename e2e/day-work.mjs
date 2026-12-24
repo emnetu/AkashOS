@@ -183,9 +183,13 @@ export async function edit({ page, boot, repo, photo, confirm, probe }) {
   await replaceLine(field, index, draft.line);
   // The runner is a separate admitted window; only it plays the competing writer.
   await probe(() => save(boot, first.revision, incoming.text));
-  const conflict = page.getByText(/two versions|changed (?:on disk|elsewhere|while)|while you were typing|conflict/i);
-  if (!await conflict.first().isVisible()) await saveInWindow(page);
+  // The file's collapsed title can also say "Two versions", even while it is hidden.
+  const conflict = page.getByRole("article", { name: file, exact: true }).filter({ has: field })
+    .getByRole("region", { name: /while you were typing/i })
+    .getByText(/while you were typing/i).filter({ visible: true });
+  if (!await conflict.isVisible()) await saveInWindow(page);
   await show(conflict, "a warning about the competing save");
+  assert(await textInSight(conflict), "The competing save warning is outside the window.");
   assert((await field.isVisible() && await containsLine(field, draft.line)) ||
     await page.getByText(draft.line).first().isVisible(), "The warning lost the unsaved draft.");
   await confirm(() => verifyIncoming(boot, incoming));
