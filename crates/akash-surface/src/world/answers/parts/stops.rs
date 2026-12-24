@@ -27,7 +27,7 @@ pub fn go(event: &KeyboardEvent, page: usize) {
         return;
     };
     let stops = all(&list, STOPS);
-    let line = at.closest("tr, .rest").ok().flatten();
+    let line = at.closest("tr, li, .rest").ok().flatten();
     let now = line.and_then(|line| stops.iter().position(|stop| line.contains(Some(stop))));
     let key = event.key();
     let to = match next(&key, now, stops.len(), page) {

@@ -49,9 +49,8 @@ async function asked(detail, memory) {
 test("The fact is the answer, in the person's words, and says where it is from", async () => {
   const page = await asked(fact, matched);
   assert.equal(await page.locator(`${answer} h1 q`).innerText(), fact);
-  const says = await page.locator(answer).innerText();
-  assert.ok(says.includes(question), says);
-  assert.doesNotMatch(says, /^Memory$|Ask again/m);
+  assert.equal(await page.getByTestId("ask").inputValue(), question);
+  assert.doesNotMatch(await page.locator(answer).innerText(), /^Memory$|Ask again/m);
   await page.locator(answer).getByRole("button", { name: "From 1 memory" }).waitFor();
   await page.keyboard.press("Escape");
   await still(page);

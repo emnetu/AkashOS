@@ -283,12 +283,21 @@ pub struct ItemDetail {
     pub related: Vec<Hit>,
 }
 
-/// `POST /api/item/{id}/act`: answers with the updated [`Item`].
+/// `POST /api/item/{id}/act`: answers with [`Acted`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ItemAction {
     SetDone { done: bool },
     SetRead { read: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Acted {
+    /// As it is now.
+    pub item: Item,
+    /// What `POST /api/history/{seq}/undo` takes back. Doing the opposite instead would be
+    /// another change, made now. `None` when nothing changed, or when it isn't kept.
+    pub change: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]

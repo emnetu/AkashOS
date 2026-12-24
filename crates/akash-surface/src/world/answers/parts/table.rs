@@ -233,7 +233,13 @@ pub fn Table(
                     {name}
                     {move || {
                         cell.with(|cell| cell.small.clone())
-                            .map(|small| view! { <small>{breakable(&small)}</small> })
+                            .map(|small| {
+                                // A sentence can break, and an address can't.
+                                let long = small.contains(' ') && small.chars().count() > SHORT;
+                                view! {
+                                    <small data-long=long.then_some("")>{breakable(&small)}</small>
+                                }
+                            })
                     }}
                 </td>
             }

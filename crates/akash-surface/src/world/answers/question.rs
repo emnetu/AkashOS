@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use akash_proto::{Ask, Deed, DrillTarget, Item, ItemAction, ItemId, Offer, ProviderId};
+use akash_proto::{Acted, Ask, Deed, DrillTarget, Item, ItemAction, ItemId, Offer, ProviderId};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -215,8 +215,8 @@ pub fn related(world: World, id: ItemId, title: &str) {
 /// Ticks something off or marks it as read. Every answer that shows it knows at once.
 pub fn act(world: World, id: ItemId, action: ItemAction) {
     spawn_local(async move {
-        let item = match live::act(id.clone(), action).await {
-            Ok(item) => item,
+        let Acted { item, change } = match live::act(id.clone(), action).await {
+            Ok(acted) => acted,
             Err(error) => return world.trouble(error),
         };
         let (what, back) = match action {
@@ -230,10 +230,13 @@ pub fn act(world: World, id: ItemId, action: ItemAction) {
             ),
         };
         let said = format!("{what}: {}", typeset(&item.title));
-        world.answers.latest.update(|latest| {
-            latest.insert(id.clone(), item);
-        });
-        world.say(said, Some(Deed::ActOnItem { id, action: back }));
+        let since_ms = item.updated_ms;
+        world.answers.is_now(item, since_ms);
+        let back = match change {
+            None => Deed::ActOnItem { id, action: back },
+            change => Deed::Undo { change },
+        };
+        world.say(said, Some(back));
     });
 }
 

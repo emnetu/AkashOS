@@ -9,6 +9,7 @@
 //! | `several` | How do these go together? | a table |
 //! | `compare` | Which is most? | a table |
 //! | `moments` | What happened when? | a table |
+//! | `schedule` | What is on, and what is between? | a table |
 //! | `pictures` | What does it look like? | their names |
 //! | `table` | Which ones? | one line for each |
 //!
@@ -25,6 +26,7 @@ mod moments;
 mod number;
 mod pictures;
 mod plot;
+mod schedule;
 mod several;
 mod sheet;
 mod stops;
@@ -39,6 +41,7 @@ pub use change::{Change, Day, Form, Mark, Named, Picture, Told, WIDE, beside};
 pub use large::Large;
 pub use number::{Figure, Number};
 pub use pictures::{Album, Pictures, Room, Shot};
+pub use schedule::{Date, Plan, Schedule, Stretch};
 pub use several::{Series, Several, Shared};
 pub use stops::enter;
 pub use table::Table;
