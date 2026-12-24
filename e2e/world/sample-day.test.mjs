@@ -174,6 +174,10 @@ for (const key of ["Ctrl Z", "Alt Z", "Ctrl Z in History"]) {
     await receipt.getByRole("button", { name: "Close" }).click();
     await receipt.waitFor({ state: "hidden" });
     if (key === "Ctrl Z in History") {
+      // An empty History list focuses the rows instead of its editable filter.
+      // Leave the separate /api/history/next ordering check intact.
+      await page.route(url => url.pathname === "/api/history" && url.searchParams.has("without_undos"),
+        route => route.fulfill({ json: { entries: [], next: null, complete_after_ms: null } }));
       await page.keyboard.press("Control+h");
       await page.locator("#changes-lines:focus").waitFor();
     }
