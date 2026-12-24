@@ -281,7 +281,10 @@ impl Answer {
             Some(Gap::Cannot(_) | Gap::Unknown | Gap::Unmatched(_))
         );
         let settled = settled || self.intent.deed.is_some();
-        self.hits.is_empty() || self.guess || settled
+        self.hits.is_empty()
+            || self.guess
+            || settled
+            || self.groups.iter().any(|group| self.missing_share(group))
     }
 }
 
@@ -485,7 +488,9 @@ impl Finder<'_> {
             if let Some(carried) = recent.and_then(|recent| recent.carry_on(self, intent, false)) {
                 return carried;
             }
-            let found = self.find(intent);
+            let found = self
+                .named_metric(request, intent)
+                .unwrap_or_else(|| self.find(intent));
             return self.unsaid(request, intent, found);
         };
         // A path is not permission to delete items that share a word with its stem.
@@ -522,6 +527,41 @@ impl Finder<'_> {
             gap: Some(Gap::Cannot(deed.what)),
             ..Found::default()
         }
+    }
+
+    /// A chart or a best day can name a whole rate. Its last word can also
+    /// name the count, so resolve the title before ranking the individual words.
+    fn named_metric(&self, request: &str, intent: &Intent) -> Option<Found> {
+        let [clause] = intent.clauses.as_slice() else {
+            return None;
+        };
+        if intent.shape.is_none() && clause.order.is_none() && clause.when().is_none() {
+            return None;
+        }
+        let said = words::read(request);
+        let mut named = self.world.metrics.iter().copied().filter(|&i| {
+            let title = words::read(&self.item(i).title);
+            let exact = |run: &[Word]| run.iter().zip(&title).all(|(w, t)| w.text == t.text);
+            title.len() > 1
+                && said.windows(title.len()).any(exact)
+                && clause
+                    .parts
+                    .iter()
+                    .filter(|part| part.weighs())
+                    .all(|part| {
+                        !part.not
+                            && match part.need {
+                                Need::When(_) | Need::Kind(ItemKind::Metric) => true,
+                                Need::Topic => title.iter().any(|w| w.text == part.said),
+                                _ => false,
+                            }
+                    })
+        });
+        let i = named.next()?;
+        named.next().is_none().then(|| Found {
+            groups: by_kind(self.world, vec![i], clause),
+            ..Found::default()
+        })
     }
 
     /// The thing that something was to be done to, if it is here. It has to be named: the

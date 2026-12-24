@@ -580,7 +580,11 @@ impl Answer {
         let lead = Arc::new(Lead {
             shown: found.hits.iter().map(|hit| hit.item.id.clone()).collect(),
             days: found.intent.days,
-            shaped: found.intent.shape.is_some(),
+            shaped: found.intent.shape.is_some()
+                || found
+                    .groups
+                    .iter()
+                    .any(|group| found.extreme(group).is_some()),
             numbers: found.groups.iter().all(|g| g.kind == ItemKind::Metric),
             whole: found.gap.is_none(),
         });
@@ -637,16 +641,24 @@ impl Answer {
             match group.kind {
                 ItemKind::Metric => {
                     let shown = self.intent.shape.is_some();
+                    let mut readings = vec![];
                     // On the first of a month that is all there is of it.
                     let begun = group.clause.when().and_then(|when| when.has_just_begun());
                     if let Some(days) = begun {
-                        next.insert(0, format!("{title} in the last {days} days"));
+                        readings.push(format!("{title} in the last {days} days"));
                     }
-                    next.push(format!("Chart {title} for 90 days"));
+                    readings.push(format!("Chart {title} for 90 days"));
                     if !shown {
-                        next.push(format!("{title} by day for 2 weeks"));
+                        readings.push(format!("{title} by day for 2 weeks"));
                     }
-                    next.push(format!("What was the best day for {title}?"));
+                    readings.push(format!("What was the best day for {title}?"));
+                    // A full title can share words with several different numbers.
+                    let id = &self.item(group.items[0]).id;
+                    readings.retain(|ask| {
+                        let led = self.lead(ask);
+                        led.shown.len() == 1 && led.shown.contains(id)
+                    });
+                    next.splice(0..0, readings);
                 }
                 ItemKind::Event => {
                     let item = self.item(group.items[0]);
