@@ -74,9 +74,20 @@ impl Work {
         (back.does == PullAction::Reopen).then_some(Deed::ReopenPull { project, number })
     }
 
-    /// Whether "Undo" above the field is about this one. Its way back stands only once.
-    pub fn is_undone_above(&self, number: u64) -> bool {
+    /// "Undo" above the field.
+    pub fn undo_closing(&self, number: u64) {
+        if untrack(|| self.pulls.did(number)).is_some_and(|did| did.back.is_some()) {
+            self.area.world.say(opening(number), None);
+            self.undo_decision(number);
+        }
+    }
+
+    /// Whether the line above the field is about undoing this one.
+    pub fn is_told_above(&self, number: u64) -> bool {
         let is_it = |said: &Said| {
+            if said.text == opening(number) {
+                return true;
+            }
             let Some(Deed::ReopenPull {
                 project,
                 number: of,
@@ -93,7 +104,7 @@ impl Work {
     /// Somebody else may have its place from now on.
     fn is_too_late(&self, number: u64) {
         self.pulls.stays(number);
-        if untrack(|| self.is_undone_above(number)) {
+        if untrack(|| self.is_told_above(number)) {
             self.area.world.said.update(|said| {
                 if let Some(said) = said {
                     said.undo = None;
@@ -116,6 +127,10 @@ impl Work {
             focus::to_field(self.area.world, thing, to);
         }
     }
+}
+
+fn opening(number: u64) -> String {
+    format!("Opening {number} again …")
 }
 
 fn is_at_the_buttons() -> bool {

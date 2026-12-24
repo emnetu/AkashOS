@@ -7,6 +7,7 @@ use web_sys::{KeyboardEvent, MouseEvent};
 
 use super::{
     Pulls, ROWS,
+    acts_view::counts_once,
     rows::{self, Which},
     says::{self, Told},
     trouble::Trouble,
@@ -214,6 +215,7 @@ impl Work {
 
     /// Up and down choose. The other half follows in the same moment, and nothing else does.
     fn walk_rows(&self, key: &KeyboardEvent) {
+        counts_once(key);
         if key.alt_key() || key.shift_key() || key.meta_key() || key.ctrl_key() {
             return;
         }

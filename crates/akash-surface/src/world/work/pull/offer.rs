@@ -13,8 +13,20 @@ use super::{
 pub struct Offer {
     pub does: Does,
     pub label: String,
+    /// The same while it is on its way.
+    pub doing: String,
     pub says: Vec<Part>,
     pub can: Can,
+}
+
+impl Offer {
+    /// What its button says now, and then what it says at another time.
+    pub fn labels(&self) -> [&str; 2] {
+        match self.can {
+            Can::Sent => [&self.doing, &self.label],
+            _ => [&self.label, &self.doing],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +60,7 @@ pub enum Went {
 /// `stops` holds up everything at GitHub, whatever is known about this one.
 pub fn offer(act: Act, stops: Option<&str>, plan: Option<&Plan>, went: Option<&Went>) -> Offer {
     let Act {
-        does, mut label, ..
+        does, label, doing, ..
     } = act;
     let no = |why: &str| (Can::No, vec![own(why)]);
     let (can, mut says) = match (plan, stops) {
@@ -70,7 +82,6 @@ pub fn offer(act: Act, stops: Option<&str>, plan: Option<&Plan>, went: Option<&W
     let can = match went {
         None => can,
         Some(went @ (Went::Sent | Went::Slowly)) => {
-            label = act.doing;
             if *went == Went::Slowly {
                 says = vec![own("Waiting for GitHub.")];
             }
@@ -85,6 +96,7 @@ pub fn offer(act: Act, stops: Option<&str>, plan: Option<&Plan>, went: Option<&W
     Offer {
         does,
         label,
+        doing,
         says,
         can,
     }
@@ -203,7 +215,7 @@ mod tests {
     #[test]
     fn a_press_counts_once_and_one_that_was_refused_says_why() {
         let sent = offer(act(MERGE), None, Some(&plan()), Some(&Went::Sent));
-        assert_eq!(sent.label, "Merging 31 …");
+        assert_eq!(sent.labels(), ["Merging 31 …", "Merge 31"]);
         let after = |went| told(act(MERGE), None, Some(&plan()), Some(went));
         assert_eq!(after(Went::Sent), (Can::Sent, WOULD.into()));
         let slow = (Can::Sent, "Waiting for GitHub.".to_owned());

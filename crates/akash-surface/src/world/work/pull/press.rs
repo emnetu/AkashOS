@@ -74,7 +74,7 @@ impl Work {
                     self.say_yes(pull.number, pull.head, does, seen);
                 }
             }
-            Does::TakeBack => self.take_back(pull.number),
+            Does::TakeBack => self.undo_decision(pull.number),
             Does::SendBack => self.send_back(pull),
             Does::Answer => self.answer(pull),
         }
@@ -106,16 +106,11 @@ impl Work {
         }
     }
 
-    /// Undoes what was decided, from its own button or from "Undo" above the field.
-    pub fn take_back(&self, number: u64) {
+    pub fn undo_decision(&self, number: u64) {
         let did = untrack(|| self.pulls.did(number));
         let Some((head, back)) = did.and_then(|did| Some((did.head, did.back?))) else {
             return;
         };
-        if back.does == PullAction::Reopen {
-            let world = self.area.world;
-            world.say(format!("Opening {number} again …"), None);
-        }
         self.say_yes(number, head, Does::TakeBack, back.seen);
     }
 

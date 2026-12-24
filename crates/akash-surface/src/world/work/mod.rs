@@ -221,7 +221,7 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
         }
         Deed::ReopenPull { project, number } => {
             if let Some(work) = work(&project) {
-                work.take_back(number);
+                work.undo_closing(number);
             }
             None
         }
