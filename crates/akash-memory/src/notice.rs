@@ -97,7 +97,7 @@ impl Memories {
 
 // Match a named subject, not just a word the two sentences share. A reason
 // can change without changing the subject of a decision.
-fn topic(line: &str) -> Option<(&str, &str)> {
+pub(super) fn topic(line: &str) -> Option<(&str, &str)> {
     let line = line.split_once(" because ").map_or(line, |(main, _)| main);
     if let Some((_, role)) = line.split_once(" is my ") {
         return Some(("role", role));

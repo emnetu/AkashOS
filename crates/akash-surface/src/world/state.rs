@@ -1312,14 +1312,20 @@ impl World {
         thing
     }
 
-    /// What an open thing shows has become something else, which wants another width. Once
-    /// that has its height it finds its place again: narrow as it may be now, it stands beside
-    /// the work, and the work is in view with it.
+    /// What a thing shows has become something else, which wants another width. Something open
+    /// finds its place again once that has its height: narrow as it may be now, it stands beside
+    /// the work, and the work is in view with it. A column has its new width at once, and keeps
+    /// its left edge.
     pub fn becomes(&self, thing: Thing, width: f64) {
-        if thing.loose && thing.across.get_untracked() != width {
-            thing.across.set(width);
+        if thing.across.get_untracked() == width {
+            return;
+        }
+        thing.across.set(width);
+        if thing.loose {
             thing.anew.set_value(true);
             thing.slot.update(|slot| slot.rect.w = width);
+        } else if let Some(place) = thing.place.and_then(|key| self.place(key)) {
+            self.lay(place, None);
         }
     }
 

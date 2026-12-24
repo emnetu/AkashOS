@@ -4,12 +4,15 @@ mod changes;
 mod project;
 mod sheet;
 
-use akash_proto::{Deed, DiffHunk, DiffLine, DiffLineKind, LineEnding, Offer, ProjectId, TextSpan};
+use akash_proto::{
+    Deed, DiffHunk, DiffLine, DiffLineKind, FileDiff, LineEnding, Offer, ProjectId, TextSpan,
+};
 use leptos::prelude::*;
 
 use super::{super::areas::grouped, Area, Thing, Words, World, state::Work, syntax, text};
 
 pub(super) const FIELD: &str = "comparison";
+const PAGE: usize = 100;
 
 #[derive(Clone, Copy)]
 pub struct Reading {
@@ -81,19 +84,25 @@ pub(super) fn offer(words: &Words, project: &ProjectId) -> Option<Offer> {
 
 /// The rows in a comparison or a review share one observer for this path.
 #[derive(Clone, Copy)]
-pub(crate) struct Source(StoredValue<syntax::Painter, LocalStorage>);
+pub(crate) struct Source {
+    painter: StoredValue<syntax::Painter, LocalStorage>,
+    wrap: bool,
+}
 
 impl Source {
     pub(crate) fn new(path: &str) -> Self {
-        Self(StoredValue::new_local(syntax::paint(path)))
+        Self {
+            painter: StoredValue::new_local(syntax::paint(path)),
+            wrap: false,
+        }
     }
 }
 
 pub(crate) fn paint(row: web_sys::Element, source: Source) {
-    source.0.with_value(|painter| painter.row(&row));
+    source.painter.with_value(|painter| painter.row(&row));
     let row = StoredValue::new_local(row);
     on_cleanup(move || {
-        source.0.try_with_value(|painter| {
+        source.painter.try_with_value(|painter| {
             row.try_with_value(|row| painter.forget(row));
         });
     });
@@ -102,6 +111,69 @@ pub(crate) fn paint(row: web_sys::Element, source: Source) {
 /// A file, with a break wherever the comparison left out unchanged lines.
 pub(crate) fn lines_for(path: &str, hunks: Vec<DiffHunk>) -> AnyView {
     read(path, rows(hunks))
+}
+
+/// The room to keep before a file is drawn. Count the first page without copying
+/// its text. Only the window knows how many times a long line will wrap.
+pub(super) fn rows_for(file: &FileDiff) -> usize {
+    let notice = usize::from(changes::description(file).is_some());
+    let mut count = 0;
+    let mut next = None;
+    let mut note = false;
+    for hunk in &file.hunks {
+        if next.is_some_and(|new| hunk.new_start > new) {
+            count += 1;
+        }
+        let mut new = hunk.new_start;
+        for line in &hunk.lines {
+            if count >= PAGE {
+                return notice + usize::from(note) + PAGE + 1;
+            }
+            count += 1;
+            note |= line.words_omitted;
+            new += u32::from(line.new_line.is_some());
+        }
+        next = Some(new);
+    }
+    notice + usize::from(note) + count
+}
+
+/// The pull request scrolls as one page. Keep earlier rows and their selection
+/// mounted when the person asks for more of this file.
+pub(super) fn file_for(file: &FileDiff) -> AnyView {
+    let words = changes::description(file);
+    let words = words.map(|words| view! { <p class="notice">{words}</p> });
+    if file.hunks.is_empty() {
+        return words.into_any();
+    }
+    let source = Source {
+        wrap: true,
+        ..Source::new(&file.path)
+    };
+    let rows = rows(file.hunks.clone());
+    let count = rows.len();
+    let rows = StoredValue::new(rows);
+    let shown = RwSignal::new(count.min(PAGE));
+    let draw = move |start| {
+        rows.with_value(|rows| {
+            let page = &rows[start..count.min(start + PAGE)];
+            (word_note(page), lines(source, page))
+        })
+    };
+    let more = move || (count - shown.get()).min(PAGE);
+    view! {
+        {words}
+        <div class="source" style="min-width:0;tab-size:4;user-select:text">
+            <For each=move || (0..shown.get()).step_by(PAGE) key=|&start| start children=draw />
+        </div>
+        <Show when=move || { more() > 0 }>
+            <button class="link" style="overflow-anchor:none" on:mousedown=super::head::stay
+                on:click=move |_| shown.update(|n| *n = count.min(*n + PAGE))>
+                {move || format!("Show {} more", more())}
+            </button>
+        </Show>
+    }
+    .into_any()
 }
 
 /// A single block from a review. Its numbers are already absolute.
@@ -230,8 +302,23 @@ fn word_note(rows: &[Row]) -> Option<impl IntoView + use<>> {
         .then(|| view! { <small>"Some changes are too large to mark individual words."</small> })
 }
 
+fn lines(source: Source, rows: &[Row]) -> impl IntoView + use<> {
+    rows.iter()
+        .map(|item| match item {
+            Row::Line {
+                line,
+                changed_ending,
+                ..
+            } => painted(source, line, *changed_ending),
+            Row::Between { count, .. } => {
+                let words = super::spot::quantity(*count as usize, "unchanged line");
+                view! { <div class="evidence" style="padding-left:2ch">{words}</div> }.into_any()
+            }
+        })
+        .collect_view()
+}
+
 fn read(path: &str, rows: Vec<Row>) -> AnyView {
-    const PAGE: usize = 100;
     let count = rows.len();
     if count == 0 {
         return view! { <p class="notice">"No lines changed."</p> }.into_any();
@@ -245,22 +332,7 @@ fn read(path: &str, rows: Vec<Row>) -> AnyView {
         let end = count.min(start + PAGE);
         let (note, lines) = rows.with_value(|rows| {
             let page = &rows[start..end];
-            let lines = page
-                .iter()
-                .map(|item| match item {
-                    Row::Line {
-                        line,
-                        changed_ending,
-                        ..
-                    } => painted(source, line, *changed_ending),
-                    Row::Between { count, .. } => {
-                        let words = super::spot::quantity(*count as usize, "unchanged line");
-                        view! { <div class="evidence" style="padding-left:2ch">{words}</div> }
-                            .into_any()
-                    }
-                })
-                .collect_view();
-            (word_note(page), lines)
+            (word_note(page), lines(source, page))
         });
         view! {
             {note}
@@ -309,11 +381,15 @@ fn painted(source: Source, line: &DiffLine, changed_ending: bool) -> AnyView {
         .collect_view();
     let end = label(line.ending, changed_ending);
     view! {
-        <span class=class style="grid-template-columns:5ch 5ch 4ch 1fr;text-align:left">
+        <span class=class style="grid-template-columns:5ch 5ch 4ch 1fr;text-align:left"
+            style:align-items=source.wrap.then_some("baseline")>
             <span title="Before" style="user-select:none">{line.old_line}</span>
             <span title="After" style="user-select:none">{line.new_line}</span>
             <b style="user-select:none">{sign}</b>
-            <code style="color:var(--body);padding-right:2ch">
+            <code style="color:var(--body);padding-right:2ch"
+                style:min-width=source.wrap.then_some("0")
+                style:white-space=source.wrap.then_some("break-spaces")
+                style:overflow-wrap=source.wrap.then_some("anywhere")>
                 <span use:paint=source>{words}</span>
                 {end.map(|end| view! { <small style="margin-left:2ch">{end}</small> })}
             </code>
@@ -430,6 +506,44 @@ mod tests {
 
     fn change(old: Option<u32>, new: Option<u32>, text: &str) -> DiffLine {
         DiffLine::new(text, LineEnding::Lf, old, new)
+    }
+
+    #[test]
+    fn a_pull_file_reserves_its_initial_lines_gaps_and_notices() {
+        let mut file = FileDiff {
+            path: "map.rs".into(),
+            old_path: None,
+            kind: akash_proto::DiffKind::Modified,
+            old_executable: None,
+            new_executable: None,
+            hunks: vec![],
+            issue: Some(akash_proto::DiffIssue::Binary),
+        };
+        assert_eq!(rows_for(&file), 1);
+        file.issue = None;
+        let following = |from| DiffHunk {
+            old_start: from,
+            new_start: from,
+            lines: (from..from + 98)
+                .map(|n| change(Some(n), Some(n), "kept"))
+                .collect(),
+        };
+        file.hunks = vec![
+            DiffHunk {
+                old_start: 1,
+                new_start: 1,
+                lines: vec![change(Some(1), None, "old"), change(None, Some(1), "new")],
+            },
+            following(2),
+        ];
+        assert_eq!(rows_for(&file), 100);
+        file.hunks[1] = following(3);
+        file.hunks[1].lines.last_mut().unwrap().words_omitted = true;
+        // The gap puts the omitted words on the next page. Only the button is new.
+        assert_eq!(rows_for(&file), 101);
+        file.hunks[0].lines[0].words_omitted = true;
+        file.old_path = Some("plan.rs".into());
+        assert_eq!(rows_for(&file), 103);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use super::{
     hits::{Goal, Hunt, Name, row},
     query::{self, Query, Words},
     service::{self, TRIES, pause},
-    spot::{Known, Refusal, Verdict, judge, judge_file, quantity},
+    spot::{Known, Refusal, Verdict, judge, judge_file},
     state::{Area, File, State, Work},
     text::Text,
 };
@@ -581,11 +581,7 @@ fn about(work: Work, name: &Name) -> Option<String> {
         is_open && file.state.get() == State::Ready
     });
     match is_open {
-        Some(file) => {
-            file.turn.track();
-            let count = file.text.with_value(Text::count);
-            Some(format!("Open · {}", quantity(count, "line")))
-        }
+        Some(_) => Some("Open".to_owned()),
         None => name.private.then(|| "Private".to_owned()),
     }
 }

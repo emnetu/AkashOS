@@ -5,6 +5,7 @@ use leptos::{either::Either, prelude::*};
 use web_sys::MouseEvent;
 
 use super::{
+    super::keys::Keys,
     draft::Standing,
     state::{File, State, Work},
 };
@@ -41,7 +42,6 @@ pub fn Head(work: Work, file: File, current: Memo<bool>) -> impl IntoView {
     view! {
         <header class="line">
             {name}
-            <small>{move || file.long()}</small>
             <small class="w-work-said" class:needs=waits role="status">{said}</small>
             <span class="line tail">
                 <Show when=move || current.get()>
@@ -51,7 +51,10 @@ pub fn Head(work: Work, file: File, current: Memo<bool>) -> impl IntoView {
                         on:mousedown=stay
                         on:click=move |_| work.area.world.escape()
                     >
-                        "Back " <kbd>"Esc"</kbd>
+                        "Back "
+                        <Show when=move || !work.area.needed.is_next(work)>
+                            <Keys of="Esc" />
+                        </Show>
                     </button>
                 </Show>
                 <button
@@ -69,14 +72,14 @@ pub fn Head(work: Work, file: File, current: Memo<bool>) -> impl IntoView {
 }
 
 /// The folder gives way where there is little room, and the name of the file stays.
-fn parts(path: &str) -> impl IntoView + use<> {
+pub fn parts(path: &str) -> impl IntoView + use<> {
     let name = path.rfind('/').map_or(0, |slash| slash + 1);
     let (folder, name) = path.split_at(name);
     view! { <code>{folder.to_owned()}</code> <code>{name.to_owned()}</code> }
 }
 
 /// How the file stands. The files below only say what isn't saved.
-fn said(file: File, is_current: bool) -> &'static str {
+pub fn said(file: File, is_current: bool) -> &'static str {
     let is_there = file.state.get() == State::Ready && !file.gone.get();
     match file.draft.standing.get() {
         Standing::Two => "Two versions",

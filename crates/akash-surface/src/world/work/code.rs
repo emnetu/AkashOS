@@ -7,22 +7,21 @@ use super::{
     clash::Choice,
     draft::Standing,
     find::{FILE, FIND},
+    first::First,
     head::{Head, stay},
     lines::Lines,
+    pull::page::Page,
     spot::Refusal,
-    start::Brief,
-    state::{FIRST, File, State, Work},
+    state::{File, State, Work},
     text::{Text, characters},
     told::Told,
 };
-
-/// How many changed files show before the rest is counted.
-const CHANGES: usize = 8;
 
 #[component]
 pub fn Code(work: Work) -> impl IntoView {
     let has_file = Memo::new(move |_| work.current.with(Option::is_some));
     let is_empty = Memo::new(move |_| work.is_empty());
+    let has_pulls = move || is_empty.get() && work.pulls.which.with(Option::is_some);
     let node = NodeRef::<html::Div>::new();
     // The frame around the files looks different then. `:has()` could say so too, but it
     // looks at every row that comes or goes.
@@ -34,9 +33,18 @@ pub fn Code(work: Work) -> impl IntoView {
         }
     });
     view! {
-        <div node_ref=node class="w-work" data-empty=move || is_empty.get().then_some("")>
+        <div
+            node_ref=node
+            class="w-work"
+            data-empty=move || is_empty.get().then_some("")
+            data-pulls=move || has_pulls().then_some("")
+            on:keydown=move |event| {
+                work.area.needed.leads(work, &event);
+                work.hears_yes(&event);
+            }
+        >
             <Show when=move || is_empty.get()>
-                <Brief work room=CHANGES part=FIRST />
+                <First work />
             </Show>
             <Show when=move || has_file.get()>
                 <div class="w-work-files">
@@ -56,6 +64,13 @@ pub fn Code(work: Work) -> impl IntoView {
             <Show when=move || work.reading.open.get()>
                 {work.thing().map(|thing| work.reading.draw(work.area.world, thing))}
             </Show>
+            <For
+                each=move || work.pulls.open.get().map(|open| open.number)
+                key=|number| *number
+                let:number
+            >
+                <Page work number />
+            </For>
             <super::page::Address work />
         </div>
     }

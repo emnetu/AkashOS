@@ -13,7 +13,7 @@
 }
 
 /* Without an open file the project itself shows, with nothing around it. */
-.w-thing .w-full[data-work="project"] {
+.w-thing .w-full:is([data-work="project"], [data-work="needed"]) {
   overflow: visible;
   border-color: transparent;
   background: none;
@@ -66,7 +66,7 @@
   color: var(--body);
 }
 
-.w-work[data-empty] > .w-work-brief {
+.w-work[data-empty] .w-work-brief {
   width: min(100%, 44em);
 }
 
@@ -187,6 +187,10 @@
   font-size: var(--size-control);
 }
 
+.w-work > footer > .link {
+  flex: none;
+}
+
 .w-work-file[data-current] > header {
   border-bottom: var(--hairline) solid var(--rule);
 }
@@ -247,6 +251,85 @@
 .w-work-returned .link {
   font: inherit;
   vertical-align: baseline;
+}
+
+/* What needs them, beside the code. The outline of a row stands outside its words. */
+.w-work-needed {
+  --out: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  max-width: 38em;
+  height: 100%;
+  min-height: 0;
+  color: var(--body);
+  outline: none;
+}
+
+.w-work-needed > * {
+  flex: none;
+}
+
+.w-work-needed > header,
+.w-work-needed small {
+  color: var(--quiet);
+  font-size: var(--size-control);
+}
+
+.w-work-needed > header {
+  padding-top: var(--space-2);
+}
+
+.w-work-needed > header .link {
+  font: inherit;
+  vertical-align: baseline;
+}
+
+.w-work-needed > h3 {
+  margin: var(--space-6) 0 0;
+  color: var(--ink);
+  font: var(--weight-action) var(--size-body) / var(--leading-body) var(--plain);
+}
+
+.w-work-needed > ul {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: var(--space-3) calc(-1 * var(--out)) 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.w-work-needed li::before {
+  content: "";
+  display: block;
+  margin-inline: var(--out);
+  border-top: var(--hairline) solid var(--rule);
+}
+
+.w-work-needed li > button {
+  display: grid;
+  justify-content: stretch;
+  width: 100%;
+  padding: var(--space-3) var(--out);
+  text-align: start;
+  white-space: normal;
+}
+
+.w-work-needed li > button:is(:focus-visible, [data-state="focus"]) {
+  outline-offset: calc(-1 * var(--space-1));
+}
+
+.w-work-needed li b {
+  color: var(--ink);
+}
+
+.w-work-needed > footer {
+  min-height: var(--height-row);
+  margin-top: auto;
+  padding: var(--space-3) 0;
+  border-top: var(--hairline) solid var(--rule);
+  font-size: var(--size-control);
 }
 
 .w-work-file > .notice {
@@ -604,5 +687,546 @@
   .w-work[data-empty] .w-commit-id,
   .w-far[data-browser] .w-commit-id {
     display: block;
+  }
+}
+
+/* The pull requests of a project. On the left who waits for whom, on the right what the
+   chosen one changes, and below that, at the same spot for each of them, what one can do. */
+
+.w-work-start {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.w-work-pulls {
+  margin-bottom: var(--space-6);
+  outline: none;
+}
+
+.w-full[data-work="project"] {
+  container: work / inline-size;
+}
+
+.w-work[data-pulls] {
+  --list: min(39cqw, 680px);
+  --between: clamp(28px, 2.6vw, 64px);
+  /* A picture and a sentence only get so wide, and there is always so much height. */
+  --shot: 52em;
+  --card: 34em;
+  --least: 20em;
+  display: grid;
+  grid-template: minmax(0, 1fr) / var(--list) minmax(0, 1fr);
+  column-gap: var(--between);
+  padding: 0;
+}
+
+/* The chosen row is a little brighter than the page around it, so it reaches out a little. */
+.w-work[data-pulls] .w-work-start {
+  margin: 0 calc(-1 * var(--space-4));
+  padding: 0 var(--space-4);
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.w-work[data-pulls] .w-work-start > * {
+  flex: none;
+}
+
+.w-work[data-pulls] .w-work-brief {
+  width: auto;
+  overflow: visible;
+}
+
+.w-work-pulls > header {
+  display: grid;
+  margin-bottom: var(--space-3);
+}
+
+.w-work-pulls > header > h3 {
+  color: var(--ink);
+  font: var(--weight-title) calc(var(--size-title) * .72) / var(--leading-title) var(--voice);
+  font-variant-numeric: lining-nums;
+  letter-spacing: var(--tracking-title);
+}
+
+.w-work-pulls > h4 {
+  margin: var(--space-5) 0 var(--space-1);
+  color: var(--quiet);
+  font: var(--weight-action) var(--size-control) / var(--leading-body) var(--plain);
+}
+
+.w-work-pull {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  justify-content: stretch;
+  justify-items: start;
+  gap: 1px var(--space-3);
+  width: calc(100% + 2 * var(--space-4));
+  margin: 0 calc(-1 * var(--space-4));
+  padding: 11px var(--space-4);
+  border-radius: var(--radius-row);
+  color: var(--body);
+  line-height: var(--leading-rail);
+  text-align: left;
+  white-space: normal;
+}
+
+.w-work-pull:hover {
+  color: var(--body);
+  background: color-mix(in oklab, var(--wash) 50%, transparent);
+}
+
+.w-work-pull[aria-current],
+.w-work-pull[aria-current]:hover {
+  background: var(--wash);
+}
+
+.w-work-pull:focus-visible {
+  outline-offset: calc(-1 * var(--space-1));
+}
+
+.w-work-pull > svg {
+  grid-row: 1 / span 3;
+  align-self: start;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--quiet);
+}
+
+.w-work-pull[data-needs] > svg {
+  color: var(--needs);
+}
+
+.w-work-pull > :not(svg) {
+  grid-column: 2;
+}
+
+.w-work-pull b {
+  color: var(--ink);
+}
+
+.w-work-pull data {
+  margin-right: var(--space-2);
+  color: var(--quiet);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.w-work-trouble {
+  max-width: 46em;
+  color: var(--body);
+  font-size: var(--size-control);
+}
+
+/* What the chosen one changes. The buttons stand right below the largest comparison of this
+   project, so they are at the same spot for each of them and close to what they are about. */
+
+.w-work-one {
+  --right: calc(100cqw - var(--list) - var(--between));
+  display: grid;
+  grid-template-rows: minmax(0, calc(var(--tall, var(--least)) + 12em)) auto;
+  align-content: start;
+  min-width: 0;
+  min-height: 0;
+}
+
+.w-work-shows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding-bottom: var(--space-5);
+  overflow: hidden auto;
+  container-type: inline-size;
+  scrollbar-width: thin;
+}
+
+.w-work-shows > * {
+  flex: none;
+}
+
+.w-work-what {
+  max-width: 46em;
+  color: var(--ink);
+  font-size: var(--read-size);
+  line-height: var(--leading-text);
+}
+
+/* As large as the room allows, whole, and never stretched. Only this gives way when the
+   words need more of the height. */
+.w-work-pair {
+  --word: calc(var(--size-control) * var(--leading-rail) + var(--space-2));
+  --each: calc((100cqw - (var(--many) - 1) * var(--space-4)) / var(--many));
+  display: flex;
+  flex: 0 1 calc(min(var(--widest, var(--shot)), var(--each)) / var(--ratio) + var(--word));
+  gap: var(--space-4);
+  min-height: 9em;
+  container-type: size;
+}
+
+.w-work-pair[data-told] {
+  --widest: var(--card);
+}
+
+.w-work-pair > figure {
+  display: grid;
+  flex: none;
+  align-content: start;
+  gap: var(--space-2);
+  width: calc((100cqh - var(--word)) * var(--ratio));
+  margin: 0;
+}
+
+/* Both have the same scale. Of a very tall one the top shows. */
+.w-work-shot {
+  position: relative;
+  aspect-ratio: var(--own);
+  overflow: hidden;
+  border-radius: var(--radius-row);
+  background: var(--wash);
+}
+
+.w-work-shot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 var(--hairline) var(--rule);
+}
+
+.w-work-shot > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.w-work-shot > img:not([src]) {
+  visibility: hidden;
+}
+
+.w-work-shot > p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: var(--space-4);
+  color: var(--quiet);
+  text-align: center;
+}
+
+.w-work-pair .plane {
+  display: grid;
+  align-content: center;
+  aspect-ratio: var(--ratio);
+  padding: var(--space-4) 9%;
+  overflow: hidden;
+  border-radius: var(--radius-row);
+  color: var(--ink);
+  font: var(--weight-title) min(calc(var(--size-title) * .6), 10cqh) / var(--leading-name) var(--voice);
+}
+
+.w-work-pair .plane > bdi {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
+.w-work-pair figcaption {
+  overflow: hidden;
+  font-size: var(--size-control);
+  line-height: var(--leading-rail);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w-work .w-work-paths {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--size-control);
+}
+
+.w-work-paths > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.w-work-says {
+  max-width: 52em;
+  color: var(--ink);
+  line-height: var(--leading-text);
+}
+
+.w-work-says > span {
+  color: var(--quiet);
+  font-size: var(--size-control);
+}
+
+.w-work-says > q {
+  font-family: var(--letter);
+  quotes: none;
+}
+
+.w-work .w-work-for {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  font-size: var(--size-control);
+  line-height: var(--leading-rail);
+}
+
+.w-work-for > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.w-work-for svg {
+  flex: none;
+  width: var(--icon-small);
+  height: var(--icon-small);
+  color: var(--quiet);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.w-work-for > li[data-against] {
+  color: var(--ink);
+  font-weight: var(--weight-action);
+}
+
+.w-work-for > li[data-against] svg {
+  color: var(--ink);
+}
+
+/* What one can do, and under each what it does. There is always room for three lines of it,
+   so nothing moves under the hand when another one is chosen. */
+
+.w-work-acts {
+  --row: calc(var(--size-control) * var(--leading-rail));
+  --high: calc(var(--space-3) + var(--height-control) + var(--space-2) + 3 * var(--row));
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 22em));
+  align-items: start;
+  gap: var(--space-6);
+  min-height: var(--high);
+  padding-top: var(--space-3);
+  border-top: var(--hairline) solid var(--rule);
+}
+
+.w-work-acts > div {
+  display: grid;
+  grid-area: 1 / var(--at);
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.w-work-acts p {
+  font-size: var(--size-control);
+  line-height: var(--leading-rail);
+}
+
+/* What came of it stands where the first button was. */
+.w-work-acts > p {
+  grid-area: 1 / 1;
+  padding-top: calc((var(--height-control) - var(--row)) / 2);
+  pointer-events: none;
+}
+
+/* A button is as wide as the longer of what it says now and what it says next. */
+.w-work-does::after {
+  content: attr(data-other);
+  display: block;
+  height: 0;
+  visibility: hidden;
+}
+
+.w-work-acts button[aria-disabled]:hover {
+  color: var(--unavailable);
+  background: none;
+}
+
+/* What it does is still being read, or it is on its way. It says so itself. */
+.w-work-acts button[data-soon],
+.w-work-acts button[data-soon]:hover {
+  color: var(--pressable);
+  background: var(--wash);
+  box-shadow: var(--stroke-inside);
+}
+
+.w-work-acts .primary[data-soon],
+.w-work-acts .primary[data-soon]:hover {
+  color: var(--on-action);
+  background: var(--action);
+  box-shadow: none;
+}
+
+.w-work-acts button[data-soon]::after {
+  content: none;
+}
+
+/* One step closer: every line it changes. What it is and what speaks against it stand on the
+   left, and both halves scroll as one. In a narrow window they stand below each other. */
+
+.w-work-halves {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  column-gap: var(--space-8);
+  min-height: 0;
+  padding: 0 var(--inset) var(--space-8);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.w-work-halves:focus-visible {
+  outline-offset: calc(-1 * var(--space-1));
+}
+
+.w-work-facts {
+  display: grid;
+  flex: 1 1 22em;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4) 0 var(--space-6);
+}
+
+.w-work-title {
+  margin: 0;
+  color: var(--ink);
+  font: var(--weight-title) calc(var(--size-title) * .6) / var(--leading-name) var(--voice);
+  font-variant-numeric: lining-nums;
+}
+
+.w-work-fact {
+  color: var(--body);
+  font-size: var(--size-control);
+}
+
+.w-work-fact[data-against] > p:first-child {
+  color: var(--ink);
+  font-weight: var(--weight-action);
+}
+
+.w-work .w-work-fact ul {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.w-work-fact li:not(.w-work-talk) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+.w-work-fact .w-work-path {
+  max-width: 100%;
+}
+
+.w-work-fact .w-work-path[aria-current] {
+  background: var(--wash);
+}
+
+.w-work-words p {
+  max-width: 46em;
+  color: var(--ink);
+  font-family: var(--letter);
+  line-height: var(--leading-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.w-work-all {
+  flex: 999 1 36em;
+  min-width: 0;
+}
+
+.w-work-all > section {
+  padding-bottom: var(--space-5);
+}
+
+.w-work-all > section > header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  min-height: var(--height-row);
+  background: var(--surface);
+}
+
+.w-work-all h4 {
+  margin: 0;
+  font: inherit;
+}
+
+.w-work-room {
+  height: calc(var(--rows) * 1lh);
+}
+
+.w-work > .w-work-acts {
+  min-height: calc(var(--high) + var(--space-4));
+  margin: 0 var(--inset);
+  padding: var(--space-3) 0 var(--space-4);
+}
+
+/* Words for everybody at GitHub are written where questions are, and never beside them. */
+
+.w-foot-middle:has(.w-work-comment) .w-ask {
+  display: none;
+}
+
+.w-work-comment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: var(--space-1) var(--space-3);
+  width: min(48em, 60vw);
+  max-width: 100%;
+}
+
+.w-work-comment > p {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: baseline;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.w-work-comment > p:empty {
+  display: none;
+}
+
+.w-work-comment strong {
+  color: var(--ink);
+  font-weight: var(--weight-action);
+}
+
+.w-work-comment [role="alert"] {
+  color: var(--ink);
+}
+
+/* Beside something else there is only room for the rows. */
+@container work (width < 860px) {
+  .w-work[data-pulls] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .w-work-one {
+    display: none;
+  }
+
+  .w-work-pull[aria-current] {
+    background: none;
   }
 }

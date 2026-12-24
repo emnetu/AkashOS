@@ -217,6 +217,89 @@ async fn without_a_project_the_examples_are_named_before_the_first_claim() {
 }
 
 #[tokio::test]
+async fn the_sample_days_answer_tracks_the_same_decisions_as_the_flag() {
+    use akash_proto::{Need, NeedFrom, PullAction, PullDone, PullPlan, PullRequests, World};
+
+    async fn waiting(app: &Router) -> Vec<String> {
+        let view = asked(app, "What needs me?").await;
+        let evidence = view.evidence.unwrap();
+        let opened: Vec<_> = evidence
+            .records
+            .into_iter()
+            .map(|row| match row.opens {
+                Some(Deed::ReviewRun { run }) => run.0,
+                Some(Deed::ShowPulls {
+                    project: Some(project),
+                    number: Some(number),
+                }) => {
+                    format!("{}:{number}", project.0)
+                }
+                _ => panic!("unexpected need: {}", row.name),
+            })
+            .collect();
+        let world: World = call(app, Method::GET, "/api/world", "").await.json();
+        let mut needs: Vec<_> = world
+            .places
+            .into_iter()
+            .flat_map(|place| place.standing.needs)
+            .collect();
+        needs.sort_by_key(Need::urgency);
+        let flag: Vec<_> = needs
+            .into_iter()
+            .map(|need| match need.from {
+                NeedFrom::Run { run } => run.0,
+                NeedFrom::PullRequest {
+                    project, number, ..
+                } => format!("{}:{number}", project.0),
+                other => panic!("unexpected need: {other:?}"),
+            })
+            .collect();
+        assert_eq!(opened, flag);
+        opened
+    }
+
+    let kernel = Arc::new(MemoryKernel::new(NOW).unwrap());
+    let moment = "15:20".parse().unwrap();
+    let app = akashd::sample_app(kernel.clone(), Surface::Bundled(SURFACE), moment).unwrap();
+    let app = window::opened(app, &kernel.window_ticket().unwrap()).await;
+    assert!(boot(&app).await.live.projects.is_empty());
+    let before = waiting(&app).await;
+    assert_eq!(
+        before,
+        [
+            "larch",
+            "madder",
+            "tinwave:1169",
+            "foldmouth:31",
+            "tinwave:1183"
+        ]
+    );
+
+    let project = json!({"project_id": "tinwave"});
+    let list: PullRequests = post(&app, "/api/live/pulls", project).await.json();
+    let closing = list.mine.iter().find(|pull| pull.number == 1169).unwrap();
+    let close = json!({
+        "project_id": "tinwave", "number": closing.number,
+        "head": closing.head, "action": {"do": "close"},
+    });
+    let plan: PullPlan = post(&app, "/api/live/pulls/plan", close).await.json();
+    assert_eq!(plan.stops, None);
+    let yes = json!({"project_id": "tinwave", "seen": plan.seen});
+    let done: PullDone = post(&app, "/api/live/pulls/do", yes).await.json();
+    assert_eq!(done.number, 1169);
+    assert_eq!(
+        waiting(&app).await,
+        ["larch", "madder", "foldmouth:31", "tinwave:1183"]
+    );
+    let back = done.back.unwrap();
+    assert_eq!(back.does, PullAction::Reopen);
+    let again = json!({"project_id": "tinwave", "seen": back.seen});
+    let reopened: PullDone = post(&app, "/api/live/pulls/do", again).await.json();
+    assert_eq!((reopened.number, reopened.did), (1169, PullAction::Reopen));
+    assert_eq!(waiting(&app).await, before);
+}
+
+#[tokio::test]
 async fn a_new_project_has_no_sample_obligations_and_a_practice_question_counts_once() {
     let (tmp, kernel) = projects();
     let app = granted(kernel, tmp.path()).await;

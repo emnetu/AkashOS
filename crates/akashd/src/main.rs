@@ -67,6 +67,10 @@ async fn run() -> anyhow::Result<()> {
         kernel = kernel.with_surface(folder.unwrap_or("crates/akash-surface/dist".into()));
         Surface::Folder
     };
+    let sample = match std::env::var("AKASH_SAMPLE_DAY") {
+        Ok(moment) if !moment.trim().is_empty() => Some(moment.parse()?),
+        _ => None,
+    };
     let stop = async {
         if let Err(error) = stopped().await {
             tracing::warn!(%error, "AkashOS won't notice Ctrl-C");
@@ -78,7 +82,7 @@ async fn run() -> anyhow::Result<()> {
             process::exit(1);
         });
     };
-    akashd::serve(Arc::new(kernel), surface, stop).await
+    akashd::serve(Arc::new(kernel), surface, sample, stop).await
 }
 
 /// Waits for Ctrl-C, for the terminal to close or for the system to ask politely. In a

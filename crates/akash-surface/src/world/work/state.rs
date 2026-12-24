@@ -20,10 +20,13 @@ use super::{
     back, diff,
     draft::{Draft, Standing},
     find::{FILE, Find},
+    head::said,
     kept::{Kept, Mark},
+    needed::Needed,
     page::Page,
+    pull::{self, Comments, Pulls, Seen},
     service,
-    spot::{Refusal, quantity},
+    spot::Refusal,
     start::{Start, Turns},
     text::{Span, Target, Text, split},
 };
@@ -53,6 +56,9 @@ pub struct Area {
     pub keeping: StoredValue<bool>,
     pub turns: Turns,
     pub away: Away,
+    pub needed: Needed,
+    /// What somebody writes to everybody at GitHub.
+    pub comments: Comments,
 }
 
 /// The files of one project.
@@ -62,9 +68,10 @@ pub struct Work {
     pub place: Place,
     /// Open, in the order they were opened.
     pub files: RwSignal<Vec<File>>,
-    /// Without a current file, the comparison or the project itself shows.
+    /// Without a current file, the comparison, a pull request or the project itself shows.
     pub current: RwSignal<Option<File>>,
     pub reading: diff::Reading,
+    pub pulls: Pulls,
     pub page: Page,
     pub start: Start,
     /// Every file that was ever opened here.
@@ -119,6 +126,8 @@ struct Shown {
     files: Vec<File>,
     current: Option<(File, Span, Option<Top>)>,
     comparing: bool,
+    pull: Option<Seen>,
+    picked: Option<pull::rows::Which>,
 }
 
 impl PartialEq for File {
@@ -159,11 +168,14 @@ impl Area {
             keeping: StoredValue::new(false),
             turns: Turns::new(),
             away: Away::new(),
+            needed: Needed::new(),
+            comments: Comments::new(),
         };
         area.find.follow(area);
         area.keep_all();
         area.away.begin(area);
         back::meet(area);
+        area.needed.begin(area);
         area
     }
 
@@ -261,6 +273,7 @@ impl Area {
         });
         let room = WATCHED.saturating_sub(request.files.len());
         request.files.extend(files.take(room));
+        request.pulls = !self.world.sample;
     }
 
     pub fn hears(&self, event: &StreamEvent) {
@@ -268,10 +281,20 @@ impl Area {
             StreamEvent::File { event } => event,
             StreamEvent::World => return self.news.update(|news| *news += 1),
             StreamEvent::Runs(updates) => return self.hears_of(&updates.runs),
+            StreamEvent::Pulls {
+                project_id,
+                version,
+                as_of_ms,
+                looking,
+            } => {
+                if let Some(place) = self.world.place_of(project_id) {
+                    self.work(place).hear_pulls(*version, *as_of_ms, *looking);
+                }
+                return;
+            }
             StreamEvent::Terminal { .. }
             | StreamEvent::Machine { .. }
             | StreamEvent::Memory { .. }
-            | StreamEvent::Pulls { .. }
             | StreamEvent::Checkpoints { .. } => return,
         };
         let Some(place) = self.world.place_of(&event.project_id) else {
@@ -317,6 +340,7 @@ impl Work {
             files: RwSignal::new(Vec::new()),
             current: RwSignal::new(None),
             reading: diff::Reading::new(),
+            pulls: Pulls::new(area.world, place),
             page: Page::new(),
             start: Start::new(),
             all: StoredValue::new(Vec::new()),
@@ -324,10 +348,11 @@ impl Work {
         Effect::new(move |_| {
             work.place.things.track();
             let (title, line) = match work.current.get() {
-                Some(file) => (file.path.get_value(), file.long().unwrap_or_default()),
+                Some(file) => (file.path.get_value(), said(file, false).to_owned()),
                 None if work.reading.open.get() => {
                     (TITLE.to_owned(), "Changes since the last commit".to_owned())
                 }
+                None if work.pulls.open.with(Option::is_some) => work.pull_named(),
                 None => (TITLE.to_owned(), "No file open".to_owned()),
             };
             if let Some(thing) = work.thing() {
@@ -336,6 +361,7 @@ impl Work {
             }
         });
         work.take_up();
+        work.begin_pulls();
         work
     }
 
@@ -343,9 +369,10 @@ impl Work {
         self.place.project.get_untracked()
     }
 
-    /// Neither a file nor a comparison is open.
+    /// Neither a file nor a comparison nor a pull request is open.
     pub fn is_empty(&self) -> bool {
-        self.current.with(Option::is_none) && !self.reading.open.get()
+        let is_free = !self.reading.open.get() && self.pulls.open.with(Option::is_none);
+        self.current.with(Option::is_none) && is_free
     }
 
     pub fn thing(&self) -> Option<Thing> {
@@ -398,6 +425,7 @@ impl Work {
         if self.current.get_untracked().is_some() || !self.reading.open.get_untracked() {
             self.step();
             self.current.set(None);
+            self.pulls.open.set(None);
         }
         self.reading.start(path);
         self.go_in();
@@ -486,6 +514,8 @@ impl Work {
             files: self.files.get_untracked(),
             current: current.map(|file| (file, file.span.get_untracked(), file.top.get_value())),
             comparing: self.reading.open.get_untracked(),
+            pull: self.pulls.open.get_untracked(),
+            picked: self.pulls.picked.get_untracked(),
         };
         focus::remember(world);
         world.trail.step(world, move || work.put_back(was));
@@ -494,6 +524,8 @@ impl Work {
     fn put_back(&self, was: Shown) {
         self.files.set(was.files);
         self.reading.open.set(was.comparing);
+        self.pulls.picked.set(was.picked);
+        self.put_pull_back(was.pull);
         self.current.set(was.current.map(|(file, ..)| file));
         if let Some((file, span, top)) = was.current {
             let span = file.text.with_value(|text| text.clamp_span(span));
@@ -522,7 +554,11 @@ impl Work {
         let field = match self.current.get_untracked() {
             Some(file) => file.field(),
             None if self.reading.open.get_untracked() => diff::FIELD.to_owned(),
-            None => return focus::to_part(world, thing, FIRST),
+            None if self.pulls.open.with_untracked(Option::is_some) => pull::FIELD.to_owned(),
+            None if self.pulls.rows.with_untracked(Vec::is_empty) => {
+                return focus::to_part(world, thing, FIRST);
+            }
+            None => return focus::to_part(world, thing, pull::ROWS),
         };
         focus::to_field(world, thing, field);
     }
@@ -645,18 +681,6 @@ impl File {
 
     pub fn was_asked(&self) -> bool {
         self.asked.get_value() != 0
-    }
-
-    /// "41 lines", once the text is there.
-    pub fn long(&self) -> Option<String> {
-        self.turn.track();
-        self.draft.edits.track();
-        (self.state.get() == State::Ready).then(|| {
-            self.text.with_value(|text| match text.is_empty() {
-                true => "Empty file".to_owned(),
-                false => quantity(text.count(), "line"),
-            })
-        })
     }
 
     /// Selects what is meant, and brings it to the middle.

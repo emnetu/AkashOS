@@ -180,6 +180,15 @@ pub struct Memory {
     pub fact: Remember,
 }
 
+/// One result per entry, in file order. Only new entries go to `import`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MemoryImport {
+    New,
+    Existing,
+    Conflict { current: Remember },
+}
+
 /// "Remembered: ..." and the sequence for `POST /api/history/{seq}/undo`.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Remembered {

@@ -180,7 +180,10 @@ pub(super) fn show(
         .collect_view();
     let not_done = read.review.handed.as_ref().filter(|h| !h.not_done.is_empty()).map(|handed| {
         let items = handed.not_done.iter().map(|missing| view! {
-            <li><q class="w-agents-inline" dir="auto">{missing.says.0.clone()}</q> ": " <q dir="auto">{missing.why.0.clone()}</q></li>
+            <li>
+                <q class="w-agents-inline" dir="auto">{missing.says.0.clone()}</q>
+                <p class="w-agents-quiet">"Why: " <q class="w-agents-inline" dir="auto">{missing.why.0.clone()}</q></p>
+            </li>
         }).collect_view();
         view! { <h3>"Not done"</h3> <ul>{items}</ul> }
     });
@@ -198,12 +201,7 @@ pub(super) fn show(
             .collect_view()
     });
     let says = if run.report.is_some() || read.parts.iter().any(|part| part.sentence.is_some()) {
-        let who = crew.name(run);
-        if who == "Practice agent" {
-            "The practice agent says".into()
-        } else {
-            format!("{who} says")
-        }
+        format!("{} says", run.name)
     } else {
         "What changed in the copy".into()
     };
@@ -211,7 +209,7 @@ pub(super) fn show(
         <div class="w-agents-roll w-agents-stack" node_ref=sentences
             tabindex=if count == 0 { 0 } else { -1 } data-first=count == 0
             role="region" aria-label="The sentences" on:keydown=key>
-            <p>"At " {crew.clock().stamp(run.started_ms)} " you said: " <bdi>{run.task.clone()}</bdi></p>
+            {(akash_proto::in_short(&run.task).len() < run.task.trim_end_matches('.').len()).then(|| crew.task(run))}
             {answered(crew, run)}
             <p>{run.because.clone()}</p>
             {since} {later}

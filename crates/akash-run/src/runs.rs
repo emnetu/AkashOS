@@ -29,7 +29,7 @@ use crate::{
 /// Runs that are kept, finished ones included.
 pub(crate) const KEPT: usize = 100;
 const TASK: usize = 8000;
-const WORDS: usize = 4000;
+pub(crate) const WORDS: usize = 4000;
 /// How often the lines of open questions are looked at. Tests look themselves, and on a busy
 /// computer they would meet this one.
 const LOOK: Duration = Duration::from_secs(if cfg!(test) { 3600 } else { 2 });
@@ -170,6 +170,7 @@ impl Runs {
             since_ms: now_ms,
             because: because.into(),
             cut_off: false,
+            refused: false,
             started_ms: now_ms,
             question: None,
             earlier: Vec::new(),
@@ -285,7 +286,8 @@ impl Runs {
         if before.found(id).is_some() {
             return self.decide(request);
         }
-        let answer = checked(open_question(&before, id)?, request.answer)?;
+        let question = open_question(before.question.as_ref(), &before.earlier, id)?;
+        let answer = checked(question, request.answer)?;
         let project = self.place_of(&before)?.project.clone();
 
         // Worked out before anyone has to wait for it, because it reads the project.
@@ -311,7 +313,7 @@ impl Runs {
 
         let _alone = office.alone();
         let mut draft = office.draft(run)?;
-        open_question(&draft.record, id)?;
+        open_question(draft.record.question.as_ref(), &draft.record.earlier, id)?;
         match next {
             Some(_) => office.room()?,
             None if !office.works(run) => {
@@ -546,26 +548,26 @@ impl Runs {
     }
 }
 
-const WORDLESS: Error = Error::Invalid("Say it in 1 to 4000 characters.");
+pub(crate) const WORDLESS: Error = Error::Invalid("Say it in 1 to 4000 characters.");
 
-fn words(text: &str, limit: usize) -> Option<String> {
+pub(crate) fn words(text: &str, limit: usize) -> Option<String> {
     let text = text.trim();
     (1..=limit)
         .contains(&text.chars().count())
         .then(|| text.to_owned())
 }
 
-fn open_question<'a>(record: &'a Record, id: &QuestionId) -> Result<&'a RunQuestion> {
-    let Some(question) = &record.question else {
+pub(crate) fn open_question<'a>(
+    question: Option<&'a RunQuestion>,
+    earlier: &[RunQuestion],
+    id: &QuestionId,
+) -> Result<&'a RunQuestion> {
+    let Some(question) = question else {
         return Err(Error::Conflict("This agent hasn't asked anything.".into()));
     };
     Err(Error::Conflict(match &question.state {
         QuestionState::Open if question.question_id == *id => return Ok(question),
-        _ if record
-            .earlier
-            .iter()
-            .any(|earlier| earlier.question_id == *id) =>
-        {
+        _ if earlier.iter().any(|earlier| earlier.question_id == *id) => {
             "This question already has an answer.".into()
         }
         _ if question.question_id != *id => {

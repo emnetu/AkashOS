@@ -1,4 +1,4 @@
-use akash_proto::{Deed, QuestionState, Run, RunAgent, RunAnswer, RunQuestion, RunReply};
+use akash_proto::{Deed, QuestionState, Run, RunAnswer, RunQuestion, RunReply, RunState};
 use leptos::{html, prelude::*};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, KeyboardEvent};
@@ -30,6 +30,12 @@ impl Draft {
             _ => None,
         }
     }
+}
+
+pub(super) fn waiting(run: &Run) -> Option<&RunQuestion> {
+    run.question
+        .as_ref()
+        .filter(|q| run.state == RunState::NeedsYou && q.state == QuestionState::Open)
 }
 
 pub(super) fn valid(q: &RunQuestion, answer: &RunAnswer) -> bool {
@@ -87,12 +93,11 @@ fn answers(q: &RunQuestion) -> Vec<Answer> {
 }
 
 #[component]
-pub(super) fn Question(crew: Crew, thing: Thing) -> impl IntoView {
+pub(super) fn Question(crew: Crew, thing: Thing, group: Group) -> impl IntoView {
     // A new word in another agent's report mustn't replace the input or move its caret.
     let shown = Memo::new(move |_| {
-        let group = crew.current.get()?;
         let question = crew.runs.with(|runs| group.lead.find(runs).cloned())?;
-        Some((group, question))
+        Some((group.clone(), question))
     });
     move || {
         let Some((group, q)) = shown.get() else {
@@ -127,17 +132,16 @@ pub(super) fn Question(crew: Crew, thing: Thing) -> impl IntoView {
 
 fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: Draft) -> AnyView {
     let world = crew.world;
-    let who = crew.name(&run);
+    let who = run.name.clone();
     let clock = crew.clock();
     let when = clock.stamp(q.asked_ms);
     let waited = clock.now_ms.saturating_sub(q.asked_ms);
     let duration = (waited >= 60_000).then(|| format!(", for {}", length(waited)));
-    let began = clock.stamp(run.started_ms);
     let digits = numeric(&q);
     let options = StoredValue::new(answers(&q));
     let count = options.with_value(Vec::len);
-    let people = together::others(crew, &group);
     let n = group.count();
+    let people = together::others(crew, &group);
     let asked = StoredValue::new(group.lead.clone());
     let group = StoredValue::new(group);
     let revision = StoredValue::new(q.question_id.clone());
@@ -231,7 +235,7 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         let picked = selected.get_untracked();
         let writing = input && picked.is_none() && draft.with_untracked(|d| !d.text.is_empty());
         match e.key().as_str() {
-            "Escape" => world.close(thing),
+            "Escape" => crew.back(thing),
             "Enter" if input && !e.shift_key() && !pending() => answer(),
             "ArrowDown" if (input || radio.is_some()) && !writing && count > 0 => {
                 pick(picked.map_or(0, |at| (at + 1).min(count - 1)));
@@ -262,19 +266,10 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
         let number = i + 1;
         let id = format!("answer-{}-{i}", thing.key);
         let picked = move || selected.get() == Some(i);
-        let text = if choice.reply == RunReply::Agent {
-            let label = format!("Let {who} decide");
-            view! {
-                <strong>{label}</strong>
-                <span class="w-agents-cost">"It would take " <q class="w-agents-inline" dir="auto">{choice.word}</q>
-                    ": " <q class="w-agents-inline" dir="auto">{choice.effect}</q>
-                </span>
-            }.into_any()
+        let word = if choice.reply == RunReply::Agent {
+            view! { "Let " {who.clone()} " decide: " <q class="w-agents-inline" dir="auto">{choice.word}</q> }.into_any()
         } else {
-            view! {
-                <strong><q dir="auto">{choice.word}</q></strong>
-                <q class="w-agents-cost" dir="auto">{choice.effect}</q>
-            }.into_any()
+            view! { <q dir="auto">{choice.word}</q> }.into_any()
         };
         view! {
             <button type="button" class="w-agents-option" role="radio"
@@ -283,58 +278,47 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
                 aria-label=format!("Answer {number}") aria-describedby=id.clone()
                 disabled=pending on:click=move |_| pick(i)>
                 <span>{(!digits).then(|| view! { <kbd aria-hidden="true">{number}</kbd> })}</span>
-                <span id=id.clone()>{text}</span>
+                <span id=id.clone()>
+                    <strong>{word}</strong>
+                    <span class="w-agents-cost">{run.name.clone()} ": "
+                        <q class="w-agents-inline" dir="auto">{choice.effect}</q>
+                    </span>
+                </span>
             </button>
         }
     }).collect_view();
-    let instructions = if count == 0 {
-        "Type it into the gap."
-    } else if digits {
-        "Type it into the gap, or take one with ↑ ↓."
-    } else {
-        "Or just type: your own words."
-    };
     let context = lines::show(
         q.clone(),
         &who,
         Signal::derive(move || draft.with(Draft::preview)),
-        people,
     );
     let outdated = (!q.outdated.is_empty()).then(|| {
         let files = q.outdated.join(", ");
         view! { <p role="status">"Changed since the agent asked: " <bdi>{files}</bdi> "."</p> }
     });
-    let (asks, stop_whom, scope) = if n == 1 {
-        (
-            if run.by == RunAgent::Practice && crew.sample.is_none() {
-                "The practice agent asks".into()
-            } else {
-                format!("{who} asks")
-            },
-            who.clone(),
-            "It can only change its copy.",
-        )
+    let (stop_whom, scope) = if n == 1 {
+        (run.name.clone(), "It can only change its copy.")
     } else {
-        (
-            format!("{n} agents ask"),
-            format!("all {n}"),
-            "They can only change their copies.",
-        )
+        (format!("all {n}"), "They can only change their copies.")
     };
-    let shared = n > 1 && crew.sample.is_none();
+    let shared = n > 1;
     view! {
-        <section class="w-agents-pair" aria-label="A question" data-keys="own" on:keydown=key>
-            <div class="w-agents-roll w-agents-stack">
-                <p><strong>{asks}</strong></p>
+        <section class="w-agents-pair w-agents-question" aria-label="A question" data-keys="own" on:keydown=key>
+            <div class="w-agents-roll w-agents-stack w-agents-asking" tabindex="0">
+                <small>"Asked at " {when} {duration}</small>
                 {if n == 1 { super::model(&run.by) } else { None }}
-                {(!shared).then(|| view! { <p>"At " {began} " you said: " <bdi>{run.task}</bdi></p> })}
-                {if n == 1 {
-                    view! { <p class="w-agents-said"><q dir="auto">{q.doing.0}</q></p> }.into_any()
-                } else if crew.sample.is_some() {
-                    view! { <p>"Each of them does one part of it. All need to know this, so you’re asked once."</p> }.into_any()
-                } else {
+                {(!shared || crew.sample.is_some()).then(|| crew.task(&run))}
+                {if shared {
                     view! { <p>"All ask about the same lines and offer the same choices."</p> }.into_any()
+                } else {
+                    view! {
+                        <p class="w-agents-said"><q dir="auto">{q.doing.0}</q></p>
+                        <p class="w-agents-quiet"><q class="w-agents-inline" dir="auto">{q.waiting.0}</q></p>
+                    }.into_any()
                 }}
+                {people}
+            </div>
+            <div class="w-agents-roll w-agents-stack">
                 {outdated}
                 <h2 class="w-agents-sentence">
                     <q><bdi>{q.before.0}</bdi>
@@ -345,10 +329,6 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
                     <bdi>{q.after.0}</bdi></q>
                 </h2>
                 <div class="choices" role="radiogroup" aria-label="Answers">{rows}</div>
-                <p class="w-agents-quiet">{instructions}</p>
-                <p>{if n == 1 { who } else { "The first".into() }} " has waited since " {when} {duration} ". "
-                    {(!shared).then(|| view! { <q dir="auto">{q.waiting.0}</q> })}
-                </p>
             </div>
             {context}
             <footer class="w-agents-actions">
@@ -357,12 +337,12 @@ fn open(crew: Crew, thing: Thing, run: Run, group: Group, q: RunQuestion, was: D
                     on:click=move |e| if e.is_trusted() && e.detail() < 2 { answer(); }>
                     <Keys of="Enter" attr:class="w-agents-enter" attr:aria-hidden="true" /> {if n == 1 { "Answer".into() } else { format!("Answer all {n}") }}
                 </button>
-                <button class="secondary" aria-keyshortcuts=keys::spoken("F9") disabled=pending on:click=move |e| if e.is_trusted() { stop(); }>
+                <button class="secondary" aria-keyshortcuts=keys::spoken("F9") disabled=pending on:click=move |e| if e.is_trusted() && e.detail() < 2 { stop(); }>
                     <Keys of="F9" attr:aria-hidden="true" /> "Stop " {stop_whom}
                 </button>
                 <small>{scope}</small>
                 <span role="status">{move || if pending() { "Sending…" } else { nudge.get() }}</span>
-                <button class="secondary w-agents-back" on:click=move |_| world.close(thing)>
+                <button class="secondary w-agents-back" on:click=move |_| crew.back(thing)>
                     "Back to your line"
                 </button>
             </footer>
@@ -388,7 +368,7 @@ fn outcome(
 ) -> AnyView {
     let clock = crew.clock();
     let who = crew.name(&run);
-    let resume = (run.state == akash_proto::RunState::Stopped).then(|| {
+    let resume = (run.state == akash_proto::RunState::Stopped && !run.refused).then(|| {
         let who = if group.count() > 1 { "them".into() } else { who.clone() };
         view! {
             <button class="secondary" aria-keyshortcuts=keys::spoken("F9") on:click=move |e| if e.is_trusted() { crew.toggle_question(); }>
@@ -396,32 +376,33 @@ fn outcome(
             </button>
         }
     });
-    let context = lines::show(
-        q.clone(),
-        &who,
-        Signal::stored(None),
-        together::others(crew, &group),
-    );
+    let context = lines::show(q.clone(), &who, Signal::stored(None));
+    let people = if group.count() == 1 {
+        crew.task(&run).into_any()
+    } else {
+        together::others(crew, &group)
+    };
     // The answer can be used before the result is ready. Follow that run
     // without replacing the receipt or moving the person's focus.
     let review =
         (group.count() == 1 && matches!(q.state, QuestionState::Answered { .. })).then(|| {
             let id = StoredValue::new(run.run_id);
-            let ready = move || {
+            let action = Memo::new(move |_| {
                 crew.runs.with(|runs| {
-                    id.with_value(|id| {
-                        runs.iter()
-                            .any(|run| run.run_id == *id && super::review::available(run))
-                    })
+                    let run = runs
+                        .iter()
+                        .find(|run| id.with_value(|id| run.run_id == *id))?;
+                    super::review::action(run)
                 })
-            };
-            view! {
-                <Show when=ready>
-                    <button class="secondary" on:click=move |_| {
-                        crew.world.close(thing);
-                        crew.world.run(Deed::ReviewRun { run: id.get_value() });
-                    }>"Review the result"</button>
-                </Show>
+            });
+            move || {
+                action.get().map(|label| {
+                    view! {
+                        <button class="secondary" on:click=move |_| {
+                            crew.world.run(Deed::ReviewRun { run: id.get_value() });
+                        }>{label}</button>
+                    }
+                })
             }
         });
     let (text, told) = match q.state {
@@ -493,10 +474,17 @@ fn outcome(
         }
     };
     view! {
-        <section class="w-agents-pair" aria-label="What became of your answer"
-            on:keydown=move |e| if super::held_enter(&e) { e.prevent_default(); }>
+        <section class="w-agents-pair w-agents-question" aria-label="What became of your answer"
+            on:keydown=move |e| {
+                if super::held_enter(&e) {
+                    e.prevent_default();
+                } else if trusted(&e) && keys::pressed("Esc", &e) {
+                    e.prevent_default();
+                    crew.back(thing);
+                }
+            }>
+            <div class="w-agents-roll w-agents-asking" tabindex="0">{people}</div>
             <div class="w-agents-roll w-agents-stack">
-                <strong>{run.project}</strong>
                 <h2 class="w-agents-sentence">
                     <q><bdi>{q.before.0}</bdi><mark class="gap"><bdi>{text}</bdi></mark><bdi>{q.after.0}</bdi></q>
                 </h2>
@@ -504,7 +492,7 @@ fn outcome(
             </div>
             {context}
             <footer class="w-agents-actions">
-                <button class="primary" data-first on:click=move |_| crew.world.close(thing)>
+                <button class="primary" data-first on:click=move |_| crew.back(thing)>
                     "Back to your line"
                 </button>
                 {resume}

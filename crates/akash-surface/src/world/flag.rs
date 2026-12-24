@@ -3,18 +3,19 @@
 //! One cause is counted once, however many projects it holds up. `F8` goes from one to the
 //! next, and `Esc` leads back to the line they were in before the first.
 
-use std::cmp::Reverse;
-
 use akash_proto::{Deed, Need, NeedFrom, Pace};
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::HtmlInputElement;
 
 use super::{
+    agents::{self, reader},
     areas,
     deeds::{Offers, Said},
     focus::{self, Why},
     icon::{Icon, Sign},
     keys::{self, Keys},
-    state::{Key, Place, World},
+    state::{Key, Place, Thing, World},
 };
 use crate::canvas::cards::format::{Clock, capital};
 
@@ -22,13 +23,69 @@ use crate::canvas::cards::format::{Clock, capital};
 pub struct Flag {
     /// A need can lead to an offer in a place or open its own thing.
     at: StoredValue<Option<(String, Why)>>,
+    /// The asking line is outside the world, so the frame's moment can't keep its caret.
+    draft: StoredValue<Option<Draft>>,
+}
+
+#[derive(Clone)]
+enum Draft {
+    Ask {
+        start: u32,
+        end: u32,
+        direction: String,
+        left: i32,
+    },
+    Message(agents::Interrupted),
 }
 
 impl Flag {
     pub fn new() -> Self {
         Self {
             at: StoredValue::new(None),
+            draft: StoredValue::new(None),
         }
+    }
+
+    fn asking_line() -> Option<HtmlInputElement> {
+        document()
+            .query_selector("[data-testid=ask]")
+            .ok()??
+            .dyn_into()
+            .ok()
+    }
+
+    /// Leave the interruption first, so a second Esc still leads back behind the draft.
+    pub fn back_to_draft(self, world: World) -> bool {
+        let Some((_, why)) = self.current(world) else {
+            return false;
+        };
+        let Some(draft) = self.draft.get_value() else {
+            return false;
+        };
+        self.draft.set_value(None);
+        if let Why::Opened(key) = why
+            && let Some(thing) = world.thing(key)
+        {
+            leave(world, thing);
+        } else {
+            world.trail.back_to(world, why);
+        }
+        match draft {
+            Draft::Ask {
+                start,
+                end,
+                direction,
+                left,
+            } => {
+                world.asking.open(world);
+                if let Some(line) = Self::asking_line() {
+                    let _ = line.set_selection_range_with_direction(start, end, &direction);
+                    line.set_scroll_left(left);
+                }
+            }
+            Draft::Message(message) => message.restore(world),
+        }
+        true
     }
 
     fn current(self, world: World) -> Option<(String, Why)> {
@@ -47,7 +104,7 @@ pub fn pace(pace: Pace) -> &'static str {
     }
 }
 
-/// Every need once: first deadlines, then what holds up most, then the oldest.
+/// Every need once, in the same order as "What needs me?".
 pub fn needs(world: World) -> Vec<(Need, Key)> {
     collect(world, false)
 }
@@ -66,13 +123,7 @@ fn collect(world: World, history: bool) -> Vec<(Need, Key)> {
         }
     });
     areas::needs(world, &mut all, history);
-    all.sort_by_key(|(need, _)| {
-        (
-            need.by_ms.unwrap_or(i64::MAX),
-            Reverse(need.holds_up.len()),
-            need.since_ms,
-        )
-    });
+    all.sort_by_key(|(need, _)| need.urgency());
     all
 }
 
@@ -113,26 +164,78 @@ pub fn next(world: World, backwards: bool) {
     show(world, place, need);
 }
 
+/// A permanent agent card was visited, not opened for this interruption.
+pub(super) fn leave(world: World, thing: Thing) {
+    if thing.loose {
+        world.close(thing);
+    } else {
+        world.trail.back_to(world, Why::Opened(thing.key));
+    }
+}
+
 /// Goes to a need, with the first answer ready to be pressed.
 pub fn show(world: World, place: Place, need: &Need) {
     // A trip through different kinds of need still has just one way back.
-    if let Some((id, Why::Opened(key))) = world.flag.current(world)
-        && id != need.id
-        && let Some(thing) = world.thing(key)
-    {
-        world.close(thing);
+    let current = world.flag.current(world);
+    if current.is_none() {
+        let draft = world
+            .asking
+            .draft_field()
+            .and_then(|field| field.dyn_into::<HtmlInputElement>().ok())
+            .and_then(|line| {
+                Some(Draft::Ask {
+                    start: line.selection_start().ok()??,
+                    end: line.selection_end().ok()??,
+                    direction: line.selection_direction().ok()??,
+                    left: line.scroll_left(),
+                })
+            })
+            .or_else(|| agents::Interrupted::pause(world).map(Draft::Message));
+        world.flag.draft.set_value(draft);
     }
+    let previous = match current {
+        Some((id, Why::Opened(key))) if id != need.id => world.thing(key),
+        Some((id, Why::Within)) if id != need.id => {
+            world.trail.back_to(world, Why::Within);
+            None
+        }
+        _ => None,
+    };
     world
         .trail
-        .during_draft(world, || visit(world, place, need));
+        .during_draft(world, || visit(world, place, need, previous));
 }
 
-fn visit(world: World, place: Place, need: &Need) {
-    if let Some(key) = areas::open_need(world, need) {
+fn visit(world: World, place: Place, need: &Need, previous: Option<Thing>) {
+    if let Some(key) = areas::open_need(world, need, previous) {
         world
             .flag
             .at
             .set_value(Some((need.id.clone(), Why::Opened(key))));
+        return;
+    }
+    if let Some(thing) = previous {
+        leave(world, thing);
+    }
+    if let NeedFrom::PullRequest {
+        project, number, ..
+    } = &need.from
+    {
+        if place
+            .project
+            .with_untracked(|id| id.as_ref() != Some(project))
+        {
+            world.trouble("That pull request is no longer in this project.");
+            return;
+        }
+        if world.trail.is(Why::Needs) {
+            world.trail.back_to(world, Why::Needs);
+        }
+        super::work::open_pull(world, place, *number);
+        world
+            .flag
+            .at
+            .set_value(Some((need.id.clone(), Why::Within)));
         return;
     }
     if matches!(need.from, NeedFrom::Run { .. }) {
@@ -202,7 +305,9 @@ fn clock(world: World) -> Clock {
 // than offering a shortcut that would only answer the first of several runs.
 pub fn run_action(need: &Need) -> Option<&'static str> {
     matches!(need.from, NeedFrom::Run { .. }).then(|| {
-        if need
+        if agents::stuck(need) {
+            "See the steps"
+        } else if need
             .offers
             .iter()
             .any(|offer| matches!(offer.deed, Deed::ReviewRun { .. }))
@@ -268,24 +373,21 @@ pub fn Standing(place: Place) -> impl IntoView {
             .standing
             .with(|standing| since(standing, &clock(world)))
     };
-    let first_run = Memo::new(move |_| {
-        place.standing.with(|standing| {
-            standing
-                .needs
-                .iter()
-                .find(|need| run_action(need).is_some())
-                .cloned()
-        })
+    let first = Memo::new(move |_| {
+        needs(world)
+            .into_iter()
+            .find_map(|(need, at)| (at == place.key).then_some(need))
     });
     view! {
         <p class="w-line">
             {line} " "
             <span class="w-since">{since}</span> " "
             {move || {
-                let need = first_run.get()?;
-                let label = run_action(&need)?;
+                let need = first.get()?;
+                let label = agents::action_label(world, &need)?;
                 Some(view! {
                     <button class="link" title=need.asks.clone()
+                        hidden=move || reader::deciding(world)
                         on:mousedown=|event| event.prevent_default()
                         on:click=move |_| show(world, place, &need)>{label}</button>
                 })

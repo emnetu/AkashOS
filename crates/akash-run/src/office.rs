@@ -26,7 +26,7 @@ use crate::{
     called,
     outlook::Looks,
     practice::Practice,
-    question::{Asked, cause, choice_of, same, sentence, told, written},
+    question::{Asked, cause, choice_of, same, told, written},
     store::{Record, Store, Write},
     tools::{Effect, SAID, said},
 };
@@ -119,7 +119,7 @@ impl Draft {
         }
         self.record.state = state;
         self.record.because = because.into();
-        self.record.cut_off = false;
+        (self.record.cut_off, self.record.refused) = (false, false);
     }
 
     /// A new question, or the same one again after the agent had another look.
@@ -201,7 +201,7 @@ impl Draft {
         };
         self.keep(Told {
             question: question.question_id.clone(),
-            asked: sentence(&question),
+            asked: question.sentence(),
             answer: told.clone(),
             sent: true,
         });
@@ -281,7 +281,7 @@ pub(crate) fn active(state: RunState) -> bool {
     matches!(state, RunState::Working | RunState::NeedsYou)
 }
 
-impl crate::Runs {
+impl crate::runs::Runs {
     /// The run's own name, only within the requested project. A glance needs
     /// neither steps nor the text of the task or question.
     pub fn name_in(&self, project: &ProjectId, run: &RunId) -> Option<String> {
@@ -369,6 +369,13 @@ impl Office {
         records.filter(|record| wanted(record)).cloned().collect()
     }
 
+    /// As the window sees them.
+    pub fn views(&self, wanted: impl Fn(&Record) -> bool) -> Vec<Run> {
+        let shown = self.shown();
+        let runs = shown.runs.values().filter(|live| wanted(&live.record));
+        runs.map(|live| self.view(live)).collect()
+    }
+
     pub fn record(&self, run: &RunId) -> Result<Record> {
         let shown = self.shown();
         let live = shown.runs.get(run).ok_or(GONE)?;
@@ -405,6 +412,7 @@ impl Office {
         Run {
             run_id: record.run_id.clone(),
             name: record.name.clone(),
+            part: None,
             project_id: place.map(|place| place.id.clone()),
             project: record.project_name.clone(),
             under: None,
@@ -417,6 +425,7 @@ impl Office {
             by: record.by.clone(),
             state: record.state,
             cut_off: record.cut_off,
+            refused: record.closed(),
             stuck: None,
             since_ms: record.since_ms,
             because: record.because.clone(),
@@ -425,6 +434,7 @@ impl Office {
             earlier: record.earlier.clone(),
             messages: Vec::new(),
             saying: (!saying.0.is_empty()).then_some(saying),
+            summary: None,
             report: record.report.clone(),
             last: record.last.clone(),
             steps: record.steps,

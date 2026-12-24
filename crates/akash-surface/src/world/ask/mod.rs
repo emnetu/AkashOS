@@ -102,6 +102,11 @@ impl Asking {
         }
     }
 
+    /// The same for whoever makes room while somebody asks.
+    pub fn is_asked(&self) -> bool {
+        self.open.get()
+    }
+
     /// The projects somebody is asking for right now, if the words fit any.
     pub fn names(&self, world: World) -> Option<Vec<Key>> {
         if !self.open.get() {

@@ -4,6 +4,7 @@ use akash_proto::{CreatePath, FileRevision, ProjectFile, ProjectId, SaveConflict
 use leptos::{prelude::*, task::spawn_local};
 
 use super::{
+    super::agents,
     draft::Standing,
     service,
     state::{File, State, Work},
@@ -92,7 +93,9 @@ impl Work {
                 if let Some(last) = file.changes(&sent, js_sys::Date::now() as i64) {
                     file.draft.last.set_value(Some(last));
                 }
+                let is_back = file.gone.get_untracked();
                 file.arrived_there(sent, saved);
+                self.was_changed(file, if is_back { Change::Back } else { Change::Saved });
                 true
             }
             Err(refused) => {
@@ -126,6 +129,7 @@ impl Work {
                 file.saved(split(&before.text).0);
                 draft.last.set_value(None);
                 draft.say("Save undone. Your changes are back in the draft.");
+                self.was_changed(file, Change::Undone);
             }
             Err(Refused {
                 status: Some(409), ..
@@ -136,6 +140,38 @@ impl Work {
         }
         draft.saving.set(false);
         self.area.world.stream.listen_again();
+    }
+
+    fn was_changed(self, file: File, change: Change) {
+        let path = file.path.get_value();
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        let project = self.place.name.get_untracked();
+        agents::undo_elsewhere(self.area.world, change.way_back(name, &project));
+    }
+}
+
+/// What was last done to a file on disk. The history of the store knows nothing of it.
+#[derive(Clone, Copy)]
+enum Change {
+    Saved,
+    Undone,
+    /// It was deleted while it was open here, and saving wrote it again.
+    Back,
+}
+
+impl Change {
+    /// What `Ctrl Z` says outside the text, where it would take back something older.
+    fn way_back(self, name: &str, project: &str) -> String {
+        let button = match self {
+            Self::Saved => "Undo save",
+            Self::Undone => "Save",
+            Self::Back => {
+                return format!(
+                    "Saving put {name} in {project} back on disk. That can't be undone."
+                );
+            }
+        };
+        format!("The last change was to {name} in {project}. Open it and press {button}.")
     }
 }
 

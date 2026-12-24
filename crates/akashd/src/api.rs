@@ -81,9 +81,11 @@ fn routes() -> Routes {
 pub fn router(services: Arc<Services>, surface: Surface) -> Router {
     let window = services.window.clone();
     let files = surface::router(surface, services.kernel.clone());
-    routes()
-        .router
-        .with_state(services)
+    let mut api = routes().router;
+    if services.runs.day().is_some() {
+        api = api.layer(middleware::from_fn(live::no_files));
+    }
+    api.with_state(services)
         .fallback_service(files)
         .layer(middleware::from_fn_with_state(window, guard))
 }
@@ -125,6 +127,9 @@ struct Local {
 async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json<Boot>> {
     let providers = services.agent.providers().await;
     wait(services, move |services| {
+        if let Some(day) = services.runs.day() {
+            day.opens(local.utc_offset_min);
+        }
         // A person whose sample world failed can still reach everything else.
         if let Err(error) = services.fs.prepare_sample_world(local.utc_offset_min) {
             tracing::error!(%error, "could not prepare the sample world");

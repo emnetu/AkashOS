@@ -171,7 +171,7 @@ impl Sample {
                         choices: vec![
                             choice(
                                 "adds a small file to its copy",
-                                "Then there is something to review, apply and undo.",
+                                "Then there is something to review, put in and undo.",
                                 vec![RunLines {
                                     path: "practice-run.md".into(),
                                     line: 1,
@@ -457,6 +457,7 @@ pub(super) fn kite() -> Run {
     Run {
         run_id: RunId("sample-Kite".into()),
         name: "Kite".into(),
+        part: None,
         project_id: None,
         project: "Skerry".into(),
         task: "People whose boat is cancelled can swap their ticket.".into(),
@@ -468,6 +469,7 @@ pub(super) fn kite() -> Run {
         by: RunAgent::Practice,
         state: RunState::NeedsYou,
         cut_off: false,
+        refused: false,
         stuck: None,
         since_ms: asked_ms,
         because: "Waiting for your answer.".into(),
@@ -476,6 +478,7 @@ pub(super) fn kite() -> Run {
         earlier: Vec::new(),
         messages: Vec::new(),
         saying: None,
+        summary: None,
         report: None,
         seen: false,
         last: RunStep {

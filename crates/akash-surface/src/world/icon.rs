@@ -9,6 +9,7 @@ pub enum Icon {
     Check,
     Clock,
     Compose,
+    Cross,
     File,
     Flag,
     Folder,
@@ -19,6 +20,7 @@ pub enum Icon {
     Pull,
     Return,
     Right,
+    Ring,
     Rotate,
     Search,
     Team,
@@ -37,6 +39,7 @@ pub fn Sign(icon: Icon) -> impl IntoView {
         Icon::Check => r#"<path d="m4 12 5 5 11-11" stroke-width="2"/>"#,
         Icon::Clock => r#"<circle cx="12" cy="12" r="9.4"/><path d="M12 6v6l4 2"/>"#,
         Icon::Compose => r#"<path d="m4 16 12-12c2.5-2.5 6.5 1.5 4 4L8 20l-5 1Zm10-10 4 4"/>"#,
+        Icon::Cross => r#"<path d="M6 6l12 12M18 6 6 18"/>"#,
         Icon::File => {
             r#"<path d="M5 4q0-1.5 1.5-1.5H14l5 5v12q0 2-2 2H7q-2 0-2-2Zm9-1v5h5M9 12h6m-6 4h4"/>"#
         }
@@ -59,6 +62,7 @@ pub fn Sign(icon: Icon) -> impl IntoView {
         }
         Icon::Return => r#"<path d="M21 5v6q0 4-4 4H4m5.5-5.5L4 15l5.5 5.5"/>"#,
         Icon::Right => r#"<path d="m9 5 7 7-7 7"/>"#,
+        Icon::Ring => r#"<path d="M20.2 9.2A8.7 8.7 0 1 1 14.8 3.8"/>"#,
         Icon::Rotate => r#"<path d="M3 5v6h6m-6 0a9 9 0 1 1 2 7"/>"#,
         Icon::Search => r#"<circle cx="10" cy="10" r="7.25"/><path d="m15.5 15.5 6 6"/>"#,
         Icon::Team => {

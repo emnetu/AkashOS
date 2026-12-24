@@ -12,7 +12,10 @@ pub async fn needs(services: &Arc<Services>, who: bool, clock: Clock) -> Option<
     let answer = wait(services, move |services| {
         // One cause that holds up several places is one need, and they share its id.
         let mut seen = HashSet::new();
-        let places = services.agents().into_iter().flatten();
+        // The sample day also has projects, even though it has no real folder grants.
+        let standings = services.agents();
+        let projects = standings.len();
+        let places = standings.into_iter().flatten();
         let asked = places.flat_map(|standing| standing.needs);
         let asked: Vec<Need> = asked.filter(|need| seen.insert(need.id.clone())).collect();
         // How an agent stands is enough. Its steps don't matter.
@@ -23,7 +26,6 @@ pub async fn needs(services: &Arc<Services>, who: bool, clock: Clock) -> Option<
         let items = items
             .inspect_err(|error| tracing::error!(%error, "what needs somebody could not be read"))
             .ok()?;
-        let projects = services.kernel.projects().len();
         Some(akash_answers::needs(
             &asked, &known, &items, projects, who, clock,
         ))

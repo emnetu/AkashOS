@@ -76,9 +76,13 @@ pub fn judge(printed: &Printed, current: Option<&str>, project: &str, known: &Kn
         )],
     };
     // The caret can stand behind the last line break, and tools point there.
-    if line == 0 || line > text.lines().len().max(1) {
-        let lines = quantity(text.count(), "line");
-        return anyway(format!("No line {}. {path} has {lines}.", printed.line));
+    let last = text.lines().len().max(1);
+    if line == 0 || line > last {
+        let last = grouped(last);
+        return anyway(format!(
+            "No line {}. {path} ends at line {last}.",
+            printed.line
+        ));
     }
     let own = text.line(line - 1);
     let long = characters(own, usize::MAX);
@@ -123,7 +127,7 @@ pub fn judge_file(path: &str, current: Option<&str>, project: &str, known: &Know
         },
         Ok((_, text)) => says(format!(
             "Enter a line from 1 to {}, optionally followed by :column.",
-            grouped(text.count())
+            grouped(text.lines().len())
         )),
         Err(verdict) => verdict,
     }
@@ -305,7 +309,7 @@ mod tests {
         };
         assert_eq!(
             said(9, None),
-            "No line 9. a.rs has 2 lines. | a.rs Open without jumping -> a.rs"
+            "No line 9. a.rs ends at line 2. | a.rs Open without jumping -> a.rs"
         );
         assert_eq!(
             said(2, Some(9)),
@@ -321,6 +325,18 @@ mod tests {
         assert_eq!(
             told(judge_file("empty", None, "p", &known)),
             "empty is empty. | empty  -> empty"
+        );
+    }
+
+    #[test]
+    fn the_line_behind_the_last_break_is_counted_as_the_numbers_beside_it_do() {
+        let known = known(&[("a.rs", "one\ntwo\n")], &[]);
+        let said = |line| told(judge(&printed(Some("a.rs"), line, None), None, "p", &known));
+        assert!(said(3).starts_with("Location"));
+        assert!(said(4).starts_with("No line 4. a.rs ends at line 3."));
+        assert_eq!(
+            told(judge_file("a.rs", None, "p", &known)),
+            "Enter a line from 1 to 3, optionally followed by :column."
         );
     }
 

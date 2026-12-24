@@ -28,7 +28,7 @@ struct Window {
 impl Window {
     fn new() -> Self {
         let kernel = Arc::new(MemoryKernel::new(1000).unwrap());
-        let (router, s) = open(kernel.clone(), Surface::Bundled(&[])).unwrap();
+        let (router, s) = open(kernel.clone(), Surface::Bundled(&[]), None).unwrap();
         let proof = s
             .window
             .enter(&kernel.window_ticket().unwrap())

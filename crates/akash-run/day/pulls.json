@@ -1,0 +1,230 @@
+{
+  "about": "What day.json leaves open about its pull requests: which checks both projects have, the issues, the branches and commits, and the ones that aren't open yet. Everything in it is invented.",
+  "projects": [
+    {
+      "id": "foldmouth",
+      "merges": ["squash"],
+      "checks": [
+        {
+          "names": [
+            "it starts",
+            "it can be played with the keyboard",
+            "pictures under 2 MB",
+            "60 pictures a second"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tinwave",
+      "merges": [],
+      "most": 3,
+      "checks": [
+        {
+          "group": "Builds",
+          "names": ["Windows", "macOS", "Linux", "Android", "iPhone", "web"]
+        },
+        {
+          "group": "Plays",
+          "names": [
+            "MP3 on Windows",
+            "MP3 on macOS",
+            "MP3 on Linux",
+            "MP3 on Android",
+            "MP3 on iPhone",
+            "MP3 on the web",
+            "AAC on Windows",
+            "AAC on macOS",
+            "AAC on Linux",
+            "AAC on Android",
+            "AAC on iPhone",
+            "AAC on the web"
+          ]
+        },
+        {
+          "group": "Lists",
+          "names": [
+            "ten thousand stations",
+            "long names",
+            "names in Arabic",
+            "a station without a name",
+            "a station without a picture",
+            "favourites",
+            "recently played",
+            "search",
+            "an empty list"
+          ]
+        },
+        {
+          "group": "Keyboard and screen reader",
+          "names": [
+            "station list",
+            "player",
+            "search",
+            "settings",
+            "sleep timer",
+            "first start",
+            "focus is visible",
+            "everything has a name"
+          ]
+        },
+        {
+          "group": "Both themes",
+          "names": [
+            "station list, light",
+            "station list, dark",
+            "player, light",
+            "player, dark",
+            "search, light",
+            "search, dark",
+            "settings, light",
+            "settings, dark",
+            "first start, light",
+            "first start, dark"
+          ]
+        },
+        {
+          "group": "Languages",
+          "names": [
+            "German",
+            "English",
+            "Spanish",
+            "French",
+            "Italian",
+            "Japanese",
+            "Dutch",
+            "Polish",
+            "Portuguese",
+            "Turkish",
+            "Ukrainian",
+            "Arabic"
+          ]
+        },
+        {
+          "group": "Rules",
+          "names": [
+            "formatting",
+            "no unused code",
+            "a licence in every file",
+            "no new setting without a reason"
+          ]
+        }
+      ]
+    }
+  ],
+  "issues": [
+    { "number": 1140, "title": "Long station names are cut off" },
+    { "number": 1162, "title": "Nobody can see the stop button in the dark theme" },
+    { "number": 1179, "title": "After a restart Tinwave is louder than you left it" },
+    { "number": 1195, "title": "After an update Tinwave has forgotten the last station" },
+    { "number": 1204, "title": "Sleep timer cuts the news off in the middle of a word" }
+  ],
+  "details": [
+    {
+      "number": 31,
+      "branch": "boat-wake",
+      "head": "5b1e0c94d7a2f86340bd91ce7f2a6e85c30d4b17",
+      "commits": 3,
+      "about": "Each strip remembers how far it was pushed, and when. Four seconds later it slides back. A second push starts the four seconds again."
+    },
+    {
+      "number": 32,
+      "branch": "fourteen-houses",
+      "head": "c8f30a6e1d94b7257ac0e6f1839d5b42ea71c09f",
+      "commits": 5,
+      "about": "Fourteen houses, each with a front, a side and a roof. No two roofs are the same."
+    },
+    {
+      "number": 1169,
+      "branch": "long-station-names",
+      "head": "2ad97e5f048c1b6393e4da708f15c2b69e8d0a73",
+      "commits": 1,
+      "about": "Fixes #1140. A long name goes on in a second line."
+    },
+    {
+      "number": 1176,
+      "branch": "stop-button-ring",
+      "head": "91c64b0de8f2753a1f7e90ad46b3825cd05ea1f8",
+      "commits": 2,
+      "about": "Fixes #1162. The play button has a light ring in the dark theme, so stop gets the same one."
+    },
+    {
+      "number": 1183,
+      "branch": "keep-the-volume",
+      "head": "e07a3f8b5c21d6940f8ab37e6d1c94f2057be3a6",
+      "commits": 1,
+      "about": "Fixes #1179. The volume is saved whenever somebody changes it, and read again at the start."
+    },
+    {
+      "number": 1205,
+      "branch": "keep-last-station",
+      "head": "74d1be2690fa5c38e1b7042df96a8c53be20d7f4",
+      "commits": 2,
+      "about": "Fixes #1195. The last station is kept with the settings, because every update empties the cache."
+    },
+    {
+      "number": 1206,
+      "branch": "sleep-timer-fade",
+      "head": "0f86ca3d72e95b14c6a07d8ef31b592a4de7c081",
+      "commits": 1,
+      "about": "Fixes #1204. The timer fades out over ten seconds. There is no new setting for it."
+    },
+    {
+      "number": 33,
+      "branch": "take-back-31",
+      "head": "ab52f7190ce38d64b0e9715cfa283d46e97b10c5",
+      "commits": 1,
+      "about": "Takes back pull request 31."
+    }
+  ],
+  "waiting": [
+    {
+      "number": 1205,
+      "project": "tinwave",
+      "by": "woad",
+      "title": "The last station survives an update",
+      "what": "After an update Tinwave still knows which station you heard last.",
+      "issue": 1195,
+      "size": { "files": 2, "added": 38, "removed": 4 },
+      "waits": [
+        {
+          "at": "13:20",
+          "line": "Every check passed. It waits for a place.",
+          "ready": true
+        }
+      ],
+      "then": "The last station is kept with the settings now. Pull request 1205 is open."
+    },
+    {
+      "number": 1206,
+      "project": "tinwave",
+      "by": "teasel",
+      "title": "The sleep timer fades out",
+      "what": "It ends over ten seconds instead of in the middle of a word.",
+      "issue": 1204,
+      "size": { "files": 1, "added": 14, "removed": 2 },
+      "picture": "sleep-timer",
+      "waits": [
+        { "at": "15:09", "line": "Its checks haven't run yet.", "ready": false },
+        {
+          "at": "15:16",
+          "line": "38 of 61 checks so far, all passed.",
+          "ready": false
+        }
+      ],
+      "then": "The sleep timer fades out over ten seconds now. Pull request 1206 is open."
+    }
+  ],
+  "back": [
+    {
+      "number": 33,
+      "project": "foldmouth",
+      "by": "you",
+      "title": "Take back “The boat leaves a wake”",
+      "what": "The strips behind the boat stay as they were before.",
+      "takes_back": 31,
+      "line": "Ready. 4 of 4 checks passed, no conflict.",
+      "size": { "files": 3, "added": 9, "removed": 118 }
+    }
+  ]
+}

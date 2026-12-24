@@ -12,7 +12,7 @@ use axum::{
 };
 use futures_util::stream::{self, BoxStream, SelectAll, StreamExt};
 
-use super::{Shared, memory, run};
+use super::{Shared, live, memory, run};
 use crate::{
     reply::{Body, Fault, Reply},
     world,
@@ -48,6 +48,9 @@ pub(super) async fn subscribe(
     }
     if request.memory {
         sources.push(memory::follow(s.clone()));
+    }
+    if request.pulls {
+        sources.push(live::pulls::follow(s.clone()));
     }
     if request.checkpoints {
         sources.push(

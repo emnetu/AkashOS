@@ -3,19 +3,11 @@
 
 use std::cmp::Reverse;
 
-use akash_proto::{QuestionId, QuestionState, Run, RunAnswer, RunReply, RunState};
+use akash_proto::{QuestionId, QuestionState, Run, RunAnswer, RunReply};
 use leptos::prelude::*;
 
 use super::{Asked, Crew, question};
 use crate::world::keys;
-
-fn open(run: &Run) -> bool {
-    run.state == RunState::NeedsYou
-        && run
-            .question
-            .as_ref()
-            .is_some_and(|q| q.state == QuestionState::Open)
-}
 
 fn same(a: &Run, b: &Run) -> bool {
     let (Some(left), Some(right)) = (&a.question, &b.question) else {
@@ -30,7 +22,10 @@ fn same(a: &Run, b: &Run) -> bool {
 }
 
 pub(super) fn waiting(runs: &[Run]) -> Vec<Vec<&Run>> {
-    let mut asking: Vec<_> = runs.iter().filter(|run| open(run)).collect();
+    let mut asking: Vec<_> = runs
+        .iter()
+        .filter(|run| question::waiting(run).is_some())
+        .collect();
     asking.sort_by_key(|run| run.question.as_ref().map(|q| q.asked_ms));
     let mut groups: Vec<Vec<&Run>> = Vec::new();
     for run in asking {
@@ -94,7 +89,7 @@ impl Group {
                 question_id: id.clone(),
                 answer: reply.clone(),
             };
-            (open(run)
+            (question::waiting(run).is_some()
                 && (asked == &self.lead || same(lead, run))
                 && question::valid(asked.find(runs)?, &answer))
             .then_some(answer)
@@ -151,22 +146,21 @@ pub(super) fn others(crew: Crew, group: &Group) -> AnyView {
                     };
                     Some((
                         crew.name(run),
-                        run.task.clone(),
-                        clock.stamp(run.started_ms),
+                        run.run_id.clone(),
                         q.doing.0.clone(),
-                        q.waiting.0.clone(),
+                        question::waiting(run).map(|q| q.waiting.0.clone()),
                         when,
                     ))
                 })
             });
             view! {
                 <li>{move || match now.get() {
-                    Some((name, task, began, doing, waiting, when)) => view! {
+                    Some((name, id, doing, waiting, when)) => view! {
                         <strong>{name}</strong> " " <small>{when}</small>
                         <q dir="auto">{doing}</q>
                         {crew.sample.is_none().then(|| view! {
-                            <p>"At " {began} " you said: " <bdi>{task}</bdi></p>
-                            <q dir="auto">{waiting}</q>
+                            {crew.find(&id).map(|run| crew.task(&run))}
+                            {waiting.map(|why| view! { <q dir="auto">{why}</q> })}
                         })}
                     }.into_any(),
                     None => "That question isn’t here any more.".into_any(),

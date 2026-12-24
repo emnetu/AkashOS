@@ -15,7 +15,7 @@ use leptos::{
 use serde::{Serialize, de::DeserializeOwned};
 use web_sys::AbortController;
 
-use super::{Book, Filter, Pending, TITLE, paused, place};
+use super::{Book, Draft, Filter, Pending, TITLE, Transfer, files, paused, place};
 use crate::{
     canvas::cards::format::Clock,
     live,
@@ -26,7 +26,7 @@ use crate::{
     },
 };
 
-type Reading<T> = ReadSignal<Option<Result<Arc<T>, String>>>;
+pub(super) type Reading<T> = ReadSignal<Option<Result<Arc<T>, String>>>;
 
 #[component]
 pub fn SettingLine() -> impl IntoView {
@@ -123,10 +123,15 @@ pub(super) fn draw(book: Book, thing: Thing) -> AnyView {
     view! {
         <div class="w-system-changes">
             {move || match (book.pending.get(), is_off.get()) {
-                (Some(draft), _) => consent(book, thing, Some(draft)),
-                (None, None) => looking(),
-                (None, Some(true)) if !is_cited.get() => consent(book, thing, None),
-                _ => list(book, thing, status),
+                (Some(Pending::Consent(draft)), _) => consent(book, thing, Some(draft)),
+                (Some(Pending::Preview(file)), _) => files::review(book, file),
+                (_, None) => looking(),
+                (Some(Pending::Focus(Transfer::Import)), Some(true)) => {
+                    consent(book, thing, Some(Draft::default()))
+                }
+                (_, Some(true)) if !is_cited.get() => consent(book, thing, None),
+                (Some(Pending::Focus(first)), _) => list(book, thing, status, Some(first)),
+                (None, _) => list(book, thing, status, None),
             }}
         </div>
     }
@@ -148,28 +153,41 @@ fn looking() -> AnyView {
     view! { <p class="w-system-note" role="status">"Looking…"</p> }.into_any()
 }
 
-/// The question before memory is turned on: with a sentence to remember, or by itself.
-fn consent(book: Book, thing: Thing, draft: Option<Pending>) -> AnyView {
+/// The question before memory is turned on: with a sentence to remember, for a file, or by itself.
+fn consent(book: Book, thing: Thing, draft: Option<Draft>) -> AnyView {
     let world = book.world;
     let resume = draft.as_ref().and_then(|draft| draft.resume);
     let first = resume.is_none();
-    let question = match &draft {
-        None => "Memory is off. Turn it on?",
-        Some(_) if first => "Turn on memory and remember this?",
-        Some(_) => "Resume memory and remember this?",
+    let has_fact = draft.as_ref().map(|draft| draft.fact.is_some());
+    let question = match (has_fact, first) {
+        (None, _) => "Memory is off. Turn it on?",
+        (Some(true), true) => "Turn on memory and remember this?",
+        (Some(true), false) => "Resume memory and remember this?",
+        (Some(false), true) => "Turn on memory to import a file?",
+        (Some(false), false) => "Resume memory to import a file?",
+    };
+    let yes = match (has_fact, first) {
+        (_, true) => "Only when I say so",
+        (Some(true), false) => "Resume and remember",
+        (_, false) => "Resume memory",
     };
     let has_draft = draft.is_some();
-    let sentence = draft.map(|Pending { fact, .. }| {
-        view! {
+    let about = draft.map(|draft| match draft.fact {
+        Some(fact) => view! {
             <p dir="auto" style:overflow-wrap="anywhere">{fact.sentence}</p>
             <small>{move || place(world, &fact.scope)}</small>
         }
+        .into_any(),
+        None => view! {
+            <p>"Then choose Import to pick a file. You can review it before saving anything."</p>
+        }
+        .into_any(),
     });
     view! {
         <div class="w-system-lines">
             <section class="w-system-row" aria-labelledby="remember-question">
                 <strong id="remember-question">{question}</strong>
-                {sentence}
+                {about}
                 <p class="w-system-beside">
                     "AkashOS keeps your words, the date and the project encrypted on this computer. Nothing "
                     "leaves it unless you use a connected AI, which may see relevant memories when it answers."
@@ -202,7 +220,7 @@ fn consent(book: Book, thing: Thing, draft: Option<Pending>) -> AnyView {
                         on:keydown=move |event| if event.repeat() { event.prevent_default(); }
                         on:click=move |_| book.enable(false)
                     >
-                        {if first { "Only when I say so" } else { "Resume and remember" }}
+                        {yes}
                     </button>
                     {has_draft.then(|| view! {
                         <button class="link" disabled=move || book.saving.get() on:click=move |_| world.close(thing)>
@@ -216,7 +234,12 @@ fn consent(book: Book, thing: Thing, draft: Option<Pending>) -> AnyView {
     .into_any()
 }
 
-fn list(book: Book, thing: Thing, status: Reading<MemoryStatus>) -> AnyView {
+fn list(
+    book: Book,
+    thing: Thing,
+    status: Reading<MemoryStatus>,
+    first: Option<Transfer>,
+) -> AnyView {
     let rows: Reading<Vec<Memory>> = read(book, "/api/memory/search", move || MemoryQuery {
         words: book.filter.with(|filter| filter.words.clone()),
         scope: None,
@@ -282,7 +305,7 @@ fn list(book: Book, thing: Thing, status: Reading<MemoryStatus>) -> AnyView {
         <Show when=move || has_field.get()>
             <input
                 class="field"
-                data-first
+                data-first=first.is_none()
                 data-field="memories"
                 type="text"
                 autocomplete="off"
@@ -332,6 +355,7 @@ fn list(book: Book, thing: Thing, status: Reading<MemoryStatus>) -> AnyView {
                 <button class="link" on:click=reset>"Show all memories"</button>
             </Show>
         </div>
+        {files::controls(book, first, status)}
         <div class="w-system-lines" aria-label="Memories">
             {reading}
             {move || {
@@ -352,8 +376,8 @@ fn origin(source: &MemorySource) -> &'static str {
         MemorySource::Correction => "You corrected this",
         MemorySource::Noticed { .. } => "A guess from your words",
         MemorySource::ConfirmedGuess => "You confirmed this",
-        MemorySource::Import { guessed: true } => "Imported guess",
-        MemorySource::Import { guessed: false } => "Imported",
+        MemorySource::Import { guessed: true } => "A guess from a file",
+        MemorySource::Import { guessed: false } => "From a file",
     }
 }
 
