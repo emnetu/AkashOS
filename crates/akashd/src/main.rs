@@ -55,7 +55,11 @@ async fn run() -> anyhow::Result<()> {
         kernel = kernel.with_surface(folder.unwrap_or("crates/akash-surface/dist".into()));
         Surface::Folder
     };
-    akashd::serve(Arc::new(kernel), surface, stopped()).await
+    let sample = match std::env::var("AKASH_SAMPLE_DAY") {
+        Ok(moment) if !moment.trim().is_empty() => Some(moment.parse()?),
+        _ => None,
+    };
+    akashd::serve(Arc::new(kernel), surface, sample, stopped()).await
 }
 
 /// Ctrl-C, or the system asking politely. In a container this process is the first one,

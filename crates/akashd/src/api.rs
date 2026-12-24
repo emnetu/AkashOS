@@ -125,6 +125,9 @@ struct Local {
 async fn boot(State(services): Shared, Query(local): Query<Local>) -> Reply<Json<Boot>> {
     let providers = services.agent.providers().await;
     wait(services, move |services| {
+        if let Some(day) = services.runs.day() {
+            day.opens(local.utc_offset_min);
+        }
         // A person whose sample world failed can still reach everything else.
         if let Err(error) = services.fs.prepare_sample_world(local.utc_offset_min) {
             tracing::error!(%error, "could not prepare the sample world");
