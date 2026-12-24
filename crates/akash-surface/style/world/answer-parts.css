@@ -21,6 +21,7 @@
 
   .says { font:var(--weight-name) var(--size-name)/var(--leading-name) var(--voice); font-variant-numeric:lining-nums; text-wrap:balance; }
   h3.says { margin:0; }
+  .says .link { display:inline; font:inherit; text-align:left; white-space:normal; }
   .about { display:grid; margin-top:var(--space-1); color:var(--quiet); font-size:var(--size-control); line-height:var(--leading-rail); }
   .about > * { grid-area:1/1; }
   .about output { visibility:hidden; display:flex; align-items:center; gap:var(--space-2); min-width:0; color:var(--action); }
@@ -47,7 +48,7 @@
   .part .grains .chosen { fill:var(--action); fill-opacity:1; stroke:var(--action); stroke-width:4; opacity:1; pointer-events:none; }
   .reading [data-reads] { cursor:pointer; }
   .at { position:absolute; transform:translateX(-50%); color:var(--quiet); font-size:var(--size-meta); line-height:var(--leading-rail); white-space:nowrap; text-align:center; font-variant-numeric:lining-nums tabular-nums; }
-  .at.from { transform:none; text-align:left; }
+  .at.from { transform:translateX(0); text-align:left; }
   .at.to { transform:translateX(-100%); text-align:right; }
   .at.value, .at .value, .at b { color:var(--ink); font-size:var(--size-body); font-weight:var(--weight-action); }
   .at.wide { white-space:normal; width:12em; text-wrap:balance; }
@@ -112,6 +113,59 @@
   .several.reading .moved { opacity:.45; }
   .axis-of { position:relative; grid-column:3; height:calc(var(--size-body) * 1.6); border-radius:var(--radius-mark); touch-action:pan-y; }
   .several.reading .named { visibility:hidden; }
+  /* What is on. A day is a line of hours, and something on it a stroke as long as it takes, with
+     its words where it begins. They move to the left when they need more room. */
+  .schedule { --beside:0px; --above:var(--space-2-half); }
+  .schedule[data-dated] { --beside:calc(132px + var(--space-6)); }
+  .schedule > header:not(:empty) { margin-bottom:var(--space-3); }
+  .hours-of { position:relative; height:calc(var(--size-body) * 1.6); margin-left:var(--beside); }
+  .hours-of .at { left:calc(var(--at) * 100%); bottom:0; }
+  .day-of { position:relative; padding-left:var(--beside); }
+  .day-of + .day-of { margin-top:var(--space-4); }
+  /* What is at the first line of the day stands beside its name. */
+  .date-of { position:absolute; left:0; top:calc(var(--above) - .12em); margin:0; font:inherit; color:var(--quiet); font-size:var(--size-control); line-height:var(--leading-rail); }
+  .date-of b { display:block; color:var(--ink); font:var(--weight-name) var(--size-project)/var(--leading-name) var(--voice); }
+  .day-of li { position:relative; display:flex; align-items:flex-end; container-type:inline-size; padding:var(--above) 0 var(--space-2); }
+  .day-of li::after { content:""; position:absolute; inset:auto 0 0; height:var(--space-1); border-bottom:var(--hairline) solid var(--edge); background:repeating-linear-gradient(to right,var(--edge) 0 1px,transparent 1px calc(100% / var(--hours))); }
+  .stretch { position:absolute; z-index:1; left:calc(var(--from) * 100%); bottom:-1px; width:calc(var(--long) * 100%); min-width:5px; height:3px; border-radius:2px; background:linear-gradient(to right,var(--faint) calc(var(--passed) * 100%),var(--ink) 0); }
+  .day-of[data-now] li::before { content:""; position:absolute; z-index:2; left:calc(var(--now) * 100%); bottom:-4px; width:1.5px; height:11px; background:var(--ink); }
+  .day-of .before { position:relative; flex:0 1 calc(var(--from) * 100%); align-self:stretch; min-width:0; color:var(--quiet); font-size:var(--size-control); line-height:var(--leading-rail); }
+  /* One line high. What doesn't fit beside the empty box goes to the next line, which can't be seen. */
+  .day-of .before > span { position:absolute; left:calc(var(--since) * 100cqw); right:var(--space-3); bottom:0; display:flex; flex-wrap:wrap; justify-content:center; height:1lh; overflow:hidden; white-space:nowrap; }
+  .day-of .before > span::before { content:""; height:1lh; }
+  .day-of .words { flex:0 1000 auto; min-width:min(100%,calc(var(--least) * .48em)); max-width:min(100%,26em); }
+  .day-of .words .link { font-weight:var(--weight-action); line-height:var(--leading-compact); }
+  .day-of .words p { margin:2px 0 0; color:var(--body); font-size:var(--size-control); line-height:var(--leading-rail); }
+  .day-of .words p:first-of-type { color:var(--quiet); }
+  .day-of .words b { margin-right:var(--space-2); color:var(--body); font-weight:var(--weight-body); font-variant-numeric:lining-nums tabular-nums; }
+  .day-of [data-over] :is(.words .link,.words b,.words p) { color:var(--quiet); }
+  .day-of [data-over] .link:hover { color:var(--action-hover); }
+  .day-of li:has(:focus-visible) .words { border-radius:var(--radius-mark); }
+  /* The only one on its day has nothing to be compared with. */
+  .schedule[data-plain] { --above:0px; }
+  .schedule[data-plain] :is(.hours-of,.before,.stretch) { display:none; }
+  .schedule[data-plain] li { padding-bottom:0; }
+  .schedule[data-plain] li::after { display:none; }
+  @media (max-height:865px) {
+    .schedule:not([data-plain]) { --above:var(--space-2); }
+    .day-of + .day-of { margin-top:var(--space-2); }
+    .day-of li { padding-bottom:6px; }
+  }
+
+  /* One whole appointment: what was written, who comes, and where it is in its day. */
+  .invited { display:grid; grid-template-columns:auto auto minmax(0,1fr); column-gap:var(--space-5); list-style:none; margin:var(--space-4) 0 0; padding:0; }
+  .invited li { display:grid; grid-column:1/-1; grid-template-columns:subgrid; align-items:baseline; padding-block:var(--space-2); }
+  .invited li + li { border-top:var(--hairline) solid var(--rule); }
+  .invited b { color:var(--ink); font-weight:var(--weight-action); }
+  .invited span { color:var(--body); }
+  .invited small { color:var(--quiet); font-size:var(--size-control); overflow-wrap:anywhere; }
+  @container window (width < 40em) {
+    .invited { grid-template-columns:auto minmax(0,1fr); }
+    .invited small { grid-column:1/-1; }
+  }
+  .w-answer-letter > .schedule { margin-top:var(--space-5); }
+  .w-answer-letter > .schedule + .line { margin-top:var(--space-6); }
+  .w-answer-letter .day-of .words b { color:var(--ink); font-size:var(--size-body); }
   /* Pictures. Each keeps its proportions, so those of a row are equally high. An open one is
      large, and the others stay above it in one small row. */
   .pictures { --between:12px; }
@@ -183,6 +237,7 @@
   .table td .link { font-weight:var(--weight-action); overflow-wrap:anywhere; }
   .table td.short { white-space:nowrap; }
   .table td.short .link { white-space:inherit; }
+  .table td.short small[data-long] { white-space:normal; }
   .table td.sorted { color:var(--ink); font-weight:var(--weight-action); }
   .table td code { font-size:var(--size-control); overflow-wrap:anywhere; }
   .table td small { display:block; font-size:var(--size-meta); }
@@ -375,8 +430,13 @@
   /* Beside your work: 420 px and less. Measured in text, so larger text gets this form earlier. */
   @container (max-width:22em) { .at.near { display:none; } }
   @container (max-width:44em) { .daily .long { font-size:var(--size-meta); } }
-  /* Pictures need more room than words. */
+  @container (max-width:44em) { .hours-of [data-near] { display:none; } }
+  /* Pictures and hours need more room than words. */
   @container (max-width:36em) {
+    .schedule[data-dated] { --beside:0px; }
+    .hours-of { margin-bottom:var(--space-3); }
+    .date-of { position:static; }
+    .date-of b { display:inline; }
     .albums[data-named] .album { display:block; }
     .albums[data-named] { gap:var(--space-5); }
     .album .named { margin-bottom:var(--space-2); }

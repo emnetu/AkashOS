@@ -1,6 +1,7 @@
 /* The asking field with what it finds, and what was just done. */
 
-/* At rest it is two words. Asked, it is a line to write on, and what it finds lies above. */
+/* At rest it is two words. With something written there it is a line, and what it finds lies
+   above. What was asked stays on that line for as long as somebody is at the answer. */
 .w-ask {
   --ask-width: min(max(610px, 40 * var(--size-body)), 92vw);
 }
@@ -34,15 +35,19 @@
   cursor: pointer;
 }
 
-.w-ask[data-open] .w-ask-line {
+.w-ask:is([data-open], [data-holds]) .w-ask-line {
   width: var(--ask-width);
   max-width: 100%;
   padding: 3px 0 6px;
-  border-bottom: 1px solid var(--focus);
+  border-bottom: 1px solid var(--edge);
   cursor: text;
 }
 
-.w-ask[data-open] input {
+.w-ask .w-ask-line:focus-within {
+  border-bottom-color: var(--focus);
+}
+
+.w-ask:is([data-open], [data-holds]) input {
   flex: 1;
   color: var(--ink);
   font-size: var(--size-name);
@@ -50,12 +55,23 @@
   cursor: text;
 }
 
-.w-ask[data-open] .w-ask-line kbd {
+.w-ask:is([data-open], [data-holds]) .w-ask-line kbd {
   display: none;
 }
 
-.w-ask[data-open] .w-ask-line > svg {
+/* The sign keeps its room, so the words don't move when there is nothing left to send. */
+.w-ask:is([data-open], [data-holds]) .w-ask-line > svg {
   display: block;
+}
+
+.w-ask:not([data-open]) .w-ask-line > svg {
+  visibility: hidden;
+}
+
+/* The question stands in the field. Its answer keeps the line free, so nothing moves when
+   somebody writes something else there. */
+.w-thing[data-asks] [data-asked] {
+  visibility: hidden;
 }
 
 .w-ask-more {

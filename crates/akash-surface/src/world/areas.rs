@@ -141,6 +141,15 @@ pub fn things_in(world: World, place: Place) -> Vec<New> {
     things
 }
 
+/// The question that a thing answers, letter by letter. While somebody is at the answer, it
+/// stands in the asking field, and `[data-asked]` in the answer is hidden.
+pub fn asks(thing: Thing) -> Option<String> {
+    match thing.body.get_value() {
+        Body::Answer(body) => body.question(),
+        _ => None,
+    }
+}
+
 /// Whether this has done its part and needs nobody. As soon as nobody's work moves for that,
 /// it gives its column away and stands small at the foot of its project, with its title and its
 /// line. Whoever goes into it has it beside the work again.

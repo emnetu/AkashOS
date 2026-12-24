@@ -154,6 +154,23 @@ fn a_few_agents_are_told_apart_in_words() {
 }
 
 #[test]
+fn only_an_agent_below_another_one_reports_to_it() {
+    let one = |name| run(name, RunState::Reported, 2, &[(at(0, 1, 0), Finished)]);
+    let mut below = one("Bo");
+    below.run.under = Some(RunId("ada".into()));
+    let view = shown(agents(Some(Day::LastNight), &[one("Ada"), below], CLOCK));
+    let says = "Two agents worked. One has reported to its agent, one is done.";
+    assert_eq!(view.title, says);
+    let rows = view.evidence.unwrap().records;
+    let did = |at: usize| rows[at].known(FieldName::Did).cloned();
+    let words = |text: &str| Some(Value::Words(text.into()));
+    assert_eq!(
+        [did(0), did(1)],
+        [words("Reported to its agent"), words("Done")]
+    );
+}
+
+#[test]
 fn what_the_person_did_with_it_is_not_the_agents_work() {
     let noon = (at(-1, 13, 0), Finished);
     let put_in = (at(0, 1, 30), Applied);

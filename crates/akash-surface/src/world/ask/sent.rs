@@ -1,22 +1,32 @@
-//! What was asked stays in sight. The words stand in the field until their answer has its
-//! place, and in that same frame they stand above it. Nothing crosses the window in between:
-//! what lies there is what somebody is about to read.
+//! What was asked stays where it was written. The words stand in the field from `Enter` on,
+//! and go on standing there for as long as somebody is at their answer. The answer opens above
+//! and doesn't say them again, so they are neither wiped nor brought back.
+//!
+//! What somebody writes comes first. No answer, however late, takes a draft or the caret away.
 
 use std::time::Duration;
 
-use leptos::{prelude::*, task::tick};
-use wasm_bindgen_futures::spawn_local;
-use web_sys::Element;
+use akash_proto::{Deed, Offer};
+use leptos::prelude::*;
 
 use super::Asking;
-use crate::world::state::Thing;
+use crate::world::{
+    areas,
+    deeds::Said,
+    state::{Thing, World},
+};
 
-/// An answer has its place long before that. If there is none, the field is free again.
+/// An answer has its place long before that. If there is none, the words are a draft again.
 const GIVES_UP: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
 pub struct Sent {
+    /// The words in the field are on their way to whoever answers.
     pub waits: RwSignal<bool>,
+    /// What stands above the field because nothing answers them.
+    pub missed: RwSignal<Option<Said>>,
+    /// The line that sent them, to be taken once more.
+    pub(super) line: StoredValue<Option<Offer>>,
     /// How often something was sent.
     count: StoredValue<u32>,
 }
@@ -25,16 +35,39 @@ impl Sent {
     pub fn new() -> Self {
         Self {
             waits: RwSignal::new(false),
+            missed: RwSignal::new(None),
+            line: StoredValue::new(None),
             count: StoredValue::new(0),
         }
+    }
+
+    /// Whether the words stand there as they were sent, and nobody has touched them since.
+    pub(super) fn rests(&self) -> bool {
+        self.waits.get_untracked() || self.missed.with_untracked(Option::is_some)
+    }
+
+    /// Whether this is what the words in the field asked. The chosen line can say it in other
+    /// words than those that were typed.
+    pub(super) fn asked(&self, question: &str) -> bool {
+        self.line
+            .with_value(|line| match line.as_ref().map(|line| &line.deed) {
+                Some(
+                    Deed::Ask { request: asked }
+                    | Deed::AskProject {
+                        question: asked, ..
+                    },
+                ) => asked == question,
+                _ => false,
+            })
     }
 }
 
 impl Asking {
-    /// The words are on their way to whoever answers. They still stand in the field, and
-    /// everything that was above them is gone.
+    /// The words are on their way. They stay in the field with the caret, and only what was
+    /// above them goes.
     pub(super) fn send(&self) {
-        let (asking, sent) = (*self, self.sent);
+        let sent = self.sent;
+        sent.missed.set(None);
         sent.waits.set(true);
         self.open.set(false);
         sent.count.update_value(|count| *count += 1);
@@ -42,56 +75,70 @@ impl Asking {
         set_timeout(
             move || {
                 if sent.waits.get_untracked() && sent.count.get_value() == count {
-                    asking.close();
+                    sent.waits.set(false);
                 }
             },
             GIVES_UP,
         );
     }
 
-    /// Something has just got its place. If it says what stands in the field, the words go on
-    /// there.
+    /// An answer has just got its place. If the words in the field are what it answers, they
+    /// are its question from now on, and no draft. An answer to something asked earlier leaves
+    /// them alone.
     pub fn answered(&self, thing: Thing) {
-        if !self.sent.waits.get_untracked() {
-            return;
-        }
-        let (asking, count) = (*self, self.sent.count.get_value());
-        spawn_local(async move {
-            // By then the page has it as well.
-            tick().await;
-            let line = document()
-                .get_element_by_id(&format!("thing-{}", thing.key))
-                .and_then(|answer| answer.query_selector("[data-asked]").ok().flatten());
-            let words = asking.text.get_untracked();
-            let is_said = |line: &Element| {
-                let said = line.text_content();
-                said.is_some_and(|said| said.trim() == words.trim())
-            };
-            if let Some(line) = line.filter(is_said) {
-                asking.hands_over(line, count);
-            }
-        });
-    }
-
-    /// The field is free in the frame in which the words can be read above the answer: never
-    /// twice, and never nowhere. An answer beside the window comes into sight first.
-    fn hands_over(self, line: Element, count: u32) {
-        let sent = self.sent;
-        if !sent.waits.get_untracked() || sent.count.get_value() != count {
-            return;
-        }
-        if is_in_window(&line) {
+        if !self.open.get_untracked() && areas::asks(thing).is_some_and(|it| self.sent.asked(&it)) {
             self.close();
-        } else {
-            request_animation_frame(move || self.hands_over(line, count));
         }
     }
-}
 
-fn is_in_window(line: &Element) -> bool {
-    let at = line.get_bounding_client_rect();
-    let within = |start: f64, length: i32| (0.0..f64::from(length)).contains(&start);
-    document().document_element().is_some_and(|page| {
-        within(at.x(), page.client_width()) && within(at.y(), page.client_height())
-    })
+    /// The question of the answer somebody is at. It stands in the field until something else
+    /// is written there.
+    pub fn question(&self, world: World) -> Option<String> {
+        if self.open.get() || !self.text.with(String::is_empty) {
+            return None;
+        }
+        areas::asks(world.thing(world.at.get().thing?)?)
+    }
+
+    /// Whether the field shows the question of this answer, which then doesn't say it too.
+    pub fn shows(&self, world: World, thing: Thing) -> bool {
+        if world.at.get().thing != Some(thing.key) {
+            return false;
+        }
+        areas::asks(thing).is_some_and(|asked| {
+            let text = self.text.get();
+            match text.is_empty() {
+                true => !self.open.get(),
+                false => text == asked && self.given.get() == asked,
+            }
+        })
+    }
+
+    /// Whether somebody writes the next thing already when what they asked for last opens. What
+    /// comes from the service is never there at once.
+    pub fn is_ahead_of(&self, thing: Thing) -> bool {
+        let comes_late = || matches!(thing.body.get_value(), areas::Body::Answer(_));
+        self.open.get_untracked() && comes_late()
+    }
+
+    /// Nothing answers this question. A line above the field says so and where was looked,
+    /// with at most one thing to press. Nothing else moves, and the words are still there to
+    /// be changed or sent again. `false` if somebody writes something else by now, who then
+    /// doesn't hear of it here.
+    #[allow(dead_code, reason = "called by the answers as soon as they have it")]
+    pub fn tells(&self, question: &str, said: Said) -> bool {
+        let stands = !self.open.get_untracked() && self.sent.asked(question);
+        if stands {
+            self.sent.waits.set(false);
+            self.sent.missed.set(Some(said));
+        }
+        stands
+    }
+
+    /// What stands beside a miss was pressed. The words wait for what comes of it.
+    pub fn goes_further(&self) {
+        if self.sent.missed.with_untracked(Option::is_some) {
+            self.send();
+        }
+    }
 }

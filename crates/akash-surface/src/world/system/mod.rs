@@ -29,9 +29,7 @@ mod versions;
 
 use std::collections::HashMap;
 
-use akash_proto::{
-    Deed, Item, ItemId, MachineQuestion, Offer, PastChange, ProviderId, RestoreProject,
-};
+use akash_proto::{Deed, ItemId, MachineQuestion, Offer, PastChange, ProviderId, RestoreProject};
 use akash_space::Size;
 use leptos::prelude::*;
 
@@ -137,12 +135,6 @@ pub fn gone(world: World) -> ReadSignal<HashMap<ItemId, PastChange>> {
         Saving::of(world).look_in_bin();
     }
     bin.items.read_only()
-}
-
-/// The last item that was put back to how it was, as it is now.
-#[allow(dead_code)]
-pub fn put_back(world: World) -> ReadSignal<Option<Item>> {
-    Bin::of(world).put_back.read_only()
 }
 
 pub fn wants(world: World, request: &mut StreamRequest) {
