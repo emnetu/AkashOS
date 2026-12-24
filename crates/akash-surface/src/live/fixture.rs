@@ -386,6 +386,7 @@ fn nothing() -> AgentEvent {
             title: "Not in this preview".into(),
             detail: "Try asking about replies, today's plans or the Tokyo deck.".into(),
             can_compose_locally: false,
+            next: None,
         },
     }
 }

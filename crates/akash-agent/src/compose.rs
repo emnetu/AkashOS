@@ -181,6 +181,7 @@ impl Answer {
             title,
             detail: detail.into(),
             can_compose_locally: false,
+            next: None,
         }
     }
 

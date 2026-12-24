@@ -419,5 +419,6 @@ fn notice(reason: NoticeReason, detail: &str, can_compose_locally: bool) -> Noti
         title: title.into(),
         detail: detail.into(),
         can_compose_locally,
+        next: None,
     }
 }
