@@ -113,7 +113,9 @@ fn cli_command(home: Option<&Path>) -> Command {
     #[cfg(windows)]
     {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        // Closing a console reaches every process attached to it, even in another group.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     }
     command.env_clear();
     let inherit = |key| env::var_os(key).map(|value| (key, value));

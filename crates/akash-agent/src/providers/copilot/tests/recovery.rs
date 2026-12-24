@@ -27,6 +27,10 @@ async fn after_a_power_cut_only_names_from_before_startup_are_deleted_even_signe
         let next = Agent::new(fs, reboot).unwrap();
         next.disconnect(ProviderId::Copilot).await.unwrap();
         assert_eq!(recorded(&next), HashSet::from([ours.clone()]));
+        // Even with a real deletion to make, never send a prefix the CLI could resolve.
+        for id in [&FOREIGN[..8], "not-a-uuid"] {
+            next.fs.set_record(CONVERSATIONS, id, b"").unwrap();
+        }
         let before = cli.state().calls.len();
         next.clean_up();
         // Even before the background task runs, new conversations are out of scope.
@@ -43,7 +47,7 @@ async fn after_a_power_cut_only_names_from_before_startup_are_deleted_even_signe
 }
 
 #[tokio::test(start_paused = true)]
-async fn no_names_or_only_damaged_names_never_start_copilot() {
+async fn empty_lists_damaged_names_and_uuid_prefixes_never_start_copilot() {
     let cli = StandIn::new(&[]);
     cli.state.lock().unwrap().kept.insert(FOREIGN.into());
     for damaged in [false, true] {

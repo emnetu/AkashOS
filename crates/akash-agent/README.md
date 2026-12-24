@@ -97,7 +97,9 @@ timeout or cancellation. An unconfirmed deletion is reported to a listening
 window, even alongside another failure. On shutdown `Agent::close_questions`
 waits for deletion of empty and used question sessions, project runs'
 conversations and those used for noticing. The CLI runs in its own process
-group so Ctrl+C lets AkashOS finish that cleanup.
+group so Ctrl+C lets AkashOS finish that cleanup. On Windows it also runs
+without sharing the service's console, so closing the window doesn't kill
+the CLI before it can delete the conversations.
 
 After a crash or unconfirmed deletion, `Agent::clean_up` reads the outstanding
 IDs before requests are accepted. In the background it asks the CLI to
