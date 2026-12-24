@@ -295,7 +295,66 @@ fn what_is_said_is_offered_and_what_only_sounds_like_it_is_not() {
     );
 }
 
-/// About forty questions of developers about their own project, and those that only sound like it.
+#[test]
+fn no_match_has_no_project_action_or_suggestion() {
+    let agent = Agent::new(
+        planted(TODAY),
+        Arc::new(MemoryKernel::new(TODAY.now).unwrap()),
+    )
+    .unwrap();
+    for query in [
+        "Who is the ruler of Asturias?",
+        "Which gate does the flight to Tokyo leave from?",
+        "what's on 8621",
+        "Unread email from Orellan about the launch",
+        "tasks about wisteria",
+        "How many preorders did we get in Quenvale this week?",
+        "Hinge drawing rev Z",
+        "notes about sleep.toml",
+        "Press kit --monochrome",
+    ] {
+        let request = AskRequest {
+            ask: Ask::Request {
+                request: query.into(),
+            },
+            utc_offset_min: TODAY.offset,
+            compose_locally: false,
+            beside: None,
+            memory: None,
+        };
+        // Stop before any provider could be called. A miss must never prepare a model turn.
+        let found = agent.found(&request, Some(ProviderId::Gpt), &mut Timing::default());
+        assert!(
+            matches!(
+                found,
+                Err(Notice {
+                    reason: NoticeReason::NothingFound,
+                    ..
+                })
+            ),
+            "{query}"
+        );
+        for at in ["", "harbor"] {
+            let here = here(at);
+            let request = GlanceRequest {
+                query: query.into(),
+                utc_offset_min: TODAY.offset,
+                at: here.at.clone(),
+                ..GlanceRequest::default()
+            };
+            let glance = agent
+                .glance(&request, here, &files, &|| {
+                    panic!("unrelated reader: {query}")
+                })
+                .unwrap();
+            assert!(glance.offers.is_empty(), "{query}: {:?}", glance.offers);
+            assert!(glance.hits.is_empty(), "{query}: {:?}", glance.headline);
+            assert!(glance.suggestions.is_empty(), "{query}");
+        }
+    }
+}
+
+/// Questions about an open project and those that only sound like it.
 #[test]
 fn a_question_about_the_project_goes_to_whoever_can_read_it() {
     let text = match std::env::var("AKASH_PROJECT_QUESTIONS") {

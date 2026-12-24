@@ -32,9 +32,6 @@
 [harbor] what's the difference between lib.rs and main.rs => ask harbor; ask
 [harbor] how are settings saved => ask harbor; ask
 [harbor] which crate parses the arguments => ask harbor; ask
-[harbor] what would it take to support refunds => ask harbor; ask
-[harbor] should the total include tax => ask harbor; ask
-[harbor] are the prices in cents => ask harbor; ask
 [harbor] when does the session expire => ask harbor; ask
 [harbor] what triggers a rebuild => ask harbor; ask
 [harbor] I don't get how the deeds are ordered => ask harbor; ask
@@ -84,15 +81,20 @@ How does the board decide which ferries to show? => nothing
 [harbor] who still owes me an answer => nothing
 [harbor] what's the library nagging me about => nothing
 
-## one thing of theirs explains it, but the project may have it as well
-[harbor] when is the launch => ask; ask harbor
-[harbor] who is coming to the launch => ask; ask harbor
-[harbor] when do I fly home => ask; ask harbor
-[harbor] what time is the dentist => ask; ask harbor
-[harbor] what's the final headcount for the hall => ask; ask harbor
-[harbor] what's in the press kit => ask; ask harbor
+## No file in Harbor or word about software ties these questions to it
+[harbor] what would it take to support refunds => nothing
+[harbor] should the total include tax => nothing
+[harbor] are the prices in cents => nothing
+[harbor] when is the launch => nothing
+[harbor] who is coming to the launch => nothing
+[harbor] when do I fly home => nothing
+[harbor] what time is the dentist => nothing
+[harbor] what's the final headcount for the hall => nothing
+[harbor] what's in the press kit => nothing
+[harbor] where does the price come from => nothing
+
+## The checkout is also the name of a file here
 [harbor] what broke the checkout => ask; ask harbor
-[harbor] where does the price come from => ask; ask harbor
 
 ## something to be done is no question
 [harbor] can you order me a pizza => can't order things yet

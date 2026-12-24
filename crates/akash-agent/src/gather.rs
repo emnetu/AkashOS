@@ -174,8 +174,7 @@ impl Answer {
             named.to_vec()
         };
         let found = if named.is_empty() {
-            let found = finder.answer(&mut intent, recent);
-            finder.unsaid(request, &intent, found)
+            finder.answer(request, &mut intent, recent)
         } else {
             Found {
                 groups: by_kind(world, named, &Clause::default()),
@@ -277,7 +276,10 @@ impl Answer {
     /// Whether there is anything a model could add. It cannot do what AkashOS cannot, and
     /// what is only a guess did not match, so it stays here.
     pub fn stays_local(&self) -> bool {
-        let settled = matches!(self.gap, Some(Gap::Cannot(_) | Gap::Unknown));
+        let settled = matches!(
+            self.gap,
+            Some(Gap::Cannot(_) | Gap::Unknown | Gap::Unmatched(_))
+        );
         let settled = settled || self.intent.deed.is_some();
         self.hits.is_empty() || self.guess || settled
     }
@@ -478,11 +480,23 @@ impl Found {
 }
 
 impl Finder<'_> {
-    pub fn answer(&self, intent: &mut Intent, recent: Option<&Recent>) -> Found {
+    fn answer(&self, request: &str, intent: &mut Intent, recent: Option<&Recent>) -> Found {
         let Some(deed) = intent.deed.clone() else {
-            let carried = recent.and_then(|recent| recent.carry_on(self, intent, false));
-            return carried.unwrap_or_else(|| self.find(intent));
+            if let Some(carried) = recent.and_then(|recent| recent.carry_on(self, intent, false)) {
+                return carried;
+            }
+            let found = self.find(intent);
+            return self.unsaid(request, intent, found);
         };
+        // A path is not permission to delete items that share a word with its stem.
+        if deed.what == DELETE
+            && let Some(name) = unsaid::identifiers(request).next()
+        {
+            return Found {
+                gap: Some(Gap::Unmatched(vec![name])),
+                ..Found::default()
+            };
+        }
         let meant = by_kind(self.world, self.meant(&deed, recent), &Clause::default());
         // One thing can go into the bin, and whoever sees it can do that there. Several at once
         // can't, and what isn't here is only that.

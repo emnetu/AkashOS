@@ -1846,7 +1846,9 @@ impl<'a> Reading<'a> {
             self.topic(i..i + 1, 0.3, 0.0);
         } else {
             // "The note where I settled on 240"
-            let said = last && n > 12 && self.world.knows(&digits);
+            // A bare number may identify a port or a record. Don't silently discard it
+            // when nothing has that number. Counts, bounds and dates were read above.
+            let said = last && n > 12 && (self.world.knows(&digits) || self.text(i) == digits);
             self.topic(i..i + 1, 0.6, if said { 0.6 } else { 0.0 });
         }
     }

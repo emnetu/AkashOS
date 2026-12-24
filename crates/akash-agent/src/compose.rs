@@ -597,6 +597,9 @@ impl Answer {
     /// Up to three requests that lead somewhere from here. Each one makes sense by
     /// itself, because a view can be opened again long after it was made.
     pub(crate) fn followups(&self) -> Vec<String> {
+        if matches!(self.gap, Some(Gap::Unmatched(_) | Gap::Unknown)) {
+            return vec![];
+        }
         let mut next: Vec<String> = vec![];
         let lead = self.groups.first();
         let first = lead.map(|g| g.items[0]);
