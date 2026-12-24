@@ -47,13 +47,17 @@ pub enum Went {
 
 /// `stops` holds up everything at GitHub, whatever is known about this one.
 pub fn offer(act: Act, stops: Option<&str>, plan: Option<&Plan>, went: Option<&Went>) -> Offer {
-    let Act { does, label, .. } = act;
+    let Act {
+        does, mut label, ..
+    } = act;
     let no = |why: &str| (Can::No, vec![own(why)]);
     let (can, mut says) = match (plan, stops) {
         _ if act.waits => (Can::No, act.says),
         // Words for an agent have nothing to do with GitHub.
         _ if does == Does::SendBack => (Can::Now, act.says),
         (_, Some(why)) => no(why),
+        // The way back came with the yes, and what an answer says isn't written yet.
+        _ if matches!(does, Does::TakeBack | Does::Answer) => (Can::Now, act.says),
         (None, None) => (Can::Soon, act.says),
         (Some(plan), None) => match &plan.says {
             Err(why) => no(why),
@@ -65,9 +69,11 @@ pub fn offer(act: Act, stops: Option<&str>, plan: Option<&Plan>, went: Option<&W
     };
     let can = match went {
         None => can,
-        Some(Went::Sent) => Can::Sent,
-        Some(Went::Slowly) => {
-            says = vec![own("Waiting for GitHub.")];
+        Some(went @ (Went::Sent | Went::Slowly)) => {
+            label = act.doing;
+            if *went == Went::Slowly {
+                says = vec![own("Waiting for GitHub.")];
+            }
             Can::Sent
         }
         // What it would do stays behind that, because the next press says yes to it.
@@ -116,6 +122,7 @@ mod tests {
         Act {
             does,
             label: "Merge 31".into(),
+            doing: "Merging 31 …".into(),
             says: vec![own("What it does.")],
             waits: false,
         }
@@ -186,15 +193,21 @@ mod tests {
 
     #[test]
     fn words_for_an_agent_wait_for_nothing_at_github() {
-        let back = told(act(Does::SendBack), Some("Once GitHub answers."), None, None);
-        assert_eq!(back, (Can::Now, "What it does.".into()));
+        let why = "Once GitHub answers.";
+        let without_a_plan = |does, stops| told(act(does), stops, None, None).0;
+        assert_eq!(without_a_plan(Does::SendBack, Some(why)), Can::Now);
+        assert_eq!(without_a_plan(Does::TakeBack, None), Can::Now);
+        assert_eq!(without_a_plan(Does::TakeBack, Some(why)), Can::No);
     }
 
     #[test]
     fn a_press_counts_once_and_one_that_was_refused_says_why() {
+        let sent = offer(act(MERGE), None, Some(&plan()), Some(&Went::Sent));
+        assert_eq!(sent.label, "Merging 31 …");
         let after = |went| told(act(MERGE), None, Some(&plan()), Some(went));
         assert_eq!(after(Went::Sent), (Can::Sent, WOULD.into()));
-        assert_eq!(after(Went::Slowly).0, Can::Sent);
+        let slow = (Can::Sent, "Waiting for GitHub.".to_owned());
+        assert_eq!(after(Went::Slowly), slow);
         let refused = after(Went::Refused("It has a newer commit.".into()));
         assert_eq!(refused, (Can::Now, format!("It has a newer commit. {WOULD}")));
     }

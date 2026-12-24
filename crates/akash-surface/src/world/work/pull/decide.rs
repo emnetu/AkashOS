@@ -1,24 +1,18 @@
-//! Merging and closing. What either would do is read before anybody asks for it and stands
-//! under its button. A press says yes to exactly that, once.
+//! What can be decided about the chosen one. What merging or closing it would do is read
+//! before anybody asks for it, and stands under the button.
 
-use akash_proto::{
-    DoPull, PlanPull, ProjectId, PullAction, PullDone, PullPlan, PullRequest, PullRequests,
-    PullTurn,
-};
+use akash_proto::{PlanPull, ProjectId, PullAction, PullPlan, PullRequest, PullRequests, PullTurn};
 use leptos::{prelude::*, task::spawn_local};
 
 use super::{
     AHEAD, LIST, Pulls,
-    acts::{Act, Does, acts},
+    acts::{Act, Does, acts, way_back},
     offer::{Can, Offer, Plan, Went, offer},
-    rows::{Did, Done, Row},
+    rows::Row,
 };
 use crate::world::work::{service, state::Work};
 
 const PLAN: &str = "/api/live/pulls/plan";
-const DO: &str = "/api/live/pulls/do";
-/// After so long it says who is waited for.
-const SLOW_MS: i32 = 400;
 
 /// A press that nobody has confirmed, or that was refused.
 #[derive(Clone, PartialEq)]
@@ -33,15 +27,7 @@ fn action(does: Does) -> Option<PullAction> {
     match does {
         Does::Merge(how) => Some(PullAction::Merge { how }),
         Does::Close => Some(PullAction::Close { says: None }),
-        Does::SendBack | Does::Answer => None,
-    }
-}
-
-fn done(did: &PullAction) -> Done {
-    match did {
-        PullAction::Merge { .. } => Done::Merged,
-        PullAction::Close { .. } => Done::Closed,
-        PullAction::SendBack { .. } => Done::Answered,
+        Does::SendBack | Does::Answer | Does::TakeBack => None,
     }
 }
 
@@ -51,21 +37,51 @@ impl Pulls {
         let Some(row) = self.chosen.get() else {
             return Vec::new();
         };
-        let (stops, pull) = (self.stops(), &row.pull);
-        let one = |act: Act| {
-            // Another commit makes it another question.
-            let is_plan = |plan: &&Plan| {
-                let of = &plan.pull;
-                plan.does == act.does && of.number == pull.number && of.head == pull.head
-            };
-            let is_try = |one: &&Tried| one.number == pull.number && one.does == act.does;
-            let went = self.tried.with(|all| Some(all.iter().find(is_try)?.went.clone()));
-            self.plans.with(|all| {
-                let plan = all.iter().find(is_plan);
-                offer(act.clone(), stops, plan, went.as_ref())
-            })
+        let acts = self.acts(&row).into_iter();
+        let mut offers: Vec<Offer> = acts.map(|act| self.offer(&row.pull, act)).collect();
+        // One decision at a time. The others look the same until this one is through.
+        if offers.iter().any(|offer| offer.can == Can::Sent) {
+            for offer in &mut offers {
+                if offer.can == Can::Now {
+                    offer.can = Can::Soon;
+                }
+            }
+        }
+        offers
+    }
+
+    /// What leads back from what was decided about the chosen one.
+    pub fn way_back(&self) -> Option<Offer> {
+        let pull = self.chosen.get()?.pull;
+        let act = way_back(&self.did(pull.number)?)?;
+        Some(self.offer(&pull, act))
+    }
+
+    /// Whether the first of them is what `Ctrl Enter` does. Only where it's the person's turn,
+    /// and never for words that everybody could read.
+    pub fn leads(&self, offers: &[Offer]) -> bool {
+        let is_theirs = |row: &Option<Row>| {
+            row.as_ref()
+                .is_some_and(|row| row.pull.standing.turn == PullTurn::Yours)
         };
-        self.acts(&row).into_iter().map(one).collect()
+        let is_ready = offers.first().is_some_and(|first| {
+            first.does != Does::Answer && matches!(first.can, Can::Now | Can::Sent)
+        });
+        is_ready && self.chosen.with(is_theirs)
+    }
+
+    fn offer(&self, pull: &PullRequest, act: Act) -> Offer {
+        // Another commit makes it another question.
+        let is_plan = |plan: &&Plan| {
+            let of = &plan.pull;
+            plan.does == act.does && of.number == pull.number && of.head == pull.head
+        };
+        let is_try = |one: &&Tried| one.number == pull.number && one.does == act.does;
+        let plan = self.plans.with(|all| all.iter().find(is_plan).cloned());
+        let went = self
+            .tried
+            .with(|all| all.iter().find(is_try).map(|one| one.went.clone()));
+        offer(act, self.stops(), plan.as_ref(), went.as_ref())
     }
 
     fn acts(&self, row: &Row) -> Vec<Act> {
@@ -107,18 +123,34 @@ impl Pulls {
         })
     }
 
+    /// The yes to what stands under this button now.
+    pub fn seen(&self, number: u64, does: Does) -> Option<String> {
+        let is_it = |plan: &&Plan| (plan.pull.number, plan.does) == (number, does);
+        self.plans.with_untracked(|plans| {
+            let plan = plans.iter().find(is_it)?;
+            Some(plan.says.as_ref().ok()?.seen.clone())
+        })
+    }
+
+    /// A yes works once, whatever became of it.
+    pub fn use_up(&self, number: u64, does: Does) {
+        self.plans.update(|plans| {
+            plans.retain(|plan| (plan.pull.number, plan.does) != (number, does));
+        });
+    }
+
     /// Keeps what became of a press. `None`: it is over.
-    fn tell(&self, number: u64, does: Does, went: Option<Went>) {
+    pub fn tell(&self, number: u64, does: Does, went: Option<Went>) {
         self.tried.update(|all| {
             all.retain(|one| (one.number, one.does) != (number, does));
             all.extend(went.map(|went| Tried { number, does, went }));
         });
     }
 
-    fn is_on_its_way(&self, number: u64, does: Does) -> bool {
-        let is_it = |one: &Tried| (one.number, one.does) == (number, does);
-        let is_sent = |one: &Tried| is_it(one) && one.went == Went::Sent;
-        self.tried.with_untracked(|all| all.iter().any(is_sent))
+    pub fn went(&self, number: u64, does: Does) -> Option<Went> {
+        let is_it = |one: &&Tried| (one.number, one.does) == (number, does);
+        self.tried
+            .with_untracked(|all| all.iter().find(is_it).map(|one| one.went.clone()))
     }
 
     /// Whoever goes on to another one has read why the last press did nothing.
@@ -128,20 +160,12 @@ impl Pulls {
             self.tried.update(|all| all.retain(|one| !is_refused(one)));
         }
     }
-
-    /// From now on its row says what was done.
-    pub fn decided(&self, did: Did) {
-        self.did.update(|all| {
-            all.retain(|one| one.number != did.number);
-            all.push(did);
-        });
-    }
 }
 
 impl Work {
     /// Reads what can be decided as soon as someone is in the project, one after the other,
     /// and again when something about it has changed.
-    pub(super) fn plan_ahead(&self) {
+    pub fn plan_ahead(&self) {
         let (work, pulls) = (*self, self.pulls);
         let is_here = Memo::new(move |_| {
             let at = work.area.world.at.get();
@@ -180,59 +204,5 @@ impl Work {
         if is_old {
             self.read_pulls(LIST);
         }
-    }
-
-    /// Says yes to what stands under this button.
-    pub fn decide(&self, does: Does) {
-        let (work, pulls) = (*self, self.pulls);
-        let can = |offer: &Offer| offer.does == does && offer.can == Can::Now;
-        let can = untrack(|| pulls.offers()).iter().any(can);
-        let chosen = pulls.chosen.get_untracked().filter(|_| can);
-        let (Some(project_id), Some(Row { pull, .. })) = (self.project(), chosen) else {
-            return;
-        };
-        let (number, head) = (pull.number, pull.head);
-        let is_it = |plan: &&Plan| (plan.pull.number, plan.does) == (number, does);
-        let plan = pulls.plans.with_untracked(|plans| plans.iter().find(is_it).cloned());
-        let Some(Ok(plan)) = plan.map(|plan| plan.says) else {
-            return;
-        };
-        pulls.tell(number, does, Some(Went::Sent));
-        spawn_local(async move {
-            let question = DoPull {
-                project_id,
-                seen: plan.seen,
-            };
-            let refused = match service::ask::<PullDone>(DO, &question, None).await {
-                Ok(PullDone { did, at_ms, .. }) => {
-                    pulls.tell(number, does, None);
-                    return pulls.decided(Did {
-                        number,
-                        head,
-                        what: done(&did),
-                        at_ms,
-                        back: Some(plan.way_back),
-                    });
-                }
-                Err(refused) => refused,
-            };
-            // What was read is worth nothing any more. The next press needs a new plan.
-            pulls.plans.update(|plans| {
-                plans.retain(|plan| (plan.pull.number, plan.does) != (number, does));
-            });
-            if refused.status.is_none() {
-                let why = "Nobody knows yet whether that went through.";
-                pulls.tell(number, does, Some(Went::Refused(why.to_owned())));
-                return work.ask_github();
-            }
-            pulls.tell(number, does, Some(Went::Refused(refused.message)));
-            work.read_pulls(LIST);
-        });
-        spawn_local(async move {
-            service::wait(SLOW_MS).await;
-            if pulls.is_on_its_way(number, does) {
-                pulls.tell(number, does, Some(Went::Slowly));
-            }
-        });
     }
 }

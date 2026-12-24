@@ -22,12 +22,14 @@ mod facts;
 mod offer;
 pub mod page;
 mod places;
+mod press;
 pub mod rows;
 #[cfg(test)]
 mod samples;
 mod says;
 mod speaks;
 mod talk;
+mod undo;
 pub mod words;
 
 use self::{
@@ -72,6 +74,8 @@ pub struct Pulls {
     plans: RwSignal<Vec<Plan>>,
     tried: RwSignal<Vec<Tried>>,
     is_planning: StoredValue<bool>,
+    /// Since when the buttons mean what they mean now.
+    new_since: StoredValue<f64>,
     /// The one whose lines are in the column. A file can be in front of it.
     pub open: RwSignal<Option<Seen>>,
     /// What is known about that one. It stays when it isn't in the list any more.
@@ -158,6 +162,7 @@ impl Pulls {
             plans: RwSignal::new(Vec::new()),
             tried: RwSignal::new(Vec::new()),
             is_planning: StoredValue::new(false),
+            new_since: StoredValue::new(0.0),
             open,
             shown,
             all: StoredValue::new(Vec::new()),
@@ -391,6 +396,7 @@ impl Work {
     pub fn begin_pulls(&self) {
         if !self.area.world.sample {
             self.plan_ahead();
+            self.pulls.watch_meaning();
             self.read_pulls(LIST);
         }
     }

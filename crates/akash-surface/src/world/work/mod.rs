@@ -219,6 +219,12 @@ pub fn run(world: World, deed: Deed) -> Option<Deed> {
             }
             None
         }
+        Deed::ReopenPull { project, number } => {
+            if let Some(work) = work(&project) {
+                work.take_back(number);
+            }
+            None
+        }
         Deed::Compare { project, path } => {
             if let Some(work) = work(&project) {
                 work.compare(path);

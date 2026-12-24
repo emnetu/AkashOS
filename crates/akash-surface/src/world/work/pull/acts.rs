@@ -3,7 +3,8 @@
 //! decide isn't there.
 
 use akash_proto::{
-    Foreign, MergeWay, PullCheckState as Check, PullMerging, PullPlaces, PullRequest, PullTurn,
+    Foreign, MergeWay, PullAction, PullCheckState as Check, PullMerging, PullPlaces, PullRequest,
+    PullTurn,
 };
 
 use super::{
@@ -19,12 +20,16 @@ pub enum Does {
     Close,
     /// Words that everybody at GitHub can read.
     Answer,
+    /// Undoes what was decided.
+    TakeBack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Act {
     pub does: Does,
     pub label: String,
+    /// What it is called while GitHub is at it.
+    pub doing: String,
     /// What it does and who will read it, or what it waits for.
     pub says: Vec<Part>,
     /// It can't be done now, whatever the service can.
@@ -67,6 +72,7 @@ fn merge(pull: &PullRequest, way: MergeWay) -> Act {
     Act {
         does: Does::Merge(way),
         label: format!("Merge {}", pull.number),
+        doing: format!("Merging {} …", pull.number),
         waits: stops.is_some(),
         says: stops.unwrap_or_else(|| {
             let into = Part::Code(pull.into.0.clone());
@@ -106,6 +112,7 @@ fn send_back(agent: &str) -> Act {
     Act {
         does: Does::SendBack,
         label: "Send it back".to_owned(),
+        doing: "Sending it back …".to_owned(),
         says: vec![
             own("Only "),
             Part::Name(agent.to_owned()),
@@ -133,6 +140,7 @@ fn answer(pull: &PullRequest) -> Act {
     Act {
         does: Does::Answer,
         label: "Answer on GitHub".to_owned(),
+        doing: "Publishing …".to_owned(),
         says,
         waits: false,
     }
@@ -148,9 +156,30 @@ fn close(pull: &PullRequest, places: &PullPlaces) -> Act {
     Act {
         does: Does::Close,
         label: format!("Close {}", pull.number),
+        doing: format!("Closing {} …", pull.number),
         says: vec![own(format!("Without merging.{freed}"))],
         waits: false,
     }
+}
+
+/// What leads back from a decision, if anything does.
+pub fn way_back(did: &Did) -> Option<Act> {
+    let back = did.back.as_ref()?;
+    let (label, doing, says) = match back.does {
+        PullAction::Revert => {
+            let says = vec![own(back.says.clone())];
+            ("Take it back", "Taking it back …", says)
+        }
+        // That it can be opened again stands beside the button already.
+        _ => ("Open it again", "Opening it again …", Vec::new()),
+    };
+    Some(Act {
+        does: Does::TakeBack,
+        label: label.to_owned(),
+        doing: doing.to_owned(),
+        says,
+        waits: false,
+    })
 }
 
 #[cfg(test)]
