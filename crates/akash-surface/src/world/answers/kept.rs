@@ -2,20 +2,20 @@
 
 use std::sync::Arc;
 
-use akash_proto::{Placement, PlacementContent, ViewSpec};
+use akash_proto::{Deed, ItemId, Placement, PlacementContent, Record, RecordKind, ViewSpec};
 use akash_space::Point;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use super::{
-    Body, Here,
+    Body, Here, State,
     parts::{Icon, Sign},
     room, said,
 };
 use crate::{
     live,
     world::{
-        areas, layout,
+        areas, focus, layout,
         state::{New, Place, Thing, World},
     },
 };
@@ -54,6 +54,74 @@ pub fn restore(world: World) {
         };
         world.stand_again(new, corner, height);
     }
+}
+
+/// The service hides deleted records only in the copy it gives the window. In a fresh
+/// window the hidden record no longer has a link, so look for that link in the new copy too.
+pub async fn refresh_kept(world: World, id: &ItemId) -> Result<(), live::Refused> {
+    let opens = Deed::ShowItem { id: id.clone() };
+    let links = |record: &Record| record.opens.as_ref() == Some(&opens);
+    let hidden = |record: &Record| record.kind == RecordKind::Item && record.opens.is_none();
+    let candidate = |thing: &Thing| {
+        if !thing.kept.get_untracked() {
+            return None;
+        }
+        let areas::Body::Answer(body) = thing.body.get_value() else {
+            return None;
+        };
+        let State::There(view) = body.state.get_untracked() else {
+            return None;
+        };
+        let records = &view.evidence.as_ref()?.records;
+        let linked = records.iter().any(links);
+        (linked || records.iter().any(hidden)).then_some((*thing, body, view, linked))
+    };
+    let kept = world
+        .loose
+        .with_untracked(|loose| loose.iter().filter_map(candidate).collect::<Vec<_>>());
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let canvas: Vec<Placement> = live::get("/api/canvas").await?;
+    for placement in canvas {
+        let PlacementContent::View { view } = placement.content else {
+            continue;
+        };
+        let Some(&(thing, body, ref old, linked)) =
+            kept.iter().find(|(_, _, old, _)| old.id == view.id)
+        else {
+            continue;
+        };
+        let Some(proof) = &view.evidence else {
+            continue;
+        };
+        if proof.records.iter().any(links) == linked
+            || !thing.kept.get_untracked()
+            || !matches!(body.state.get_untracked(), State::There(now) if Arc::ptr_eq(&now, old))
+        {
+            continue;
+        }
+        akash_cards::check_view(&view).map_err(|_| "This answer can't be shown.")?;
+        let reading = document()
+            .active_element()
+            .is_some_and(|at| focus::at_of(&at, world).thing == Some(thing.key));
+        if reading {
+            focus::remember(world);
+        }
+        // Keep the same thing, its place and its question. Only the answer changes.
+        body.state.set(State::There(Arc::new(view)));
+        if !thing.filled.get_untracked() {
+            // Before the first visit there's no effect watching the short form yet.
+            body.settle(world, thing);
+        }
+        if reading {
+            leptos::task::tick().await;
+            if super::loses_focus(world, thing) {
+                focus::into(world, thing);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What lies on the desk, as its card says it. Nothing while no answer stands there.
@@ -145,6 +213,7 @@ pub fn Keep(body: Body, view: Arc<ViewSpec>) -> impl IntoView {
             type="button"
             class="link w-answer-keep"
             data-testid="pin"
+            data-field="keep"
             aria-pressed=pressed
             on:click=turn
         >

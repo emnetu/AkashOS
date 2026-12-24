@@ -109,7 +109,8 @@ function Confirm-Folder {
     }
 }
 
-# The most that programs in the folder may use together. AkashOS keeps the 2 GB it may need.
+# Whether the Linux that Docker runs on is new enough for a folder, and the most that programs
+# in it may use together. AkashOS keeps the 2 GB it may need.
 function Find-Limits {
     foreach ($wish in $env:AKASH_MEMORY, $env:AKASH_CPUS) {
         if ($wish -and $wish -notmatch '^[1-9]\d{0,5}$') {
@@ -117,7 +118,15 @@ function Find-Limits {
         }
     }
     # Docker Desktop only has a part of this computer's memory. All of that counts.
-    [long]$has, [int]$all = (Invoke-Docker info --format '{{.MemTotal}} {{.NCPU}}') -split ' '
+    [long]$has, [int]$all, $groups, $linux = (Invoke-Docker info --format `
+        '{{.MemTotal}} {{.NCPU}} {{.CgroupVersion}} {{.KernelVersion}}') -split ' '
+    if ($groups -eq 1 -or $linux -match '^([0-4]\.|5\.[0-5](\D|$))') {
+        Stop-Because @"
+To work in a folder, AkashOS needs Linux 5.6 or newer with cgroup v2, and Docker here
+runs on Linux $linux with cgroup v$groups.
+Run wsl --update and restart Docker Desktop. Then run this again.
+"@
+    }
     $has = [math]::Floor($has / 1MB)
     $most = if ($env:AKASH_MEMORY) { [int]$env:AKASH_MEMORY * 1024 } else { $has }
     $script:memory = [math]::Max(1024, [math]::Min($most, $has - 2048))

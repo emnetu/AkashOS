@@ -1034,7 +1034,7 @@ async fn private_copilot_profile_is_sealed_and_never_used_in_a_desktop_home() {
     assert!(account.profile.as_ref().unwrap().config.contains(&sample));
     // No scratch in MemoryKernel: fail before spawning a CLI, never fall
     // back to putting the saved profile into the user's own home.
-    let result = copilot::complete(kernel.as_ref(), &account, "", "").await;
+    let result = copilot::complete(&agent, &account, "", "").await;
     assert!(matches!(result, Err(Problem::Scratch)));
     agent.disconnect(id).await.unwrap();
     assert!(

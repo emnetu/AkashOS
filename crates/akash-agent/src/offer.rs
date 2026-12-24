@@ -20,7 +20,7 @@ use akash_proto::{
 };
 pub use files::Files;
 pub(crate) use files::is_name;
-pub(crate) use kept::offers as kept;
+pub(crate) use kept::{offers as kept, reserved};
 pub use project::Reader;
 pub(crate) use project::offers as questions;
 use said::*;

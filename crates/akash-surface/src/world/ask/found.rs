@@ -12,6 +12,8 @@ pub const PAGE: usize = 5;
 pub struct Found {
     /// What the field does with these words, for whoever can't see the list: "Find a file".
     pub asks: Option<&'static str>,
+    /// Only an explicit project search can offer a way to look elsewhere.
+    pub search: Option<Search>,
     /// "Matches in Crossing"
     pub name: String,
     /// "3 file names · 12 matching lines", or why there is nothing.
@@ -19,6 +21,14 @@ pub struct Found {
     pub rows: Arc<[Row]>,
     /// More is on its way. `Enter` waits for the first row.
     pub looking: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Search {
+    pub query: String,
+    pub missed: bool,
+    /// The inspected path and line may be on another page now.
+    pub marked: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,10 +53,12 @@ impl Found {
 #[component]
 pub fn Line(
     found: Memo<Option<Found>>,
+    elsewhere: Signal<Option<String>>,
     /// The chosen row, counted from the first.
     chosen: Signal<usize>,
     #[prop(into)] turn: Callback<isize>,
 ) -> impl IntoView {
+    let world = super::World::expect();
     let page = move || {
         found.with(|found| {
             let found = found.as_ref().filter(|found| found.rows.len() > PAGE)?;
@@ -63,6 +75,15 @@ pub fn Line(
             hidden=move || line().is_none_or(|line| line.is_empty())
         >
             <span role="status">{line}</span>
+            {move || elsewhere.get().map(|query| view! {
+                <button
+                    class="link"
+                    on:mousedown=|event| event.prevent_default()
+                    on:click=move |_| world.asking.begin_with(world, &query)
+                >
+                    "Look in your mail, notes and plans"
+                </button>
+            })}
             {move || {
                 page()
                     .map(|(page, count)| {
@@ -122,6 +143,7 @@ mod tests {
         };
         let found = |count| Found {
             asks: None,
+            search: None,
             name: String::new(),
             line: String::new(),
             rows: vec![row.clone(); count].into(),

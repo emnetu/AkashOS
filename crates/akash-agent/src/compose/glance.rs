@@ -10,7 +10,7 @@ use akash_cards::MAX_TITLE;
 use akash_proto::{Deed, Glance, Hit, ItemBody, ItemKind, Offer, WhyNot};
 
 use crate::{
-    gather::{Answer, Gap, Recent, world::World},
+    gather::{Answer, Gap, Recent, unsaid::identifiers, world::World},
     intent::{
         Asks, Day, Need, Part, Scope,
         deeds::{is_app, object_begun},
@@ -81,8 +81,7 @@ impl Answer {
             Some(found) if !found.hits.is_empty() || found.ruled_out() => {
                 found.into_glance(query, seq)
             }
-            // An unfinished question must not claim that there is nothing. What matters now
-            // is worth showing until there is something better.
+            // A half-typed question is no reason to offer something unrelated.
             other => {
                 // Beside a word that is nowhere it would pass for an answer to that word.
                 if let Some(words) = other.and_then(|found| found.missing()) {
@@ -96,16 +95,23 @@ impl Answer {
                         took_us: 0,
                     };
                 }
-                let mut glance =
-                    Self::read(world, "What needs me today?", day, None).into_glance("", seq);
-                // It is worth knowing, but it isn't what the words are about.
-                glance.hits.iter_mut().for_each(|hit| hit.score = 0.0);
-                if query.split_whitespace().count() > 3 {
-                    // It must not look like an answer to what was typed.
-                    glance.detail =
-                        Some("Not sure yet what you mean. This is what needs you today.".into());
+                if query.trim().is_empty() {
+                    let mut glance =
+                        Self::read(world, "What needs me today?", day, None).into_glance("", seq);
+                    glance.hits.iter_mut().for_each(|hit| hit.score = 0.0);
+                    return glance;
                 }
-                glance
+                Glance {
+                    seq,
+                    headline: Some("Still looking".into()),
+                    detail: Some(
+                        "Not sure yet what you mean. Try a name, a subject or a day.".into(),
+                    ),
+                    hits: vec![],
+                    suggestions: vec![],
+                    offers: vec![],
+                    took_us: 0,
+                }
             }
         }
     }
@@ -148,11 +154,12 @@ impl Answer {
         let used = |part: &Part| first.is_some_and(|i| world.uses(i, &part.echoes) >= 0.35);
         let known = subjects().filter(|part| used(part) || everywhere(part));
         let all = weighing + unknown;
-        let explained = (all > 0).then(|| known.count() as f32 / all as f32);
+        let matched = read.gap.is_none() && first.is_some();
+        let explained = (all > 0 && matched).then(|| known.count() as f32 / all as f32);
         let counts = |i: usize| subjects().any(|part| world.counts(i, &part.echoes));
         Told {
             refused,
-            item: refused.is_some() && first.is_some() || !topics.is_empty() && whole,
+            item: refused.is_some() && first.is_some() || matched && !topics.is_empty() && whole,
             time: clauses().any(|clause| clause.when().is_some()),
             explained,
             counted: unknown == 0 && first.is_some_and(counts),
@@ -178,6 +185,19 @@ impl Answer {
         let fits = |line: &String| !line.is_empty() && self.plain(line, 2 * MAX_TITLE);
         let headline = Some(said.headline).filter(fits);
         let headline = headline.or_else(|| said.lines.iter().find(|l| fits(l)).map(|l| short(l)));
+        let headline = if self.gap.is_none() && self.hits.iter().any(|hit| hit.item.sample) {
+            let source = if self.hits.iter().all(|hit| hit.item.sample) {
+                "Sample data"
+            } else {
+                "Includes sample data"
+            };
+            headline
+                .map(|line| format!("{source} · {line}"))
+                .filter(fits)
+                .or_else(|| Some(source.to_owned()))
+        } else {
+            headline
+        };
         // What was named stays beside it: "AkashOS can't print yet", and the floor plan.
         let offers = match self.gap {
             _ if self.deletes() => self.deletions(query),
@@ -221,6 +241,7 @@ impl Answer {
         let effect = match &item.body {
             ItemBody::Email(mail) => format!("Email from {}.", spoken(&mail.from.name)),
             ItemBody::Note(_) => "A note.".into(),
+            ItemBody::Todo(_) if item.sample => "A sample task.".into(),
             ItemBody::Todo(_) => "A task.".into(),
             ItemBody::Event(_) => "In your calendar.".into(),
             ItemBody::Media(_) => "A photo.".into(),
@@ -271,7 +292,7 @@ fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> 
         .trim_end_matches(|c: char| c.is_alphanumeric() || c == '\'')
         .len();
     let (head, last) = query.split_at(last);
-    if last.is_empty() {
+    if last.is_empty() || identifiers(query).next().is_some() {
         // The last word is finished, so all of them speak for themselves.
         return Some(read(query)).filter(says_something);
     }
@@ -312,6 +333,16 @@ fn guess(world: &Arc<World>, query: &str, day: Day, recent: Option<&Recent>) -> 
         .is_some_and(|found| fits(found) || told(found))
     {
         return whole;
+    }
+    // It is a whole word, so whoever presses Enter now gets just this. Something else must not
+    // stand here until then.
+    let stays = !growing && !lexicon().slipping(word) && !world.slipping(word);
+    if !wait
+        && letters > 2
+        && (known || letters > 3 && stays)
+        && (world.writes(word) || !world.begins(word))
+    {
+        return Some(whole.unwrap_or_else(|| read(query)));
     }
     let before = (!alone).then(|| read(head)).filter(says_something);
     if !known && let Some(object) = object_begun(word) {

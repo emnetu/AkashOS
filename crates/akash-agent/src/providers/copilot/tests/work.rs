@@ -354,6 +354,39 @@ async fn a_run_says_so_when_its_conversation_stays_on_the_computer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn shutdown_waits_for_a_stopped_run_and_cancelled_noticing() {
+    let cli = StandIn::new(&[
+        (ASKING, Silence),
+        ("session.delete", Late(Duration::from_millis(200))),
+    ]);
+    let shop = shop();
+    let run = shop.start();
+    cli.until(|s| s.writing.len() == 1).await;
+    let lines = ["I prefer short headings."];
+    tokio::select! {
+        result = shop.agent.notice(ProviderId::Copilot, &lines) => panic!("Unexpected answer: {result:?}"),
+        () = cli.until(|s| s.writing.len() == 2) => {}
+    }
+    assert_eq!(recorded(&shop.agent), cli.state().kept);
+    shop.runs.stop(&run).unwrap();
+    timeout(Duration::from_secs(3), shop.agent.close_questions())
+        .await
+        .unwrap();
+    let state = cli.state();
+    assert_eq!(state.all("session.abort").count(), 2);
+    assert_eq!(state.all("session.delete").count(), 2);
+    assert!(state.kept.is_empty());
+    assert!(recorded(&shop.agent).is_empty());
+
+    let late = shop.agent.notice(ProviderId::Copilot, &lines).await;
+    assert_eq!(
+        late.unwrap_err().to_string(),
+        Problem::Interrupted.to_string()
+    );
+    assert_eq!(cli.state().all("connect").count(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn stopping_and_signing_out_end_a_copilot_agent_in_mid_sentence() {
     for sign_out in [false, true] {
         let half = json!({"messageId": "said", "deltaContent": "I would sugg"});

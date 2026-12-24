@@ -36,6 +36,7 @@ impl Answer {
             -1 => format!("{title} was due yesterday"),
             n if n < 0 => format!("{title} is {} days late", -n),
             0 if self.late(t) => format!("{title} was due today at {}", self.day.time(ms)),
+            0 if item.sample => format!("{title} is due today at {}", self.day.time(ms)),
             // Tasks are written as something to do, so they read as one.
             0 => format!("{} by {} today", unstopped(&item.title), self.day.time(ms)),
             n => format!("{title} is due {}", self.day.name(n)),

@@ -60,8 +60,9 @@ impl Lab {
         let project = PathBuf::from(std::env::var_os("AKASH_PROJECT").unwrap());
         let home = kernel.private_scratch().unwrap();
         let model = Model::default();
+        let fs = Arc::new(AkashFs::open(kernel.clone()).unwrap());
         let played = Arc::new(Played {
-            kernel: kernel.clone(),
+            agent: Agent::new(fs, kernel.clone()).unwrap(),
             address: model.open().await,
             model,
             how: Mutex::new(How::Try),

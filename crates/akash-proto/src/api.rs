@@ -238,13 +238,17 @@ pub enum Stage {
 }
 
 /// The calm, designed state shown when there is no view to draw.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Notice {
     pub reason: NoticeReason,
     pub title: String,
     pub detail: String,
     /// Offer to answer the same request with the local composer.
     pub can_compose_locally: bool,
+    /// The one thing worth doing next, if it does something new. Only the service sets it, and
+    /// only an [`Ask`](crate::Deed::Ask) or a [`Find`](crate::Deed::Find) is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<Box<Offer>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

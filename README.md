@@ -54,10 +54,18 @@ and made again. Docker Desktop itself, and `./akash` on a Mac, have not been tri
   then read from your own data. If a model writes a sentence beside the cards, its
   numbers and dates are checked against those items too. The rest of that sentence is
   the model's own words and can be wrong, so AkashOS always shows who wrote it.
-- **You know what an AI sees.** Connect one, and it gets your question plus names, titles
-  and short extracts from the items that match, 48 at most. It never gets email addresses
-  or items that don't match. If nothing matches, nothing is sent. With no AI connected,
-  nothing leaves your computer.
+- **Search happens on your computer.** To add words to an answer, a connected AI
+  can see your question, what the cards already say and details from up to 48 matching
+  items, including short extracts from up to 16. If nothing matches, AkashOS skips
+  this step.
+- **Memory starts off.** If you turn it on, a connected AI can also see up to three
+  relevant memories when it answers. If you choose automatic memory, it can help
+  decide what to keep. After a pause it may see short lines you typed, even when
+  a search found nothing.
+- **Project agents work on a copy.** If you start a Copilot agent, GitHub Copilot
+  receives your task and the text the agent reads in that copy. Limiting which files
+  it may change still lets it read other files in the copy. You review the changes
+  before putting them into your project.
 - **Every generated view is checked before it is drawn.** If something is wrong with
   it, you get a calm message and never a broken screen.
 - **It works without an AI account.** AkashOS includes an invented sample life, and it

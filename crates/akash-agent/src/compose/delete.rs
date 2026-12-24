@@ -63,6 +63,7 @@ impl Answer {
                 None => format!("Message from {}", spoken(&mail.from.name)),
             },
             ItemBody::Note(_) => "Note".into(),
+            ItemBody::Todo(_) if item.sample => "Sample task".into(),
             ItemBody::Todo(_) => "Task".into(),
             ItemBody::Event(_) => "In your calendar".into(),
             ItemBody::Media(_) => "Picture".into(),

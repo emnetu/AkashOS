@@ -48,7 +48,7 @@ impl Sent {
 
     /// Whether this is what the words in the field asked. The chosen line can say it in other
     /// words than those that were typed.
-    pub(super) fn asked(&self, question: &str) -> bool {
+    pub fn asked(&self, question: &str) -> bool {
         self.line
             .with_value(|line| match line.as_ref().map(|line| &line.deed) {
                 Some(
@@ -123,21 +123,30 @@ impl Asking {
 
     /// Nothing answers this question. A line above the field says so and where was looked,
     /// with at most one thing to press. Nothing else moves, and the words are still there to
-    /// be changed or sent again. `false` if somebody writes something else by now, who then
+    /// be changed. `false` if somebody writes something else by now, who then
     /// doesn't hear of it here.
-    #[allow(dead_code, reason = "called by the answers as soon as they have it")]
     pub fn tells(&self, question: &str, said: Said) -> bool {
         let stands = !self.open.get_untracked() && self.sent.asked(question);
         if stands {
+            // Enter must neither repeat a miss nor choose the suggestion beside it.
+            if !said.wrong {
+                self.given.set(self.text.get_untracked());
+                self.sent.line.set_value(None);
+            }
             self.sent.waits.set(false);
             self.sent.missed.set(Some(said));
         }
         stands
     }
 
-    /// What stands beside a miss was pressed. The words wait for what comes of it.
+    /// A retry keeps its question. A new action gets the field for its own words.
     pub fn goes_further(&self) {
-        if self.sent.missed.with_untracked(Option::is_some) {
+        // Giving focus back to the caller can already have hidden the line. What was
+        // sent is still a question, unless somebody has started writing again.
+        let given = self.given.get_untracked();
+        if !self.open.get_untracked() && !given.is_empty() && self.text.get_untracked() == given {
+            self.close();
+        } else if self.sent.missed.with_untracked(Option::is_some) {
             self.send();
         }
     }

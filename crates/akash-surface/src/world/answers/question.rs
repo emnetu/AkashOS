@@ -6,7 +6,7 @@ use akash_proto::{Acted, Ask, Deed, DrillTarget, Item, ItemAction, ItemId, Offer
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::{Asks, Body, project, rows, said};
+use super::{Asks, Body, State, project, rows, said};
 use crate::{
     canvas::cards::format::{Clock, capital, typeset},
     live,
@@ -40,6 +40,10 @@ impl Question {
             about,
             place,
         } = self;
+        // Someone may have gone on typing by the time the reply comes.
+        let typed = matches!(
+            &asks, Asks::Service(Ask::Request { request }) if world.asking.sent.asked(request)
+        );
         let open = world.loose.with_untracked(|loose| {
             let mut loose = loose.iter();
             loose.find(|it| it.id.with_value(|own| *own == id)).copied()
@@ -69,6 +73,19 @@ impl Question {
             });
             if first != Some(true) {
                 return;
+            }
+            if let Some((question, said)) = body.miss(world) {
+                let told = if typed {
+                    world.asking.tells(&question, said)
+                } else {
+                    world.said.set(Some(said));
+                    true
+                };
+                if told {
+                    body.state.set(State::Gone);
+                    return;
+                }
+                // A new draft owns the field. Keep the reply with its own question.
             }
             let new = New {
                 id: id.clone(),

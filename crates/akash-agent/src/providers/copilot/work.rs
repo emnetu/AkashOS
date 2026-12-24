@@ -6,7 +6,6 @@
 
 use std::{collections::HashSet, pin::pin, sync::Arc, time::Duration};
 
-use akash_kernel::Kernel;
 use akash_run::{Brief, Desk, INSTRUCTIONS, REMINDER, tools};
 use copilot_sdk::{
     CreateSessionOptions, DeferMode, Error, LargeToolOutputConfig, MessageOptions,
@@ -23,7 +22,10 @@ use tokio::{
 };
 
 use super::{END_TIMEOUT, Identity, Problem, config, converse, failure};
-use crate::providers::worker::{Halt, SILENCE};
+use crate::{
+    Agent,
+    providers::worker::{Halt, SILENCE},
+};
 
 /// What the handlers tell the conversation. They run in tasks of the SDK.
 pub(super) enum News {
@@ -40,7 +42,7 @@ const RULED: &str = "A rule of your organization wants a person to approve what 
                      AkashOS can't ask for that yet, so it was stopped.";
 
 pub(in crate::providers) async fn work(
-    kernel: &dyn Kernel,
+    agent: &Agent,
     account: &Identity,
     brief: &Brief,
     desk: Desk,
@@ -48,7 +50,7 @@ pub(in crate::providers) async fn work(
     let (config, news) = equipped(&desk)?;
     let (run, opening) = (Some(desk.clone()), brief.opening());
     let talk = |session| talk(session, desk, news, opening);
-    converse(kernel, account, config, run, talk).await
+    converse(agent, account, config, run, talk).await
 }
 
 pub(super) async fn talk(

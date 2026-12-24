@@ -23,7 +23,10 @@ pub async fn needs(services: &Arc<Services>, who: bool, clock: Clock) -> Option<
         let items = items
             .inspect_err(|error| tracing::error!(%error, "what needs somebody could not be read"))
             .ok()?;
-        Some(akash_answers::needs(&asked, &known, &items, who, clock))
+        let projects = services.kernel.projects().len();
+        Some(akash_answers::needs(
+            &asked, &known, &items, projects, who, clock,
+        ))
     });
     answer.await.flatten()
 }

@@ -54,6 +54,8 @@ struct Step {
     moment: Moment,
     /// Puts back what a thing showed.
     leave: Option<Box<dyn FnOnce()>>,
+    /// A search can resume once both the old contents and their focus are back.
+    after: Option<Box<dyn FnOnce()>>,
 }
 
 impl Step {
@@ -61,7 +63,11 @@ impl Step {
         if let Some(leave) = self.leave {
             leave();
         }
-        self.moment.restore(world)
+        let restored = self.moment.restore(world);
+        if let Some(after) = self.after {
+            after();
+        }
+        restored
     }
 }
 
@@ -110,6 +116,7 @@ impl Trail {
             why,
             moment,
             leave: None,
+            after: None,
         });
     }
 
@@ -129,6 +136,16 @@ impl Trail {
             why: Why::Within,
             moment: Moment::here(world),
             leave: Some(Box::new(leave)),
+            after: None,
+        });
+    }
+
+    /// Only when the person actually retraces the step, never if they move on.
+    pub fn after_step(&self, after: impl FnOnce() + 'static) {
+        self.steps.update_value(|steps| {
+            if let Some(step) = steps.last_mut().filter(|step| step.why == Why::Within) {
+                step.after = Some(Box::new(after));
+            }
         });
     }
 

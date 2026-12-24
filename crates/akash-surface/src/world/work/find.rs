@@ -14,7 +14,7 @@ use web_sys::{AbortController, AbortSignal};
 
 use super::{
     super::{
-        areas::{Found, Row},
+        areas::{Found, Row, Search},
         state::Key,
     },
     hits::{Goal, Hunt, Name, row},
@@ -54,6 +54,7 @@ struct Shown {
     line: String,
     rows: Vec<(Row, Goal)>,
     looking: bool,
+    missed: bool,
 }
 
 /// Why a search ended before its last page.
@@ -122,7 +123,7 @@ impl Find {
         world.places.track();
         let asked = world.asking.text.get();
         let work = area.searched()?;
-        let project = work.place.name.get();
+        let project = work.place.called();
         let query = query::read(&asked);
         // Without a kind it is still a question to AkashOS, and can lead anywhere.
         let begins = |kind: &str| {
@@ -139,6 +140,10 @@ impl Find {
             None
         };
         let sure = asks.is_some();
+        let search = match &query {
+            Query::Words(words) if begins(FILE) || begins(FIND) => Some(words.text.clone()),
+            _ => None,
+        };
         let looking = || Shown {
             looking: true,
             ..said(&format!("Looking in {project}"))
@@ -150,7 +155,21 @@ impl Find {
                 line,
                 rows,
                 looking: false,
+                missed: false,
             },
+            (None, Query::Words(ref words)) if sure && words.text.is_empty() => {
+                let mut shown = if words.lines {
+                    said("")
+                } else {
+                    open_files(work)
+                };
+                shown.line = if shown.rows.is_empty() {
+                    format!("Type what to find in {project}.")
+                } else {
+                    format!("In {project}")
+                };
+                shown
+            }
             (None, Query::Words(words)) if words.text.is_empty() && words.lines => {
                 said("Type the text to find in all files.")
             }
@@ -163,9 +182,20 @@ impl Find {
             (None, _) => return None,
         };
         let (rows, goals): (Vec<Row>, Vec<Goal>) = shown.rows.into_iter().unzip();
+        let search = search.map(|query| Search {
+            query,
+            missed: shown.missed,
+            marked: world.asking.inspected.with(|inspected| {
+                let (path, line) = inspected.as_ref()?;
+                goals.iter().position(|goal| {
+                    goal.path == *path && goal.target.map(|target| target.line) == *line
+                })
+            }),
+        });
         self.goals.set_value(Some((work, goals)));
         Some(Found {
             asks,
+            search,
             name: format!("Matches in {project}"),
             line: shown.line,
             rows: rows.into(),
@@ -187,15 +217,18 @@ impl Find {
             let listed = hunt.listed(words, |name| about(work, name));
             let ended = hunt.has_ended(words);
             let trouble = hunt.trouble.as_ref().filter(|_| ended);
+            let missed = trouble.is_none() && listed.rows.is_empty() && ended;
             let line = match trouble {
                 Some(trouble) => trouble.clone(),
-                None if listed.rows.is_empty() && ended && !sure => return None,
-                None if listed.rows.is_empty() && ended => format!(
-                    "Nothing matches “{}” in {project}. Try fewer letters.",
-                    words.text
-                ),
+                None if missed && !sure => return None,
+                None if missed && hunt.partial => {
+                    format!("Nothing in {project}. There may be more.")
+                }
+                None if missed => format!("Nothing in {project}."),
                 None if listed.rows.is_empty() && hunt.is_early() && !sure => String::new(),
                 None if listed.rows.is_empty() => format!("Looking in {project}"),
+                None if sure && hunt.partial => format!("In {project}. There may be more."),
+                None if sure => format!("In {project}"),
                 None if !ended => format!("{} so far", listed.line()),
                 None if hunt.partial => format!("{}. There may be more.", listed.line()),
                 None => listed.line(),
@@ -204,6 +237,7 @@ impl Find {
                 line,
                 rows: listed.rows,
                 looking: !ended,
+                missed,
             })
         })
     }
@@ -453,6 +487,7 @@ fn said(line: &str) -> Shown {
         line: line.to_owned(),
         rows: Vec::new(),
         looking: false,
+        missed: false,
     }
 }
 

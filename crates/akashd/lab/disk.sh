@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the emulated Linux computer: Alpine with Docker Engine, and a way in over ssh.
+# Makes the virtual Linux computer: Alpine with Docker Engine, and a way in over ssh.
 # Writes its kernel and disk to the folder it is given. README.md says how to run it.
 set -eu
 out=${1:?name the folder that has id_ed25519.pub in it}
@@ -21,7 +21,8 @@ echo '/dev/vda / ext4 rw,noatime 0 1' >"$root/etc/fstab"
 printf '%s\n' 'auto lo' 'iface lo inet loopback' 'auto eth0' 'iface eth0 inet dhcp' \
   >"$root/etc/network/interfaces"
 
-# Only this key gets in, and only through the port that QEMU opens on 127.0.0.1.
+# Only this key gets in, and only through the port that QEMU opens on 127.0.0.1. Every
+# connection comes from there, so ssh doesn't count how many one address opens.
 ssh-keygen -A -f "$root" >/dev/null
 install -m 600 "$out/id_ed25519.pub" "$root/root/.ssh/authorized_keys"
 chmod 700 "$root/root/.ssh"
@@ -29,6 +30,7 @@ cat >"$root/etc/ssh/sshd_config.d/akash.conf" <<'END'
 PermitRootLogin prohibit-password
 PasswordAuthentication no
 AllowTcpForwarding yes
+PerSourcePenalties no
 END
 
 # The disk is made small and grows to its full size at the first start. Part of it stands
@@ -39,7 +41,9 @@ resize2fs /dev/vda
 [ -f /swap ] || { fallocate -l 4G /swap && chmod 600 /swap && mkswap /swap; }
 swapon /swap
 END
-chmod +x "$root/etc/local.d/disk.start"
+# Otherwise the disk stays busy and the computer cannot shut down cleanly.
+printf '%s\n' '#!/bin/sh' 'swapoff /swap' >"$root/etc/local.d/disk.stop"
+chmod +x "$root/etc/local.d/disk.start" "$root/etc/local.d/disk.stop"
 
 start() {
   level=$1

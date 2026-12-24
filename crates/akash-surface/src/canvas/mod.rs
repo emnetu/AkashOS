@@ -113,6 +113,7 @@ impl Canvas {
                 title: title.into(),
                 detail,
                 can_compose_locally: false,
+                next: None,
             },
             None,
         );

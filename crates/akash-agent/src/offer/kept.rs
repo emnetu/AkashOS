@@ -7,6 +7,25 @@ use akash_proto::{Deed, MachineQuestion, Offer};
 use super::{Here, called, offer};
 use crate::about;
 
+/// Keep a local instruction out of file matching, project questions and agent tasks.
+/// The window alone knows whether the words were typed and may offer to remember them.
+pub(crate) fn reserved(text: &str, here: &Here) -> Option<Vec<Offer>> {
+    let text = text.trim_start();
+    if let Some((verb, rest)) = text.split_at_checked("remember this".len())
+        && (verb.eq_ignore_ascii_case("remember this")
+            || verb.eq_ignore_ascii_case("remember that"))
+        && (rest.is_empty() || rest.starts_with([' ', ':', ',']))
+    {
+        return Some(vec![]);
+    }
+    // Until the question is complete a sample letter can otherwise stand in for
+    // someone waiting on a project. Enter asks the service for the actual decisions.
+    if here.places.iter().any(|p| p.project.is_some()) && about::needs_in_progress(text) {
+        return Some(offers(text, here));
+    }
+    None
+}
+
 pub(crate) fn offers(text: &str, here: &Here) -> Vec<Offer> {
     let Some(question) = about(text, None) else {
         return vec![];
@@ -29,11 +48,11 @@ pub(crate) fn offers(text: &str, here: &Here) -> Vec<Offer> {
         }
         Question::Needs { who: true } => (
             "Show who is waiting for you".into(),
-            "From your agents and your mail. No model takes part.",
+            "Checks agents and mail on this computer.",
         ),
         Question::Needs { who: false } => (
             "Show what needs you".into(),
-            "From your agents, mail, tasks and calendar. No model takes part.",
+            "Checks agents, mail, tasks and the calendar on this computer.",
         ),
         Question::Stopped(day) => (
             format!("Show where you stopped{}", when(day)),

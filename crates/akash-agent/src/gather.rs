@@ -174,8 +174,7 @@ impl Answer {
             named.to_vec()
         };
         let found = if named.is_empty() {
-            let found = finder.answer(&mut intent, recent);
-            finder.unsaid(request, &intent, found)
+            finder.answer(request, &mut intent, recent)
         } else {
             Found {
                 groups: by_kind(world, named, &Clause::default()),
@@ -277,9 +276,15 @@ impl Answer {
     /// Whether there is anything a model could add. It cannot do what AkashOS cannot, and
     /// what is only a guess did not match, so it stays here.
     pub fn stays_local(&self) -> bool {
-        let settled = matches!(self.gap, Some(Gap::Cannot(_) | Gap::Unknown));
+        let settled = matches!(
+            self.gap,
+            Some(Gap::Cannot(_) | Gap::Unknown | Gap::Unmatched(_))
+        );
         let settled = settled || self.intent.deed.is_some();
-        self.hits.is_empty() || self.guess || settled
+        self.hits.is_empty()
+            || self.guess
+            || settled
+            || self.groups.iter().any(|group| self.missing_share(group))
     }
 }
 
@@ -478,11 +483,25 @@ impl Found {
 }
 
 impl Finder<'_> {
-    pub fn answer(&self, intent: &mut Intent, recent: Option<&Recent>) -> Found {
+    fn answer(&self, request: &str, intent: &mut Intent, recent: Option<&Recent>) -> Found {
         let Some(deed) = intent.deed.clone() else {
-            let carried = recent.and_then(|recent| recent.carry_on(self, intent, false));
-            return carried.unwrap_or_else(|| self.find(intent));
+            if let Some(carried) = recent.and_then(|recent| recent.carry_on(self, intent, false)) {
+                return carried;
+            }
+            let found = self
+                .named_metric(request, intent)
+                .unwrap_or_else(|| self.find(intent));
+            return self.unsaid(request, intent, found);
         };
+        // A path is not permission to delete items that share a word with its stem.
+        if deed.what == DELETE
+            && let Some(name) = unsaid::identifiers(request).next()
+        {
+            return Found {
+                gap: Some(Gap::Unmatched(vec![name])),
+                ..Found::default()
+            };
+        }
         let meant = by_kind(self.world, self.meant(&deed, recent), &Clause::default());
         // One thing can go into the bin, and whoever sees it can do that there. Several at once
         // can't, and what isn't here is only that.
@@ -508,6 +527,41 @@ impl Finder<'_> {
             gap: Some(Gap::Cannot(deed.what)),
             ..Found::default()
         }
+    }
+
+    /// A chart or a best day can name a whole rate. Its last word can also
+    /// name the count, so resolve the title before ranking the individual words.
+    fn named_metric(&self, request: &str, intent: &Intent) -> Option<Found> {
+        let [clause] = intent.clauses.as_slice() else {
+            return None;
+        };
+        if intent.shape.is_none() && clause.order.is_none() && clause.when().is_none() {
+            return None;
+        }
+        let said = words::read(request);
+        let mut named = self.world.metrics.iter().copied().filter(|&i| {
+            let title = words::read(&self.item(i).title);
+            let exact = |run: &[Word]| run.iter().zip(&title).all(|(w, t)| w.text == t.text);
+            title.len() > 1
+                && said.windows(title.len()).any(exact)
+                && clause
+                    .parts
+                    .iter()
+                    .filter(|part| part.weighs())
+                    .all(|part| {
+                        !part.not
+                            && match part.need {
+                                Need::When(_) | Need::Kind(ItemKind::Metric) => true,
+                                Need::Topic => title.iter().any(|w| w.text == part.said),
+                                _ => false,
+                            }
+                    })
+        });
+        let i = named.next()?;
+        named.next().is_none().then(|| Found {
+            groups: by_kind(self.world, vec![i], clause),
+            ..Found::default()
+        })
     }
 
     /// The thing that something was to be done to, if it is here. It has to be named: the

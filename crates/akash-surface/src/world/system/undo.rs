@@ -4,7 +4,7 @@
 //! key again goes further back. Only the service knows which one that is. The window says
 //! what happened and what the key takes back next, so nobody presses it blindly.
 
-use akash_proto::{Deed, ItemId, PastChange, UndoOutcome};
+use akash_proto::{Deed, HistoryTarget, ItemId, PastChange, UndoOutcome};
 
 use super::{bin::Bin, past, recall::SEE, saving::Saving};
 use crate::{
@@ -87,7 +87,13 @@ pub async fn take_back(saving: Saving, which: Which) -> Said {
                 true => None,
                 false => live::get(NEWEST).await.ok().flatten(),
             };
-            told(&change, &undone, next.as_ref())
+            let said = told(&change, &undone, next.as_ref());
+            match &change.target {
+                HistoryTarget::Item { id, .. } if change.removed || undone.removed => {
+                    saving.after_deletion(id, said).await
+                }
+                _ => said,
+            }
         }
         Ok(UndoOutcome::ChangedSince { now, before }) => too_late(now == before),
         Err(refused) => failed(refused, Which::Change(number)),

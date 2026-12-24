@@ -322,5 +322,6 @@ fn unavailable() -> akash_proto::Notice {
         title: "The launcher couldn't open".into(),
         detail: "Close any open dialog and try again.".into(),
         can_compose_locally: false,
+        next: None,
     }
 }

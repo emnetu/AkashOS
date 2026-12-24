@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use akash_fs::AkashFs;
 use akash_kernel::{Kernel, KernelError, PrivateScratch, SharedKernel, Workload, Workloads};
 use akash_proto::{MachineOwner, ProviderId, ProviderState};
 use akash_run::Desk;
@@ -21,7 +22,6 @@ use copilot_sdk::{
     },
     session::Session,
 };
-use serde_json::json;
 use tokio::{
     process::{Child, Command},
     sync::oneshot,
@@ -36,12 +36,15 @@ use super::{
     model,
     vault::{Access, Identity, Profile, Record},
 };
+use crate::Agent;
 
+mod cleanup;
 mod questions;
 #[cfg(test)]
 mod tests;
 mod work;
 
+use cleanup::Name;
 pub(super) use questions::{Conversation, Questions};
 pub(super) use work::work;
 
@@ -110,7 +113,9 @@ fn cli_command(home: Option<&Path>) -> Command {
     #[cfg(windows)]
     {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        // Closing a console reaches every process attached to it, even in another group.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     }
     command.env_clear();
     let inherit = |key| env::var_os(key).map(|value| (key, value));
@@ -265,25 +270,12 @@ impl Runtime {
     }
 
     /// Ends the CLI and leaves nothing of the conversation on the disk, or says so.
-    async fn end(self, id: &str) -> Call<()> {
-        let deleted = Self::delete(&self.client, id).await;
+    async fn end(self, name: Name) -> Call<()> {
+        let deleted = name.detach_and_delete(&self.client).await;
         match self.into_home().await? {
             // The conversation was in there too.
             Some(home) => home.close().map_err(|_| Problem::Scratch),
             None => deleted,
-        }
-    }
-
-    async fn delete(client: &Client, id: &str) -> Call<()> {
-        let call = |method| {
-            let params = json!({"sessionId": id});
-            timeout(END_TIMEOUT, client.call(method, Some(params)))
-        };
-        // Delete it even if the CLI won't let go of it first.
-        let _ = call("session.detach").await;
-        match call("session.delete").await {
-            Ok(Ok(reply)) if reply["success"] != false => Ok(()),
-            _ => Err(Problem::Undeleted),
         }
     }
 
@@ -418,7 +410,7 @@ pub(super) async fn connect(kernel: SharedKernel) -> Call<Connection> {
 }
 
 pub(super) async fn complete(
-    kernel: &dyn Kernel,
+    agent: &Agent,
     account: &Identity,
     system: &str,
     input: &str,
@@ -432,12 +424,12 @@ pub(super) async fn complete(
             .map(str::to_owned)
             .ok_or(Problem::InvalidOutput)
     };
-    converse(kernel, account, config(system), None, ask).await
+    converse(agent, account, config(system), None, ask).await
 }
 
 /// Holds one conversation on the person's sign-in.
 async fn converse<T, E, F>(
-    kernel: &dyn Kernel,
+    agent: &Agent,
     account: &Identity,
     config: CreateSessionOptions,
     run: Option<Desk>,
@@ -448,19 +440,19 @@ where
     E: From<Problem> + Send + 'static,
     F: Future<Output = Result<T, E>> + Send,
 {
-    let home = account.home(kernel)?;
+    let home = account.home(agent.kernel.as_ref())?;
     let account = account.id.clone();
     let talk = |session: Arc<Session>| async move {
         select(&session, account).await?;
         talk(session).await
     };
-    hold(kernel, home, config, run, talk).await
+    hold(agent, home, config, run, talk).await
 }
 
 /// Deletes the conversation however it ends. If that fails, a run is told so even when it
 /// is over, and anything else fails with it.
 async fn hold<T, E, F>(
-    kernel: &dyn Kernel,
+    agent: &Agent,
     home: Option<PrivateScratch>,
     config: CreateSessionOptions,
     run: Option<Desk>,
@@ -472,30 +464,24 @@ where
     F: Future<Output = Result<T, E>> + Send,
 {
     let turn = Turn {
-        id: session_id(kernel)?,
+        kernel: agent.kernel.clone(),
+        fs: agent.fs.clone(),
         config,
         run,
     };
     // A task of its own: a request that nobody waits for any more still has a
     // conversation to delete.
     let (mut reply, answer) = oneshot::channel();
-    let jobs = kernel.workloads();
-    tokio::spawn(async move {
-        let result = turn.run(home, jobs, reply.closed(), talk).await;
+    agent.providers.questions.spawn(async move {
+        let result = turn.run(home, reply.closed(), talk).await;
         let _ = reply.send(result);
-    });
+    })?;
     answer.await.map_err(|_| Problem::Cli)?
 }
 
-fn session_id(kernel: &dyn Kernel) -> Call<String> {
-    Ok(uuid::Builder::from_random_bytes(random(kernel)?)
-        .into_uuid()
-        .to_string())
-}
-
-// The CLI keeps a conversation on the disk until it is told to delete it.
 struct Turn {
-    id: String,
+    kernel: SharedKernel,
+    fs: Arc<AkashFs>,
     config: CreateSessionOptions,
     run: Option<Desk>,
 }
@@ -511,7 +497,6 @@ impl Turn {
     async fn run<T, E: From<Problem>, F: Future<Output = Result<T, E>>>(
         self,
         home: Option<PrivateScratch>,
-        jobs: Workloads,
         dropped: impl Future<Output = ()>,
         talk: impl FnOnce(Arc<Session>) -> F,
     ) -> Result<T, E> {
@@ -519,13 +504,14 @@ impl Turn {
         let runtime = tokio::select! {
             biased;
             _ = &mut dropped => return Err(Problem::Timeout.into()),
-            runtime = timeout(self.patience(), Runtime::start(home, jobs)) => {
+            runtime = timeout(self.patience(), Runtime::start(home, self.kernel.workloads())) => {
                 runtime.map_err(|_| Problem::Timeout)??
             }
         };
-        let (id, run) = (self.id.clone(), self.run.clone());
-        let answer = self.talk(&runtime.client, dropped, talk).await;
-        let mut ended = runtime.end(&id).await;
+        let mut name = runtime.note(self.kernel.as_ref(), &self.fs)?;
+        let run = self.run.clone();
+        let answer = self.talk(&runtime.client, &mut name, dropped, talk).await;
+        let mut ended = runtime.end(name).await;
         if let (Err(Problem::Undeleted | Problem::Scratch), Some(run)) = (ended, run) {
             run.note(
                 "The conversation with Copilot could not be deleted. It is still on this computer.",
@@ -541,16 +527,15 @@ impl Turn {
     async fn talk<T, E: From<Problem>, F: Future<Output = Result<T, E>>>(
         self,
         client: &Client,
+        name: &mut Name,
         dropped: Pin<&mut impl Future<Output = ()>>,
         talk: impl FnOnce(Arc<Session>) -> F,
     ) -> Result<T, E> {
         // Not cut short: a conversation must exist before it can be deleted.
         let patience = self.patience();
-        let create = client.create_session(self.config.with_session_id(self.id));
-        let session = timeout(patience, create)
+        let session = timeout(patience, name.create(client, self.config))
             .await
-            .map_err(|_| Problem::Timeout)?
-            .map_err(failure)?;
+            .map_err(|_| Problem::Timeout)??;
         let session = Arc::new(session);
         tokio::select! {
             biased;

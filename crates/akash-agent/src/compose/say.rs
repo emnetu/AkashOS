@@ -11,7 +11,7 @@ use super::text::{
     verb,
 };
 use crate::{
-    gather::{Answer, Finder, Gap, Group, Selection, unsaid::wanted, world::Tie},
+    gather::{Answer, Finder, Gap, Group, Selection, unsaid::asks, world::Tie},
     intent::{Asks, Clause, Intent, Scope, State, words::stem},
 };
 
@@ -220,10 +220,9 @@ impl Answer {
         said
     }
 
-    /// Whether a question is about one of these: "which platform".
+    /// Whether somebody asked for something that is nowhere, and didn't only name it.
     fn wants(&self, words: &[String]) -> bool {
-        let wanted = wanted(&self.request);
-        words.iter().any(|word| wanted.contains(word))
+        asks(&self.request) && !self.there(words)
     }
 
     /// What shares the most words with a question that nothing answers.

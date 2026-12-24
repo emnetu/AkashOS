@@ -22,7 +22,10 @@ use super::{
     sentences,
     undo::{self, Ahead, Which},
 };
-use crate::{live, world::state::World};
+use crate::{
+    live,
+    world::{answers, deeds::Said, state::World},
+};
 
 #[derive(Clone, Copy)]
 pub struct Saving {
@@ -209,7 +212,8 @@ impl Saving {
                         self.world.said.set(Some(said));
                     }
                     Wish::Delete(id) => {
-                        let said = self.bin().take(id).await;
+                        let said = self.bin().take(id.clone()).await;
+                        let said = self.after_deletion(&id, said).await;
                         self.world.said.set(Some(said));
                     }
                     Wish::LookInBin => {
@@ -226,6 +230,15 @@ impl Saving {
             }
             self.busy.set_value(false);
         });
+    }
+
+    /// Wait in the same queue so a slow reply can't overtake the next undo.
+    pub async fn after_deletion(self, id: &ItemId, mut said: Said) -> Said {
+        if !said.wrong && answers::refresh_kept(self.world, id).await.is_err() {
+            said.text
+                .push_str(" The kept answer couldn't be updated. Reopen the window to see it.");
+        }
+        said
     }
 
     fn next(self) -> Option<Wish> {

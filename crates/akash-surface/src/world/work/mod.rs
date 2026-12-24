@@ -325,8 +325,23 @@ pub fn found(world: World) -> Option<Found> {
     area.find.found(area)
 }
 
-pub fn open_found(world: World, row: usize) {
+pub fn open_found(world: World, row: usize, search: Option<String>) {
     if let Some((work, goal)) = Area::of(world).find.goal(row) {
         work.open(&goal.path, goal.target);
+        if let Some(words) = search
+            && let Some(file) = work.current.get_untracked()
+        {
+            let edits = file.draft.edits;
+            let before = edits.get_untracked();
+            world.trail.after_step(move || {
+                if edits.get_untracked() == before {
+                    work.ask(&words);
+                    world
+                        .asking
+                        .inspected
+                        .set(Some((goal.path, goal.target.map(|target| target.line))));
+                }
+            });
+        }
     }
 }

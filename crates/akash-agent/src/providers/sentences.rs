@@ -69,17 +69,14 @@ impl Agent {
             speaker,
             timing,
         };
+        let api = &self.providers.api;
         match &model.access {
             Access::ApiKey(key) => {
-                model
-                    .api
-                    .stream_key(coming.provider, key, prompt::SYSTEM, &wire, &mut lines)
+                api.stream_key(coming.provider, key, prompt::SYSTEM, &wire, &mut lines)
                     .await?;
             }
             Access::ChatGpt(session) => {
-                model
-                    .api
-                    .stream_plan(session, prompt::SYSTEM, &wire, &mut lines)
+                api.stream_plan(session, prompt::SYSTEM, &wire, &mut lines)
                     .await?;
             }
             Access::Copilot(_) => {
@@ -182,9 +179,9 @@ impl<C: Fn() -> f64> Lines<'_, '_, C> {
         if self.count == MAX_SENTENCES || self.speaker.left == 0 || self.pending.trim().is_empty() {
             return;
         }
-        let start = self.model.kernel.uptime_us();
+        let start = self.model.agent.kernel.uptime_us();
         let sentence = checked(&self.pending, &self.model.access, self.telling, self.input);
-        self.timing.check_ms += self.model.kernel.uptime_us().saturating_sub(start) as f64 / 1000.0;
+        self.timing.check_ms += self.model.agent.elapsed(start);
         let name = self.model.access.model(self.model.provider);
         if let Some(sentence) = sentence
             && self.speaker.say(name, sentence).await

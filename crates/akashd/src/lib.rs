@@ -61,7 +61,7 @@ pub fn app(kernel: SharedKernel, surface: Surface) -> anyhow::Result<Router> {
     Ok(open(kernel, surface)?.0)
 }
 
-fn open(kernel: SharedKernel, surface: Surface) -> anyhow::Result<(Router, Arc<Agent>)> {
+fn open(kernel: SharedKernel, surface: Surface) -> anyhow::Result<(Router, Arc<Services>)> {
     // Writable files must never become same-origin scripts with terminal access.
     if !kernel.projects().is_empty() && matches!(surface, Surface::Folder) {
         anyhow::bail!("Live projects require a trusted, embedded surface.");
@@ -69,7 +69,7 @@ fn open(kernel: SharedKernel, surface: Surface) -> anyhow::Result<(Router, Arc<A
     let live = Workspace::new(kernel.clone())?;
     let fs = Arc::new(AkashFs::open(kernel.clone())?);
     let agent = Arc::new(Agent::new(fs.clone(), kernel.clone())?);
-    let services = Services {
+    let services = Arc::new(Services {
         memories: Memories::open(fs.clone(), kernel.clone())?,
         conversation: conversation::Conversation::new(),
         memory_saves: tokio::sync::broadcast::Sender::new(32),
@@ -77,12 +77,12 @@ fn open(kernel: SharedKernel, surface: Surface) -> anyhow::Result<(Router, Arc<A
         runs: runs::open(&kernel, &live, &live.checkpoints(), &agent)?,
         fs,
         kernel,
-        agent: agent.clone(),
+        agent,
         live,
         standings: world::Standings::new(),
         changing: Mutex::new(()),
-    };
-    Ok((api::router(Arc::new(services), surface), agent))
+    });
+    Ok((api::router(services.clone(), surface), services))
 }
 
 /// A container has an address of its own, and the start script decides who reaches it.
@@ -96,7 +96,7 @@ pub async fn serve(
     surface: Surface,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
-    let (app, agent) = open(kernel.clone(), surface)?;
+    let (app, services) = open(kernel.clone(), surface)?;
     let listener = TcpListener::from_std(kernel.surface_listener()?)?;
     let address = listener.local_addr()?;
     if !may_listen_on(address.ip(), &kernel.info().vessel) {
@@ -106,6 +106,8 @@ pub async fn serve(
         );
     }
     tracing::info!("AkashOS is listening on {address}");
+    // Nobody can ask anything yet, so only an earlier run can have left a conversation.
+    services.agent.clean_up();
 
     // An answer is many small writes, each of which should leave at once.
     let listener = listener.tap_io(|tcp| {
@@ -119,17 +121,26 @@ pub async fn serve(
         .into_future();
     tokio::pin!(server);
     tokio::select! {
-        result = &mut server => return Ok(result?),
+        // First, so that whoever has an answer from AkashOS can also stop it.
+        biased;
         () = stop => {}
+        result = &mut server => return Ok(result?),
     }
     // Stop generation first. An open window can keep HTTP busy for the
     // whole deadline even when every conversation has been deleted.
     let _ = stop_accepting.send(());
-    let (closed, served) = tokio::join!(
+    // Interrupt runs before their provider closes. Noticing finishes locally
+    // within the same deadline, even when the pause timer started it.
+    services.runs.close();
+    let (noticed, closed, served) = tokio::join!(
         biased;
-        timeout(PATIENCE, agent.close_questions()),
+        timeout(PATIENCE, conversation::shutdown(services.clone())),
+        timeout(PATIENCE, services.agent.close_questions()),
         timeout(PATIENCE, server),
     );
+    if !matches!(noticed, Ok(Ok(()))) {
+        tracing::warn!("Could not finish noticing memories before shutdown.");
+    }
     if closed.is_err() {
         tracing::warn!("Copilot didn't confirm in time that its conversations were deleted.");
     }

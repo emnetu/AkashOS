@@ -254,6 +254,12 @@ async fn ask(
     let weak = Arc::downgrade(&services);
     let (request, provider, answer) = wait(services.clone(), move |s| {
         let _alone = s.alone();
+        if s.conversation.stopping() {
+            return Err(Fault::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "AkashOS is stopping.",
+            ));
+        }
         let provider = s.settings()?.provider;
         let answer = memory::prepare(s, &request, request.compose_locally || provider.is_none())?;
         let line = s.memories.candidate(&request)?;

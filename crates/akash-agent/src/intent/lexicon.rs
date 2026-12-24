@@ -698,6 +698,59 @@ const WIDER: &str = "
     lighting lamp light
 ";
 
+/// What people who make software write that no dictionary has. A slip is not what it is.
+const COMPUTING: &str = "
+    readme changelog tokio serde async github gitlab docker webhook webhooks backend frontend
+    localhost localstorage cert certs tls ssl ssh dns oauth sso prs repo repos config configs env
+    json yaml toml xml html css svg png tsx jsx sql sqlite postgres redis graphql websocket
+    websockets api apis cli gui cron scheduler standup subagent subagents worktree worktrees
+    linter linting mypy pytest eslint npm pnpm yarn wasm regex regexes enum enums struct structs
+    middleware dockerfile makefile favicon tooltip tooltips dropdown navbar signup logout
+    timeout timeouts refactor refactoring deploys redeploy rollback rollbacks stacktrace stderr
+    stdout stdin mcp llm llms ide vscode todos wifi app apps
+";
+
+/// What is done with a thing, how much of it there is, and how it is. None of these says which
+/// thing is meant, so an answer need not explain them.
+const ASIDE: &str = "
+    accept admit advise affect afford agree aim allow announce appear apply argue arrange arrive
+    assume avoid become became begin begun belong blame bother break bring bought brought calculate
+    carry catch caught cause celebrate choose chose claim collect complain concern confirm consider
+    contain continue contribute convince cope count cover cross deal decide define depend describe
+    deserve differ discuss draw drew dread dredge drive drop earn encourage enjoy ensure exist
+    expect explain express face fall fell feel felt fetch fill flip follow gain gather guess hand
+    handle hate held hide hire hit hold hope hurt identify imagine improve include indicate inform intend
+    introduce involve judge keep kept land last lay lead learn led lie list listen live locate lose
+    lost lying manage mean meant measure meet met mind nag notice obtain occur overlook own owe
+    pass perform persuade pick place plan point practice practise prefer prevent produce promise
+    propose prove provide quit raise rank reach react realise realize receive recommend recover
+    reduce refer reflect refuse regard regret reject relate rely remain repeat replace represent
+    require reread rest result resolve reveal rise sat saw seek seem seen sell serve settle shape
+    share sit skip solve sold sort sound spend spent spread stand stay steal stick stuck struggle
+    succeed suffer suggest suit summarise summarize suppose surprise surround swear taken talk
+    taught teach tend throw trace treat trust understand understood wander warn wash waste watch
+    weigh welcome win wish wonder worry worth
+    afternoon almost altogether average beneath beyond couple dozen double evening fewer half hour
+    inside less midday midnight moment morning nearly night noon once outside per percentage
+    portion proportion rate ratio several share single size third times total triple twice within
+    zero remaining spare extra whole entire
+    able alone angry anxious available awful beautiful blank brief broken calm certain cheap clear
+    clever common complicated comfortable confused cool correct crazy current curious dangerous deep
+    different difficult dirty disappointed dull eager early easy elegant empty entire exact excellent
+    excited expensive fair fake famous fancy fast favorite favourite final fine foolish free fresh
+    friendly full funny general gentle glad gorgeous grateful handy happy hard harsh heavy helpful
+    high honest horrible huge ill impossible interesting itself large late lazy likely lonely loud
+    lovely low lucky mad massive modern myself narrow nasty nearby neat nervous normal obvious odd
+    official old ordinary ourselves perfect personal pleasant plenty poor popular possible precious
+    pretty private promising proper proud rare ready recent relevant rich ridiculous rough rude sad
+    safe scary serious sharp short shy sick silly similar simple slight smart soft special specific
+    strange strong stupid sudden suitable sure surprising tall terrible thick thin tidy tight tiny
+    tired tough true typical ugly unhappy untouched unusual upset useful useless usual valuable
+    warm weak weird wet wide wild wobbly wonderful wooden worse worst wrong yourself
+    advice case choice decision description explanation idea matter opinion point problem question
+    reason selection story subject thought trouble
+";
+
 pub(crate) struct Lexicon {
     /// Keyed by the word as written, or words joined by a space.
     exact: HashMap<String, Vec<Sense>>,
@@ -710,6 +763,7 @@ pub(crate) struct Lexicon {
     likened: HashSet<&'static str>,
     /// Ordinary English, so a word that is spelled right is left alone.
     english: HashSet<&'static str>,
+    aside: HashSet<String>,
 }
 
 /// The longest run of words that means something together.
@@ -736,8 +790,9 @@ pub(crate) fn lexicon() -> &'static Lexicon {
                 add(&mut exact, parts.join(" "));
                 // "Pressing" is urgent, but "press" is not. Other forms are understood only
                 // of words listed in their plain form.
+                // Words such as "them" have no other forms: "theme" is none.
                 let plain = |p: &&str| !p.ends_with("ing") && !p.ends_with("ed");
-                if parts.iter().all(plain) {
+                if parts.iter().all(plain) && !matches!(sense, Sense::Points(_)) {
                     let stemmed: Vec<_> = parts.iter().map(|p| stem(p)).collect();
                     add(&mut stems, stemmed.join(" "));
                 }
@@ -787,7 +842,11 @@ pub(crate) fn lexicon() -> &'static Lexicon {
                 .split_whitespace()
                 .chain(WIDER.split_whitespace())
                 .collect(),
-            english: include_str!("english.txt").split_whitespace().collect(),
+            english: include_str!("english.txt")
+                .split_whitespace()
+                .chain(COMPUTING.split_whitespace())
+                .collect(),
+            aside: ASIDE.split_whitespace().map(stem).collect(),
         }
     })
 }
@@ -887,6 +946,11 @@ impl Lexicon {
     pub fn english(&self, word: &str) -> bool {
         let one = word.strip_suffix('s').unwrap_or(word);
         self.english.contains(word) || self.english.contains(one)
+    }
+
+    /// Whether this only says what is done with a thing or how it is, and not which one it is.
+    pub fn aside(&self, word: &str) -> bool {
+        self.aside.contains(&stem(word))
     }
 
     pub fn exact(&self, word: &str) -> Option<&[Sense]> {
