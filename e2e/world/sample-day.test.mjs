@@ -262,6 +262,24 @@ test("An empty sample day does not invite a first connection", async () => {
   await done(page);
 });
 
+test("Only an ordinary empty project explains that its folder is closed", async () => {
+  // Leave the project empty, as it is before its first agent update.
+  const empty = { ...place, project: null, standing: { ...place.standing, line: "", needs: [] } };
+  const { page, refresh } = await windowFor({ places: [empty] });
+  await page.keyboard.press("1");
+  const ground = page.getByTestId("place").filter({ hasText: place.name });
+  await ground.waitFor();
+  await still(page);
+  assert.equal(await ground.getByTestId("thing").count(), 0);
+  const notice = ground.getByText("Its folder isn't open in this window");
+  assert.equal(await notice.count(), 0);
+  await refresh(false);
+  assert(await notice.isVisible());
+  await refresh(true);
+  assert.equal(await notice.count(), 0);
+  await done(page);
+});
+
 test("The static fixture keeps its own way out", async () => {
   const page = await open(chrome, { hash: "#next/fixture" });
   await ready(page);
